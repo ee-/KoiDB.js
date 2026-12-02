@@ -46,20 +46,20 @@ prints the table rendered here; numbers are not hand-picked.
 
 | Measurement | Result |
 | --- | ---: |
-| Range + orderBy amount asc + limit 50, indexed | 78,423 ns/query (12,751 queries/s) |
-| Same query, full scan | 997,315 ns/query (1,003 queries/s) |
-| Read speedup | **12.72x** |
-| Update indexed amount | 44,327 vs 1,956 ns/op (**22.7x** cost) |
-| Update unrelated note | 1,985 vs 1,974 ns/op (1.01x) |
-| Insert new key | 10,756 vs 439 ns/op (**24.5x** cost) |
-| Delete key | 21,997 vs 458 ns/op (**48.0x** cost) |
-| One index, 20,000 rows | 1,297,408 B (64.9 B/row/field) |
-| Core gzip | **4,592 B of 10,240 B** (within budget; v0.1 baseline was 2,939 B) |
+| Range + orderBy amount asc + limit 50, indexed | 107,454 ns/query (9,306 queries/s) |
+| Same query, full scan | 1,039,631 ns/query (962 queries/s) |
+| Read speedup | **9.68x** |
+| Update indexed amount | 47,992 vs 1,901 ns/op (**25.2x** cost) |
+| Update unrelated note | 2,167 vs 1,570 ns/op (1.38x) |
+| Insert new key | 11,283 vs 533 ns/op (**21.2x** cost) |
+| Delete key | 23,030 vs 528 ns/op (**43.6x** cost) |
+| One index, 20,000 rows | 1,297,424 B (64.9 B/row/field) |
+| Core gzip | **4,621 B of 10,240 B** (within budget; v0.1 baseline was 2,939 B) |
 
 Across repeated full benchmark invocations on this host the read speedup was
-6–18x; the committed run is 12.72x. Concurrent browser/build load (load average
-around 9) slowed both paths and reduced the ratio to 6–7x, so treat every ratio
-as host-dependent. The full-scan baseline moved between about 1.0 and 1.5 ms.
+6–18x; the committed run is 9.68x. Concurrent browser/build load (load average
+around 9–12) slowed both paths and reduced the ratio to 6–7x in some runs, so
+treat every ratio as host-dependent. The full-scan baseline moved between about 1.0 and 1.5 ms.
 Indexed-field updates ranged 19.7–26.2x, unrelated updates 0.96–1.5x, inserts
 19–27.9x, deletes 39–63x, and memory stayed at 64.9 B/row/field. These ranges
 include the reviewer's ~26.2x update, ~27.9x insert, and up-to-1.5x
