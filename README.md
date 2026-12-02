@@ -36,12 +36,32 @@ pending.exec(); // fresh copies of the current top 10
 orders.update("o-1", { status: "paid" }); // true
 orders.delete("o-1"); // true
 orders.get("o-1"); // undefined
+
+interface Stock {
+  readonly id: string;
+  readonly quantity: number;
+}
+
+const stock = db.createCollection<Stock>("stock");
+stock.insert({ id: "sku-1", quantity: 5 });
+db.batch((tx) => {
+  tx.collection<Order>("orders").insert({ id: "o-2", status: "open", amount: 1, note: null });
+  tx.collection<Stock>("stock").update("sku-1", { quantity: 4 });
+}); // both writes commit together, or neither does
 ```
 
 ## API
 
 - `createDb(): Database` creates an independent database. Collection names are
   unique within one database; separate databases are isolated.
+- `db.version` is a monotonic count of data-changing commits. No-op writes and
+  aborted batches do not increment it.
+- `db.batch(fn)` runs `fn` with a `Transaction` and publishes every write made
+  through it as one commit. A normal return commits; a throw aborts and keeps the
+  previous records, order, and version. Nested batches, `createCollection` inside
+  a batch, and thenable callback results throw. Transaction reads and queries see
+  staged writes; reads outside the batch only see the last commit. Queries
+  created inside a batch are only valid while it runs.
 - `db.createCollection<T>(name)` creates a collection. The name must be a
   non-empty string. A duplicate name in the same database throws.
 - `collection.insert(record)` validates and copies a record. Records are plain
@@ -56,6 +76,8 @@ orders.get("o-1"); // undefined
   unchanged; invalid patches throw without changing state.
 - `collection.delete(id)` validates the key, then returns `true` when the record
   existed and `false` otherwise.
+- `collection.insert`, `update`, and `delete` are each one-write commits. Direct
+  writes are rejected inside `db.batch`; use the transaction instead.
 - `collection.where(conditions)` starts an immutable query. Conditions are flat
   scalar equality tests, combined with AND, including repeated `where` calls.
 - `query.orderBy(field, direction)` orders one field. Ascending ranks missing,
@@ -92,17 +114,21 @@ npm run test:pack       # npm pack + temp consumer in Node and Chromium
 npm test                # build, check, and all four test suites
 
 npx tsx --test test/unit/differential.test.ts  # differential seeds + backfill only
+npx tsx --test test/unit/batch-differential.test.ts  # atomic batch seeds only
 ```
 
 `npm pack` runs `prepack` and rebuilds `dist/` first.
 
 ## Scenario replay
 
-`test/scenario/` holds a pure seeded differential harness and an order-backfill
-scenario. The fixed seeds are `1`, `42`, and `20261202`; each differential run
-performs 120 deterministic operations and compares every result and five ordered
-probes against an independent array reference model. The backfill scenario loads
-120 pending orders and checks the top 50 through updates, deletes, and reinserts.
+`test/scenario/` holds a pure seeded differential harness, an order-backfill
+scenario, and an atomic-batch harness. The fixed query seeds are `1`, `42`, and
+`20261202`; each differential run performs 120 deterministic operations and
+compares every result and five ordered probes against an independent array
+reference model. The batch seeds `7` and `20261203` run 148 deterministic steps
+across two collections, including committed batches, aborts, duplicates, staged
+reads, and version checks. The backfill scenario loads 120 pending orders and
+checks the top 50 through updates, deletes, and reinserts.
 
 `npm run test:unit` runs all seeds in Node, and `npm run test:browser` replays the
 same scenarios in Chromium.
