@@ -1,6 +1,6 @@
 # Incremental ordered top-K report (ticket #15)
 
-Generated 2026-12-02T22:35:56.044Z by `npm run bench:top50`.
+Generated 2026-12-02T22:46:42.016Z by `npm run bench:top50`.
 
 ## Environment
 
@@ -27,15 +27,15 @@ Generated 2026-12-02T22:35:56.044Z by `npm run bench:top50`.
 
 | Round | p50 ms | p99 ms | updates/s |
 | ---: | ---: | ---: | ---: |
-| 1 | 0.0144 | 0.0681 | 53071 |
-| 2 | 0.0153 | 0.0876 | 47125 |
-| 3 | 0.0150 | 0.0757 | 50618 |
-| 4 | 0.0166 | 0.1027 | 37541 |
-| 5 | 0.0161 | 0.0779 | 45420 |
+| 1 | 0.0153 | 0.0729 | 49811 |
+| 2 | 0.0153 | 0.0670 | 49851 |
+| 3 | 0.0152 | 0.0707 | 50068 |
+| 4 | 0.0148 | 0.0686 | 52133 |
+| 5 | 0.0155 | 0.0815 | 45789 |
 
-- Pooled p50: **0.0155 ms**; pooled p99: **0.0854 ms**
-- Per-round p99 median: 0.0779 ms (min 0.0681, max 0.1027)
-- Median throughput: 47125 updates/s
+- Pooled p50: **0.0152 ms**; pooled p99: **0.0750 ms**
+- Per-round p99 median: 0.0707 ms (min 0.0670, max 0.0815)
+- Median throughput: 49851 updates/s
 - Target p99 < 16 ms every round and pooled: **PASS**
 - 1 ms stretch every round and pooled: **PASS**
 
@@ -43,12 +43,12 @@ Generated 2026-12-02T22:35:56.044Z by `npm run bench:top50`.
 
 | Mode | p50 median of round medians | p99 median of round p99s | aggregate p99 | median updates/s |
 | --- | ---: | ---: | ---: | ---: |
-| Incremental ordered top-K | 0.0153 ms | 0.0779 ms | 0.0854 ms | 47125 |
-| Full re-execution | 55.2724 ms | 112.3975 ms | 167.9944 ms | 16 |
-| Five subscribers | 0.0597 ms | 0.1796 ms | 0.2440 ms | 13801 |
-| Incremental, 25% match | 0.0155 ms | 0.0983 ms | 0.1123 ms | 45555 |
-| Incremental, 50% match | 0.0133 ms | 0.0659 ms | 0.0661 ms | 54840 |
-| Incremental, 75% match | 0.0137 ms | 0.0639 ms | 0.0648 ms | 53931 |
+| Incremental ordered top-K | 0.0153 ms | 0.0707 ms | 0.0750 ms | 49851 |
+| Full re-execution | 48.7283 ms | 60.0422 ms | 113.8982 ms | 20 |
+| Five subscribers | 0.0592 ms | 0.1159 ms | 0.1382 ms | 14943 |
+| Incremental, 25% match | 0.0162 ms | 0.1033 ms | 0.1031 ms | 42293 |
+| Incremental, 50% match | 0.0133 ms | 0.0670 ms | 0.0654 ms | 53436 |
+| Incremental, 75% match | 0.0134 ms | 0.0596 ms | 0.0635 ms | 57870 |
 
 Unordered limit early-stop cost reference: p50 0.0005 ms, p99 0.0017 ms over 1000 scans. Not order-preserving; not used for delivery.
 
@@ -56,13 +56,13 @@ Unordered limit early-stop cost reference: p50 0.0005 ms, p99 0.0017 ms over 100
 
 | Measurement | Median |
 | --- | ---: |
-| Dataset fill | 88.6715 ms |
-| Cold start (create + fill + subscribe/index build) | 203.2880 ms |
+| Dataset fill | 85.9115 ms |
+| Cold start (create + fill + subscribe/index build) | 185.5177 ms |
 | Heap after fill + model | 71.5 MiB |
 | Heap after subscription | 77.8 MiB |
 | Subscription/index delta | 6.3 MiB |
 | Core gzip | 5289 B of 10240 B (within budget) |
-| Optional koi-offline gzip | 8958 B |
+| Optional koi-offline gzip | 10863 B |
 | Optional lokijs gzip | 20837 B |
 
 Heap figures include the independent array model used for validation, so they are not a pure production-memory measurement. Core includes the top-K path; the offline entry is reported separately.
