@@ -341,8 +341,9 @@ plants corrupt, unknown-newer, permission-denied, or capability-missing state.
 After a kill it relaunches the persistent profile and compares the persisted
 version, sequence counters, order, keys, and values with what the caller was
 told. Each run replaces `test-results/offline/fault-traces/` and writes a
-`manifest.json` listing the selected seeds plus the exact Node, OS, and browser
-product; stale traces from earlier runs are not left behind. A failing seed
+`manifest.json` listing the selected seeds plus Node and OS identity; each trace
+also records the exact browser product. Stale traces from earlier runs are not
+left behind. A failing seed
 keeps its trace prefix and a copy of the profile IndexedDB in
 `test-results/offline/fault-failures/<seed>-<id>/`. An IDB abort without a
 transaction error is reported as `corruption`; the public taxonomy has no
