@@ -1,16 +1,12 @@
-import { build } from "esbuild";
-import { chromium, type Browser } from "playwright";
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { startStaticServer, type StaticServer } from "./support/static-server.js";
+import { runBrowserBundle } from "./support/chromium.js";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const temporary = await mkdtemp(join(tmpdir(), "koidb-pack-"));
-let server: StaticServer | undefined;
-let browser: Browser | undefined;
 
 async function listFiles(directory: string): Promise<string[]> {
   const entries = await readdir(directory, { withFileTypes: true });
@@ -36,7 +32,6 @@ try {
 
   const packDirectory = join(temporary, "pack");
   const consumer = join(temporary, "consumer");
-  const web = join(temporary, "web");
   await mkdir(packDirectory, { recursive: true });
   const packOutput = execFileSync(
     "npm",
@@ -199,40 +194,24 @@ export {};
   );
   console.log("pack: consumer TypeScript resolved declarations");
 
-  await mkdir(web, { recursive: true });
-  await build({
-    entryPoints: [join(consumer, "consumer.mjs")],
-    bundle: true,
-    format: "esm",
-    platform: "browser",
-    target: ["es2022"],
-    outfile: join(web, "consumer.js"),
+  await runBrowserBundle({
+    entryPoint: join(consumer, "consumer.mjs"),
+    resultKey: "__koidbConsumer",
+    label: "Packaged consumer",
+    validate(value) {
+      if (
+        typeof value !== "object" ||
+        value === null ||
+        !("ok" in value) ||
+        value.ok !== true
+      ) {
+        throw new Error("Packaged consumer failed in Chromium");
+      }
+      return value;
+    },
   });
-  await writeFile(
-    join(web, "index.html"),
-    '<!doctype html><html><body><script type="module" src="/consumer.js"></script></body></html>',
-  );
-
-  server = await startStaticServer(web);
-  browser = await chromium.launch({ headless: true });
-  const page = await browser.newPage();
-  const pageErrors: string[] = [];
-  page.on("pageerror", (error) => pageErrors.push(String(error)));
-  await page.goto(`${server.url}/index.html`, { waitUntil: "load" });
-  await page.waitForFunction(() => window.__koidbConsumer !== undefined, undefined, {
-    timeout: 15_000,
-  });
-  const browserResult = await page.evaluate(() => window.__koidbConsumer);
-  if (pageErrors.length > 0) {
-    throw new Error(`Browser consumer page errors:\n${pageErrors.join("\n")}`);
-  }
-  if (browserResult === undefined || !browserResult.ok) {
-    throw new Error("Packaged consumer failed in Chromium");
-  }
   console.log("pack: Chromium consumer bundle ok");
 } finally {
-  await browser?.close().catch(() => {});
-  await server?.close().catch(() => {});
   if (process.env.KEEP_PACK_TEMP === "1") {
     console.log(`pack: kept ${temporary}`);
   } else {

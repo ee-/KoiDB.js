@@ -60,10 +60,11 @@ Requires Node.js >= 18. Browser tests require a Playwright Chromium build
 npm install
 npm run build        # emit ESM and declarations to dist/
 npm run check        # strict TypeScript, includes type-negative tests
-npm run test:unit    # node:test unit suite (tsx)
-npm run test:browser # esbuild + Playwright Chromium run
-npm run test:pack    # npm pack + temp consumer in Node and Chromium
-npm test             # build, check, and all three test suites
+npm run test:unit       # node:test unit suite (tsx)
+npm run test:acceptance # node:test acceptance suite (tsx)
+npm run test:browser    # esbuild + Playwright Chromium run
+npm run test:pack       # npm pack + temp consumer in Node and Chromium
+npm test                # build, check, and all four test suites
 ```
 
 `npm pack` runs `prepack` and rebuilds `dist/` first.

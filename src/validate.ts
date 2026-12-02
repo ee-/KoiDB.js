@@ -56,11 +56,11 @@ export function validateRecord(record: unknown): asserts record is Record<string
   if (!hasOwn.call(record, "id")) {
     throw new Error('Record must have an "id" property');
   }
-  if (!isValidKey(record["id"])) {
-    throw new Error('Record "id" must be a non-empty string or a safe integer number');
-  }
+  validateKey(record["id"]);
 }
 
-export function copyRecord<T>(record: object): T {
-  return Object.fromEntries(Object.entries(record)) as T;
+export function copyRecord(
+  record: Record<string, Scalar>,
+): Record<string, Scalar> {
+  return Object.fromEntries(Object.entries(record));
 }
