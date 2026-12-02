@@ -133,6 +133,7 @@ export interface OfflineSubscriptionRequest {
   readonly throwListener?: boolean;
   readonly throwOnError?: boolean;
   readonly mutateDelivery?: boolean;
+  readonly closeOnDelivery?: boolean;
   readonly onDeliveryWrite?: {
     readonly whenRows: number;
     readonly operations: readonly OfflineBatchOperation[];
@@ -163,6 +164,17 @@ export interface OfflineSubscriptionEvent {
   readonly at: number;
   readonly completeAt: number | null;
   readonly initial: boolean;
+}
+
+export interface OfflineBatchSubscribeResult {
+  readonly probe: number;
+  readonly outcome: "resolved" | "rejected";
+  readonly caught: boolean;
+}
+
+export interface OfflineBatchSubscribeProbeFacts {
+  readonly calls: number;
+  readonly subscribed: boolean;
 }
 
 export interface OfflineCommitLatency {
@@ -219,6 +231,16 @@ export interface OfflineTestApi {
   clearSubscriptionEvents(): Promise<OfflineCallResult<null>>;
   awaitListenerWrites(): Promise<OfflineCallResult<null>>;
   lastCommitLatency(): Promise<OfflineCallResult<OfflineCommitLatency | null>>;
+  subscribeInsideBatch(
+    handle: number,
+    operations: readonly OfflineBatchOperation[],
+    request: OfflineSubscriptionRequest,
+  ): Promise<OfflineCallResult<OfflineBatchSubscribeResult>>;
+  batchSubscribeProbe(
+    probe: number,
+  ): Promise<OfflineCallResult<OfflineBatchSubscribeProbeFacts>>;
+  clearCommitOrderEvents(): Promise<OfflineCallResult<null>>;
+  commitOrderEvents(): Promise<OfflineCallResult<readonly string[]>>;
   seedMeta(request: {
     readonly name: string;
     readonly meta: unknown;
@@ -640,6 +662,7 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
                 blockNextComplete = false;
                 blockedComplete = () => {
                   lastCompleteAt = performance.now();
+                  commitOrderEvents.push("complete");
                   Reflect.set(target, "__offlineCompleteFired", true);
                   Reflect.set(target, "__offlineCompleteBlocked", false);
                   Reflect.apply(value, proxyTarget, [event]);
@@ -648,6 +671,7 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
                 return;
               }
               lastCompleteAt = performance.now();
+              commitOrderEvents.push("complete");
               Reflect.set(target, "__offlineCompleteFired", true);
               return Reflect.apply(value, proxyTarget, [event]);
             };
@@ -992,6 +1016,7 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
       applyOperations(transaction, operations, reads);
     });
     const resolvedAt = performance.now();
+    commitOrderEvents.push("resolve");
     lastCommitLatency =
       lastCompleteAt === null
         ? null
@@ -1017,6 +1042,7 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
   >();
   const listenerWritePromises: Promise<unknown>[] = [];
   const subscriptionEvents: OfflineSubscriptionEvent[] = [];
+  const commitOrderEvents: string[] = [];
   const closePromises = new Map<number, Promise<OfflineCallResult<null>>>();
   let nextSubscription = 1;
 
@@ -1057,9 +1083,13 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
       delivered = true;
       const at = performance.now();
       const completeAt = initial ? null : lastCompleteAt;
+      if (!initial) commitOrderEvents.push("notify");
       facts.deliveries.push({ rows, at, completeAt });
       subscriptionEvents.push({ id, rows, at, completeAt, initial });
 
+      if (request.closeOnDelivery === true && !initial) {
+        startClose(handle);
+      }
       if (request.mutateDelivery === true) {
         if (rows.length > 0) rows[0]!["status"] = "mutated";
         rows.pop();
@@ -1131,6 +1161,42 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
       throw new Error(`Close was not started for handle ${handle}`);
     }
     return await promise;
+  }
+
+  interface BatchSubscribeProbe {
+    calls: number;
+    unsubscribe: (() => void) | undefined;
+  }
+
+  const batchSubscribeProbes = new Map<number, BatchSubscribeProbe>();
+  let nextBatchProbe = 1;
+
+  async function subscribeInsideBatch(
+    handle: number,
+    operations: readonly OfflineBatchOperation[],
+    request: OfflineSubscriptionRequest,
+  ): Promise<OfflineBatchSubscribeResult> {
+    const db = getDb(handle);
+    const probeId = nextBatchProbe;
+    nextBatchProbe += 1;
+    const probe: BatchSubscribeProbe = { calls: 0, unsubscribe: undefined };
+    batchSubscribeProbes.set(probeId, probe);
+    let caught = false;
+    try {
+      await db.batch((transaction) => {
+        applyOperations(transaction, operations, []);
+        try {
+          probe.unsubscribe = subscriptionQuery(db, request).subscribe(() => {
+            probe.calls += 1;
+          });
+        } catch {
+          caught = true;
+        }
+      });
+      return { probe: probeId, outcome: "resolved", caught };
+    } catch {
+      return { probe: probeId, outcome: "rejected", caught };
+    }
   }
 
   const pendingBatches = new Map<number, Promise<OfflineBatchResult>>();
@@ -1267,6 +1333,31 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
 
     lastCommitLatency() {
       return capture(() => lastCommitLatency);
+    },
+
+    subscribeInsideBatch(handle, operations, request) {
+      return capture(() => subscribeInsideBatch(handle, operations, request));
+    },
+
+    batchSubscribeProbe(probe) {
+      return capture(() => {
+        const entry = batchSubscribeProbes.get(probe);
+        if (entry === undefined) {
+          throw new Error(`Unknown batch subscribe probe ${probe}`);
+        }
+        return { calls: entry.calls, subscribed: entry.unsubscribe !== undefined };
+      });
+    },
+
+    clearCommitOrderEvents() {
+      return capture(() => {
+        commitOrderEvents.length = 0;
+        return null;
+      });
+    },
+
+    commitOrderEvents() {
+      return capture(() => [...commitOrderEvents]);
     },
 
     seedMeta(request) {

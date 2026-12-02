@@ -95,13 +95,17 @@ export class SubscriptionStore implements QuerySubscriptionHost {
     return () => {
       if (closed) return;
       closed = true;
-      subscription.active = false;
-      this.#subscriptions.delete(subscription);
-      subscription.evaluate = undefined;
-      subscription.listener = undefined;
-      subscription.onError = undefined;
-      subscription.lastResult = undefined;
+      this.#detach(subscription);
     };
+  }
+
+  #detach(subscription: Subscription): void {
+    subscription.active = false;
+    this.#subscriptions.delete(subscription);
+    subscription.evaluate = undefined;
+    subscription.listener = undefined;
+    subscription.onError = undefined;
+    subscription.lastResult = undefined;
   }
 
   /**
@@ -109,14 +113,9 @@ export class SubscriptionStore implements QuerySubscriptionHost {
    * Offline close uses this before waiting for an in-flight commit.
    */
   close(): void {
-    for (const subscription of this.#subscriptions) {
-      subscription.active = false;
-      subscription.evaluate = undefined;
-      subscription.listener = undefined;
-      subscription.onError = undefined;
-      subscription.lastResult = undefined;
+    for (const subscription of [...this.#subscriptions]) {
+      this.#detach(subscription);
     }
-    this.#subscriptions.clear();
     this.#queue.length = 0;
   }
 

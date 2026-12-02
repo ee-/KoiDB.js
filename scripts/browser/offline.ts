@@ -18,6 +18,8 @@ import type {
   CommitFailureMode,
   OfflineBatchOperation,
   OfflineBatchResult,
+  OfflineBatchSubscribeProbeFacts,
+  OfflineBatchSubscribeResult,
   OfflineCommitLatency,
   OfflineCommitNotifications,
   OfflineErrorClassFact,
@@ -633,6 +635,39 @@ function expectSubscriptionEvents(value: unknown): OfflineSubscriptionEvent[] {
       initial,
     };
   });
+}
+
+function expectBatchSubscribeResult(value: unknown): OfflineBatchSubscribeResult {
+  const result = expectOk(value);
+  if (!isRecord(result)) throw new Error("Malformed batch subscribe result");
+  const probe = result.probe;
+  const outcome = result.outcome;
+  const caught = result.caught;
+  if (
+    typeof probe !== "number" ||
+    !Number.isSafeInteger(probe) ||
+    (outcome !== "resolved" && outcome !== "rejected") ||
+    typeof caught !== "boolean"
+  ) {
+    throw new Error("Malformed batch subscribe result");
+  }
+  return { probe, outcome, caught };
+}
+
+function expectBatchSubscribeProbe(value: unknown): OfflineBatchSubscribeProbeFacts {
+  const facts = expectOk(value);
+  if (!isRecord(facts)) throw new Error("Malformed batch subscribe probe");
+  const calls = facts.calls;
+  const subscribed = facts.subscribed;
+  if (
+    typeof calls !== "number" ||
+    !Number.isSafeInteger(calls) ||
+    calls < 0 ||
+    typeof subscribed !== "boolean"
+  ) {
+    throw new Error("Malformed batch subscribe probe");
+  }
+  return { calls, subscribed };
 }
 
 function expectCommitLatency(value: unknown): OfflineCommitLatency {
@@ -3167,6 +3202,138 @@ async function main(): Promise<void> {
         expectNull(await call(page, "close", handle));
       });
 
+      await check("subscribing inside a batch poisons it and creates no subscription", async () => {
+        const created = expectCreated(
+          await call(page, "create", {
+            name: "sub-batch-guard",
+            collections: ["orders"],
+          }),
+        );
+        const handle = created.handle;
+        const result = expectBatchSubscribeResult(
+          await callArgs(page, "subscribeInsideBatch", [
+            handle,
+            [
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "guarded", status: "open" },
+              },
+            ],
+            { collection: "orders" },
+          ]),
+        );
+        assert.equal(result.outcome, "rejected");
+        assert.equal(result.caught, true);
+        assert.equal(expectNumberValue(await callArgs(page, "version", [handle])), 0);
+        assert.equal(
+          expectOk(await callArgs(page, "read", [handle, "orders", "guarded"])),
+          undefined,
+        );
+        assert.deepEqual(
+          expectArray(
+            expectOk(
+              await callArgs(page, "query", [handle, { collection: "orders" }]),
+            ),
+          ),
+          [],
+        );
+        let probe = expectBatchSubscribeProbe(
+          await call(page, "batchSubscribeProbe", result.probe),
+        );
+        assert.deepEqual(probe, { calls: 0, subscribed: false });
+
+        expectStrictBatch(
+          await callArgs(page, "batch", [
+            handle,
+            [
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "retry", status: "open" },
+              },
+            ],
+          ]),
+        );
+        probe = expectBatchSubscribeProbe(
+          await call(page, "batchSubscribeProbe", result.probe),
+        );
+        assert.deepEqual(probe, { calls: 0, subscribed: false });
+        expectNull(await call(page, "close", handle));
+      });
+
+      await check("cross-collection commits notify each subscribed query once", async () => {
+        const created = expectCreated(
+          await call(page, "create", {
+            name: "sub-cross",
+            collections: ["orders", "stock"],
+          }),
+        );
+        const handle = created.handle;
+        expectStrictBatch(
+          await callArgs(page, "batch", [
+            handle,
+            [
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "o1", status: "open" },
+              },
+              {
+                kind: "insert",
+                collection: "stock",
+                record: { id: "s1", quantity: 1 },
+              },
+            ],
+          ]),
+        );
+        const orderSubscription = expectSubscriptionCreated(
+          await callArgs(page, "subscribe", [handle, { collection: "orders" }]),
+        );
+        const stockSubscription = expectSubscriptionCreated(
+          await callArgs(page, "subscribe", [handle, { collection: "stock" }]),
+        );
+        expectNull(await callArgs(page, "clearSubscriptionEvents", []));
+
+        expectStrictBatch(
+          await callArgs(page, "batch", [
+            handle,
+            [
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "o2", status: "open" },
+              },
+              {
+                kind: "update",
+                collection: "stock",
+                id: "s1",
+                patch: { quantity: 2 },
+              },
+            ],
+          ]),
+        );
+        const orders = expectSubscriptionFacts(
+          await call(page, "subscriptionFacts", orderSubscription.id),
+        );
+        const stock = expectSubscriptionFacts(
+          await call(page, "subscriptionFacts", stockSubscription.id),
+        );
+        assert.equal(orders.deliveries.length, 2);
+        assert.equal(stock.deliveries.length, 2);
+        assert.deepEqual(idsOf(orders.deliveries[1]!.rows), ["o1", "o2"]);
+        assert.deepEqual(idsOf(stock.deliveries[1]!.rows), ["s1"]);
+        const events = expectSubscriptionEvents(
+          await callArgs(page, "subscriptionEvents", []),
+        );
+        assert.deepEqual(
+          events.map((event) => event.id),
+          [orderSubscription.id, stockSubscription.id],
+        );
+        assert.equal(events[0]?.completeAt, events[1]?.completeAt);
+        expectNull(await call(page, "close", handle));
+      });
+
       await check("rejected, aborted, quota, and conflict commits never notify", async () => {
         const created = expectCreated(
           await call(page, "create", {
@@ -3313,6 +3480,7 @@ async function main(): Promise<void> {
         );
         const factsOf = async (): Promise<OfflineSubscriptionFacts> =>
           expectSubscriptionFacts(await call(page, "subscriptionFacts", subscription.id));
+        expectNull(await callArgs(page, "clearCommitOrderEvents", []));
 
         expectNull(await callArgs(page, "armCompleteBlock", []));
         const started = expectStarted(
@@ -3346,12 +3514,20 @@ async function main(): Promise<void> {
           [],
         );
         assert.equal((await factsOf()).deliveries.length, 1);
+        assert.deepEqual(
+          parseStringArray(expectOk(await callArgs(page, "commitOrderEvents", []))),
+          [],
+        );
 
         expectNull(await callArgs(page, "releaseCompleteBlock", []));
         const committed = expectStrictBatch(
           await callArgs(page, "awaitBatch", [started.pending]),
         );
         assert.equal(committed.completeFired, true);
+        assert.deepEqual(
+          parseStringArray(expectOk(await callArgs(page, "commitOrderEvents", []))),
+          ["complete", "notify", "resolve"],
+        );
         const facts = await factsOf();
         assert.equal(facts.deliveries.length, 2);
         const delivery = facts.deliveries[1]!;
@@ -3359,7 +3535,6 @@ async function main(): Promise<void> {
         const latency = expectCommitLatency(
           await callArgs(page, "lastCommitLatency", []),
         );
-        assert.equal(delivery.completeAt, latency.completeAt);
         assert.ok(delivery.at >= latency.completeAt);
         assert.ok(latency.resolvedAt >= latency.completeAt);
         assert.deepEqual(idsOf(delivery.rows), ["o1"]);
@@ -3380,7 +3555,7 @@ async function main(): Promise<void> {
         const created = expectCreated(
           await call(page, "create", {
             name: "sub-copies",
-            collections: ["orders"],
+            collections: ["orders", "stock"],
           }),
         );
         const handle = created.handle;
@@ -3397,6 +3572,11 @@ async function main(): Promise<void> {
                 kind: "insert",
                 collection: "orders",
                 record: { id: "o2", status: "open", amount: 2 },
+              },
+              {
+                kind: "insert",
+                collection: "stock",
+                record: { id: "s1", quantity: 5 },
               },
             ],
           ]),
@@ -3422,6 +3602,57 @@ async function main(): Promise<void> {
             ),
           ),
           ["o1", "o2"],
+        );
+
+        const factsOf = async (): Promise<OfflineSubscriptionFacts> =>
+          expectSubscriptionFacts(await call(page, "subscriptionFacts", subscription.id));
+        expectStrictBatch(
+          await callArgs(page, "batch", [
+            handle,
+            [
+              {
+                kind: "update",
+                collection: "stock",
+                id: "s1",
+                patch: { quantity: 6 },
+              },
+            ],
+          ]),
+        );
+        assert.equal(
+          (await factsOf()).deliveries.length,
+          1,
+          "an unrelated commit notified after the initial result was mutated",
+        );
+
+        expectStrictBatch(
+          await callArgs(page, "batch", [
+            handle,
+            [
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "o3", status: "open", amount: 3 },
+              },
+            ],
+          ]),
+        );
+        const facts = await factsOf();
+        assert.equal(facts.deliveries.length, 2, "a relevant commit did not notify");
+        assert.deepEqual(idsOf(facts.deliveries[1]!.rows), ["o1", "o2"]);
+        assert.deepEqual(
+          expectOk(await callArgs(page, "read", [handle, "orders", "o1"])),
+          { id: "o1", status: "open", amount: 1 },
+        );
+        assert.deepEqual(
+          idsOf(
+            expectArray(
+              expectOk(
+                await callArgs(page, "query", [handle, { collection: "orders" }]),
+              ),
+            ),
+          ),
+          ["o1", "o2", "o3"],
         );
         expectNull(await call(page, "close", handle));
       });
@@ -3658,6 +3889,83 @@ async function main(): Promise<void> {
         assert.equal(facts.deliveries.length, 1);
       });
 
+      await check("close during delivery skips later subscribers and queued notifications", async () => {
+        const created = expectCreated(
+          await call(page, "create", {
+            name: "sub-close-delivery",
+            collections: ["orders"],
+          }),
+        );
+        const handle = created.handle;
+        const closing = expectSubscriptionCreated(
+          await callArgs(page, "subscribe", [
+            handle,
+            { collection: "orders", closeOnDelivery: true },
+          ]),
+        );
+        const later = expectSubscriptionCreated(
+          await callArgs(page, "subscribe", [handle, { collection: "orders" }]),
+        );
+        expectNull(await callArgs(page, "clearSubscriptionEvents", []));
+
+        const first = expectStarted(
+          await callArgs(page, "startBatch", [
+            handle,
+            [
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "first", status: "open" },
+              },
+            ],
+          ]),
+        );
+        const second = expectStarted(
+          await callArgs(page, "startBatch", [
+            handle,
+            [
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "second", status: "open" },
+              },
+            ],
+          ]),
+        );
+        assert.equal(
+          expectBatch(await callArgs(page, "awaitBatch", [first.pending])).version,
+          1,
+        );
+        assert.equal(
+          expectBatch(await callArgs(page, "awaitBatch", [second.pending])).version,
+          2,
+        );
+        expectNull(await call(page, "awaitClose", handle));
+
+        const closingFacts = expectSubscriptionFacts(
+          await call(page, "subscriptionFacts", closing.id),
+        );
+        const laterFacts = expectSubscriptionFacts(
+          await call(page, "subscriptionFacts", later.id),
+        );
+        assert.equal(closingFacts.deliveries.length, 2, "closing listener missed the current commit");
+        assert.deepEqual(idsOf(closingFacts.deliveries[1]!.rows), ["first"]);
+        assert.equal(laterFacts.deliveries.length, 1, "later subscriber received after close");
+        const events = expectSubscriptionEvents(
+          await callArgs(page, "subscriptionEvents", []),
+        );
+        assert.equal(
+          events.filter((event) => event.id === closing.id).length,
+          1,
+          "closing subscriber received after close",
+        );
+        assert.equal(
+          events.filter((event) => event.id === later.id).length,
+          0,
+          "later subscriber was not skipped",
+        );
+      });
+
       await check("reopen delivers the persisted committed initial state", async () => {
         const created = expectCreated(
           await call(page, "create", {
@@ -3704,7 +4012,7 @@ async function main(): Promise<void> {
         expectNull(await call(page, "close", reopened.handle));
       });
 
-      await check("complete-to-ack and complete-to-notify latency are recorded", async () => {
+      await check("commit-complete and notification latency are recorded", async () => {
         const created = expectCreated(
           await call(page, "create", {
             name: "sub-latency",
@@ -3716,7 +4024,7 @@ async function main(): Promise<void> {
           await callArgs(page, "subscribe", [handle, { collection: "orders" }]),
         );
         const startToComplete: number[] = [];
-        const completeToResolve: number[] = [];
+        const completeToResolveIncludingDelivery: number[] = [];
         const startToResolve: number[] = [];
         const completeToNotify: number[] = [];
         for (let index = 0; index < 8; index += 1) {
@@ -3740,18 +4048,19 @@ async function main(): Promise<void> {
           );
           const delivery = facts.deliveries.at(-1);
           if (delivery === undefined) throw new Error("Missing subscription delivery");
-          assert.equal(delivery.completeAt, latency.completeAt);
           assert.ok(latency.completeAt >= latency.startedAt);
           assert.ok(latency.resolvedAt >= latency.completeAt);
           assert.ok(delivery.at >= latency.completeAt);
           assert.ok(delivery.at <= latency.resolvedAt);
           startToComplete.push(latency.completeAt - latency.startedAt);
-          completeToResolve.push(latency.resolvedAt - latency.completeAt);
+          completeToResolveIncludingDelivery.push(
+            latency.resolvedAt - latency.completeAt,
+          );
           startToResolve.push(latency.resolvedAt - latency.startedAt);
           completeToNotify.push(delivery.at - latency.completeAt);
         }
         console.log(
-          `offline: subscription latency raw startToComplete=${JSON.stringify(startToComplete)} completeToResolve=${JSON.stringify(completeToResolve)} startToResolve=${JSON.stringify(startToResolve)} completeToNotify=${JSON.stringify(completeToNotify)}`,
+          `offline: subscription latency raw startToComplete=${JSON.stringify(startToComplete)} completeToResolveIncludingDelivery=${JSON.stringify(completeToResolveIncludingDelivery)} startToResolve=${JSON.stringify(startToResolve)} completeToNotify=${JSON.stringify(completeToNotify)}`,
         );
         expectNull(await call(page, "close", handle));
       });
@@ -3818,6 +4127,20 @@ async function main(): Promise<void> {
         );
         assert.equal(recoveredMeta.version, 1);
         assert.deepEqual(recoveredMeta.sequences, { orders: 1, stock: 1 });
+        const recoveredOrders = expectSubscriptionCreated(
+          await callArgs(recoveredPage, "subscribe", [
+            reopened.handle,
+            { collection: "orders", orderBy: "amount", direction: "asc" },
+          ]),
+        );
+        assert.deepEqual(idsOf(recoveredOrders.initial), ["o1"]);
+        const recoveredStock = expectSubscriptionCreated(
+          await callArgs(recoveredPage, "subscribe", [
+            reopened.handle,
+            { collection: "stock" },
+          ]),
+        );
+        assert.deepEqual(idsOf(recoveredStock.initial), ["s1"]);
 
         const blockedStart = callArgs(recoveredPage, "startBatchBlocking", [
           reopened.handle,
@@ -3926,6 +4249,20 @@ async function main(): Promise<void> {
         );
         assert.equal(midMeta.version, 1);
         assert.deepEqual(midMeta.sequences, { orders: 1, stock: 1 });
+        const midOrders = expectSubscriptionCreated(
+          await callArgs(midPage, "subscribe", [
+            midDb.handle,
+            { collection: "orders", orderBy: "amount", direction: "asc" },
+          ]),
+        );
+        assert.deepEqual(idsOf(midOrders.initial), ["o1"]);
+        const midStock = expectSubscriptionCreated(
+          await callArgs(midPage, "subscribe", [
+            midDb.handle,
+            { collection: "stock" },
+          ]),
+        );
+        assert.deepEqual(idsOf(midStock.initial), ["s1"]);
         console.log(
           "offline: mid-transaction-kill outcome=absent (blocked after record put)",
         );

@@ -119,10 +119,11 @@ stop(); // idempotent; no further notifications
   notification commit after the current notification and are announced later in
   commit order. Writes made during the initial synchronous delivery are queued
   after it; for a top-level subscribe they are announced before `subscribe()`
-  returns. The returned unsubscribe function is idempotent, releases the
-  subscription, and suppresses queued notifications. Subscribing inside
-  `db.batch` is rejected and poisons the batch; queries created inside a batch
-  also reject subscription.
+  returns in the in-memory database. Offline batches are asynchronous, so their
+  writes can only be announced after `subscribe()` returns. The returned
+  unsubscribe function is idempotent, releases the subscription, and suppresses
+  queued notifications. Subscribing inside `db.batch` is rejected and poisons
+  the batch; queries created inside a batch also reject subscription.
 
 The `Query<T>` interface is exported for annotating reusable queries and its
 `subscribe` method returns the unsubscribe function.
@@ -194,8 +195,13 @@ synchronously from committed state. A data-changing batch notifies each
 subscription at most once, only after its strict transaction completes and the
 committed state/version is published, and only when the ordered result changed.
 No-op, rejected, aborted, quota-failed, and conflict-failed batches never
-notify. `close()` invalidates subscriptions before waiting for an in-flight
-commit.
+notify. Subscriber delivery runs inside the IndexedDB `complete` callback and
+may occur before the batch promise resolves; both observe the committed state.
+Subscribing inside `db.batch` is rejected and poisons the batch. `close()`
+invalidates subscriptions immediately before waiting for an in-flight commit,
+clears queued notifications, and skips later subscribers in a delivery already
+in progress. Subscriptions and reads after `close()` reject; reopening builds a
+new session and subscriptions from persisted committed state.
 
 Creating and opening require IndexedDB, Web Locks, persistent storage
 permission, and strict IndexedDB durability. `createOfflineDb` never overwrites

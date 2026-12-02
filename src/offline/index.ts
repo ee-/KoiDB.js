@@ -244,6 +244,11 @@ class OfflineDatabaseImpl implements OfflineDatabase, QuerySubscriptionHost {
     if (this.#closing !== undefined) {
       throw new Error("Database is closed");
     }
+    if (this.#batchActive) {
+      const error = new Error("Subscriptions are not allowed inside db.batch");
+      this.#activeTransaction?.recordFailure(error);
+      throw error;
+    }
     return this.#subscriptions.subscribe(evaluate, listener, onError);
   }
 
