@@ -67,7 +67,7 @@ test("commit delta records cross-collection before/after rows and skips untouche
 
   const delta = db.commits.at(-1)!;
   assert.equal(delta.version, db.version);
-  assert.deepEqual([...delta.changes.keys()], ["orders", "stock"]);
+  assert.deepEqual([...delta.changes.keys()].sort(), ["orders", "stock"]);
   assert.deepEqual(changesById(delta, "orders"), {
     a: {
       before: { id: "a", status: "open", amount: 1 },
@@ -105,6 +105,33 @@ test("commit delta collapses repeated updates to one key into original to final"
       before: { id: "a", status: "open", amount: 1 },
       after: { id: "a", status: "void", amount: 2 },
     },
+  });
+});
+
+test("commit delta filters a reverted key while retaining another changed key", () => {
+  const db = new RecordingDatabase();
+  const orders = db.createCollection<Order>("orders");
+  orders.insert({ id: "a", status: "open", amount: 1 });
+  orders.insert({ id: "b", status: "open", amount: 2 });
+  const version = db.version;
+  const commits = db.commits.length;
+
+  db.batch((tx) => {
+    const txOrders = tx.collection<Order>("orders");
+    txOrders.update("a", { status: "paid", amount: 9 });
+    txOrders.update("b", { status: "closed" });
+    txOrders.update("a", { status: "open", amount: 1 });
+  });
+
+  assert.equal(db.version, version + 1);
+  assert.equal(db.commits.length, commits + 1);
+  const delta = db.commits.at(-1)!;
+  const changes = changesById(delta, "orders");
+  assert.deepEqual(Object.keys(changes), ["b"]);
+  assert.equal(changes.a, undefined);
+  assert.deepEqual(changes.b, {
+    before: { id: "b", status: "open", amount: 2 },
+    after: { id: "b", status: "closed", amount: 2 },
   });
 });
 

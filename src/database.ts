@@ -34,8 +34,18 @@ function isThenable(value: unknown): boolean {
 
 function neutraliseThenable(value: unknown): void {
   // Async callbacks are rejected; consume their rejection instead of leaving it unhandled.
+  // Prefer the intrinsic then so a Promise subclass cannot hide its rejection
+  // behind an overridden catch or then.
   try {
-    void Promise.resolve(value).catch(() => {});
+    if (value instanceof Promise) {
+      Promise.prototype.then.call(value, undefined, () => {});
+      return;
+    }
+  } catch {
+    // Fall through for objects that only look like promises.
+  }
+  try {
+    Promise.prototype.then.call(Promise.resolve(value), undefined, () => {});
   } catch {
     // A hostile thenable cannot be observed further.
   }

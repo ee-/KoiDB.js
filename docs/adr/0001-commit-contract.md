@@ -24,6 +24,7 @@ Atomic batches, query subscriptions, and the optional durable browser adapter mu
 - The core carries one internal commit path with a per-collection changed-key delta; later tickets hook durability and subscription delivery there without changing this contract.
 - Validation, versioning, and ordering rules are shared by memory and durable modes.
 - Direct collection writes inside a batch throw and poison the batch; writes inside a batch must go through the transaction.
+- Nested `db.batch` and `createCollection` inside a batch poison the outer batch and abort it even when the caller catches the error, just like direct writes inside a batch.
 - Any failed transaction operation aborts the whole batch, even when the callback catches the error.
 - Transaction, transaction-collection, and batch-created query handles are invalid once the batch ends; using them throws.
 - Staging copies every touched collection, so a batch costs O(total rows in the touched collections), not O(changed rows). Direct writes remain O(1).

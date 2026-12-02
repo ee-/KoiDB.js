@@ -519,6 +519,8 @@ describe("batch: misuse", () => {
 
     db.batch((tx) => {
       seen = tx;
+      assert.deepEqual(Reflect.ownKeys(tx), ["collection"]);
+      assert.equal(Object.getPrototypeOf(tx), Object.prototype);
       assert.equal((tx as Any).commit, undefined);
       assert.equal((tx as Any).abort, undefined);
       tx.collection<Order>("orders").insert({ id: "o3", status: "open" });
@@ -572,6 +574,33 @@ describe("batch: misuse", () => {
           }),
         /thenable/,
       );
+      await tick();
+      assert.deepEqual(unhandled, []);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+
+    assert.deepEqual(orders.where({}).exec(), before);
+    assert.equal(db.version, 3);
+  });
+
+  it("neutralises a native promise with an overridden catch", async () => {
+    const { db, orders } = setup();
+    const before = orders.where({}).exec();
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason);
+    };
+    const promise = Promise.reject(new Error("hostile rejection"));
+    Object.defineProperty(promise, "catch", {
+      value: () => {
+        throw new Error("own catch must not be used");
+      },
+    });
+    process.on("unhandledRejection", onUnhandled);
+
+    try {
+      assert.throws(() => db.batch(() => promise), /thenable/);
       await tick();
       assert.deepEqual(unhandled, []);
     } finally {

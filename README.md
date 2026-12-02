@@ -60,12 +60,15 @@ db.batch((tx) => {
   through it as one commit. A normal return commits; a throw aborts and keeps the
   previous records, order, and version. Nested batches, `createCollection` inside
   a batch, direct collection writes inside the batch, and thenable callback
-  results throw. A failed transaction operation poisons the batch, so catching
-  the error still aborts the whole batch. Transaction, transaction-collection,
-  and batch-created query handles are invalid after the batch. Transaction reads
-  and queries see staged writes; reads outside the batch only see the last
-  commit. Async callbacks are rejected as thenables, and the returned promise is
-  neutralised so the rejection cannot surface as an unhandled rejection.
+  results throw. Nested `db.batch` and `createCollection` inside a batch poison
+  the outer batch and abort it even if the caller catches the error, just like
+  direct collection writes inside the batch. A failed transaction operation also
+  poisons the batch, so catching the error still aborts the whole batch.
+  Transaction, transaction-collection, and batch-created query handles are
+  invalid after the batch. Transaction reads and queries see staged writes; reads
+  outside the batch only see the last commit. Async callbacks are rejected as
+  thenables, and the returned promise is neutralised so the rejection cannot
+  surface as an unhandled rejection.
 - `db.createCollection<T>(name)` creates a collection. The name must be a
   non-empty string. A duplicate name in the same database throws.
 - `collection.insert(record)` validates and copies a record. Records are plain
