@@ -43,20 +43,22 @@ prints the table rendered here; numbers are not hand-picked.
 
 | Measurement | Result |
 | --- | ---: |
-| Range + orderBy amount asc + limit 50, indexed | 71,161 ns/query (14,053 queries/s) |
-| Same query, full scan | 989,226 ns/query (1,011 queries/s) |
-| Read speedup | **13.90x** |
-| Update indexed amount | 47,515 vs 1,928 ns/op (**24.6x** cost) |
-| Update unrelated note | 1,946 vs 1,673 ns/op (1.2x, within run noise) |
-| Insert new key | 11,834 vs 890 ns/op (**13.3x** cost) |
-| Delete key | 22,643 vs 350 ns/op (**64.7x** cost) |
-| One index, 20,000 rows | 1,297,592 B (64.9 B/row/field) |
-| Core gzip | **4,007 B of 10,240 B** (within budget; v0.1 baseline was 2,939 B) |
+| Range + orderBy amount asc + limit 50, indexed | 74,775 ns/query (13,373 queries/s) |
+| Same query, full scan | 992,436 ns/query (1,008 queries/s) |
+| Read speedup | **13.27x** |
+| Update indexed amount | 47,931 vs 1,911 ns/op (**25.1x** cost) |
+| Update unrelated note | 2,003 vs 1,687 ns/op (1.2x, within run noise) |
+| Insert new key | 15,183 vs 487 ns/op (**31.2x** cost) |
+| Delete key | 22,481 vs 349 ns/op (**64.4x** cost) |
+| One index, 20,000 rows | 1,297,608 B (64.9 B/row/field) |
+| Core gzip | **4,591 B of 10,240 B** (within budget; v0.1 baseline was 2,939 B) |
 
 Across repeated full benchmark invocations on the same host the read speedup
-was 9–14x, indexed-field updates 22–30x, inserts 13–22x, deletes 30–68x, and
+was 9–14x, indexed-field updates 22–30x, inserts 13–31x, deletes 30–68x, and
 memory stayed at 64.9 B/row/field. Treat the write ratios as order-of-magnitude:
-the plain-store baselines move more between runs than the indexed costs.
+the plain-store baselines move more between runs than the indexed costs. The
+core bundle also carries the subscription code merged from `main` before this
+branch; the range work itself remains within the shared 10 KiB budget.
 
 ## Interpretation
 
