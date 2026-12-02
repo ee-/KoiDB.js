@@ -85,11 +85,24 @@ Requires Node.js >= 18. Browser tests require a Playwright Chromium build
 npm install
 npm run build           # emit ESM and declarations to dist/
 npm run check           # strict TypeScript, includes type-negative tests
-npm run test:unit       # node:test unit suite (tsx)
+npm run test:unit       # node:test unit suite, including seeded scenarios
 npm run test:acceptance # node:test acceptance suite (tsx)
 npm run test:browser    # esbuild + Playwright Chromium run
 npm run test:pack       # npm pack + temp consumer in Node and Chromium
 npm test                # build, check, and all four test suites
+
+npx tsx --test test/unit/differential.test.ts  # differential seeds + backfill only
 ```
 
 `npm pack` runs `prepack` and rebuilds `dist/` first.
+
+## Scenario replay
+
+`test/scenario/` holds a pure seeded differential harness and an order-backfill
+scenario. The fixed seeds are `1`, `42`, and `20261202`; each differential run
+performs 120 deterministic operations and compares every result and five ordered
+probes against an independent array reference model. The backfill scenario loads
+120 pending orders and checks the top 50 through updates, deletes, and reinserts.
+
+`npm run test:unit` runs all seeds in Node, and `npm run test:browser` replays the
+same scenarios in Chromium.
