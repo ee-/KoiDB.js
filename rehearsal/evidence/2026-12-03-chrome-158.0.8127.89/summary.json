@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
   "ticket": 17,
-  "generatedAt": "2026-12-02T22:51:06.542Z",
+  "generatedAt": "2026-12-02T22:56:22.678Z",
   "result": "pending-upgrade",
   "commit": {
-    "sha": "8fcfc560e78406b05fcfeacd2aa394844e24b6d2",
+    "sha": "dd5e25ebce005271542f47d389a0f27bcd5655a5",
     "dirty": false,
     "dirtyFiles": []
   },
@@ -12,8 +12,8 @@
     "name": "koidb",
     "version": "1.0.0",
     "filename": "koidb-1.0.0.tgz",
-    "sha256": "f5fb770678024f7bd8ef1eba10315b1cde56dc58c8dea43582fd968d3c8efbf3",
-    "bytes": 42484,
+    "sha256": "a153f359ff917d224fa3ecd83a28e52a8480ace0f00d15a5a386416678d7ed34",
+    "bytes": 42488,
     "bundleInputs": [
       "node_modules/koidb/dist/internal.js",
       "node_modules/koidb/dist/thenable.js",
@@ -47,14 +47,14 @@
       "id": "pack-and-build",
       "title": "Pack the release tarball, install it, and build the app from the installed entries",
       "status": "passed",
-      "startedAt": "2026-12-02T22:51:00.295Z",
-      "durationMs": 605,
+      "startedAt": "2026-12-02T22:56:16.747Z",
+      "durationMs": 583,
       "facts": {
         "name": "koidb",
         "version": "1.0.0",
         "filename": "koidb-1.0.0.tgz",
-        "sha256": "f5fb770678024f7bd8ef1eba10315b1cde56dc58c8dea43582fd968d3c8efbf3",
-        "bytes": 42484,
+        "sha256": "a153f359ff917d224fa3ecd83a28e52a8480ace0f00d15a5a386416678d7ed34",
+        "bytes": 42488,
         "bundleInputs": [
           "node_modules/koidb/dist/internal.js",
           "node_modules/koidb/dist/thenable.js",
@@ -77,8 +77,8 @@
       "id": "owner-profile",
       "title": "Launch a seeded persistent owner profile",
       "status": "passed",
-      "startedAt": "2026-12-02T22:51:00.901Z",
-      "durationMs": 1120,
+      "startedAt": "2026-12-02T22:56:17.331Z",
+      "durationMs": 1002,
       "facts": {
         "profile": "profiles/owner"
       }
@@ -87,7 +87,7 @@
       "id": "support",
       "title": "Verify IndexedDB, Web Locks, Persistence API, and strict durability",
       "status": "passed",
-      "startedAt": "2026-12-02T22:51:02.161Z",
+      "startedAt": "2026-12-02T22:56:18.452Z",
       "durationMs": 4,
       "facts": {
         "support": {
@@ -104,10 +104,10 @@
       "id": "create",
       "title": "Create the offline database once",
       "status": "passed",
-      "startedAt": "2026-12-02T22:51:02.165Z",
-      "durationMs": 196,
+      "startedAt": "2026-12-02T22:56:18.456Z",
+      "durationMs": 211,
       "facts": {
-        "dbId": "e7098eba-74b4-4d5b-adfd-9db60fec14a8",
+        "dbId": "6c96298a-f560-4313-93ab-74d3bc7ec9a4",
         "version": 0,
         "support": {
           "indexedDB": true,
@@ -122,8 +122,8 @@
       "id": "save-1",
       "title": "Stage orders and inventory, then save one atomic batch",
       "status": "passed",
-      "startedAt": "2026-12-02T22:51:02.361Z",
-      "durationMs": 299,
+      "startedAt": "2026-12-02T22:56:18.667Z",
+      "durationMs": 325,
       "facts": {
         "version": 1,
         "deliveries": 2
@@ -133,8 +133,8 @@
       "id": "save-2",
       "title": "Edit existing orders and inventory, then save",
       "status": "passed",
-      "startedAt": "2026-12-02T22:51:02.660Z",
-      "durationMs": 265,
+      "startedAt": "2026-12-02T22:56:18.992Z",
+      "durationMs": 260,
       "facts": {
         "version": 2
       }
@@ -143,8 +143,8 @@
       "id": "offline-save",
       "title": "Edit while offline and show saved only after the batch resolves",
       "status": "passed",
-      "startedAt": "2026-12-02T22:51:02.925Z",
-      "durationMs": 237,
+      "startedAt": "2026-12-02T22:56:19.252Z",
+      "durationMs": 235,
       "facts": {
         "offline": true,
         "version": 3
@@ -154,23 +154,23 @@
       "id": "backup-before-kill",
       "title": "Export a committed backup outside the site before terminating the browser",
       "status": "passed",
-      "startedAt": "2026-12-02T22:51:03.162Z",
-      "durationMs": 128,
+      "startedAt": "2026-12-02T22:56:19.487Z",
+      "durationMs": 129,
       "facts": {
         "file": "backups/backup-before-kill.json",
-        "sha256": "4f416fc777f9aeef48fb3565c82d7456dc73276c13b87d85dbd497f45b9f289a",
+        "sha256": "a7c9877a6f60b9b09cbe1b5c89597abfb1a8cedacc4d258a2febe94033120c1c",
         "bytes": 2092,
         "version": 3,
-        "dbId": "e7098eba-74b4-4d5b-adfd-9db60fec14a8",
+        "dbId": "6c96298a-f560-4313-93ab-74d3bc7ec9a4",
         "records": 8,
-        "exportedAt": "2026-12-02T22:51:03.209Z"
+        "exportedAt": "2026-12-02T22:56:19.537Z"
       }
     },
     {
       "id": "kill",
       "title": "Terminate the browser process without a clean close",
       "status": "passed",
-      "startedAt": "2026-12-02T22:51:03.290Z",
+      "startedAt": "2026-12-02T22:56:19.616Z",
       "durationMs": 800,
       "facts": {
         "killed": true
@@ -180,19 +180,19 @@
       "id": "reopen-after-kill",
       "title": "Reopen the same profile and verify every acknowledged record and order",
       "status": "passed",
-      "startedAt": "2026-12-02T22:51:04.430Z",
-      "durationMs": 175,
+      "startedAt": "2026-12-02T22:56:20.781Z",
+      "durationMs": 182,
       "facts": {
         "version": 3,
-        "dbId": "e7098eba-74b4-4d5b-adfd-9db60fec14a8"
+        "dbId": "6c96298a-f560-4313-93ab-74d3bc7ec9a4"
       }
     },
     {
       "id": "takeover-busy",
       "title": "A second tab receives busy and does not steal the lock",
       "status": "passed",
-      "startedAt": "2026-12-02T22:51:04.605Z",
-      "durationMs": 204,
+      "startedAt": "2026-12-02T22:56:20.963Z",
+      "durationMs": 223,
       "facts": {
         "code": "busy"
       }
@@ -201,35 +201,35 @@
       "id": "takeover",
       "title": "Take over after the owner tab closes and verify committed state",
       "status": "passed",
-      "startedAt": "2026-12-02T22:51:04.812Z",
-      "durationMs": 110,
+      "startedAt": "2026-12-02T22:56:21.192Z",
+      "durationMs": 119,
       "facts": {
         "version": 3,
-        "dbId": "e7098eba-74b4-4d5b-adfd-9db60fec14a8"
+        "dbId": "6c96298a-f560-4313-93ab-74d3bc7ec9a4"
       }
     },
     {
       "id": "backup-final",
       "title": "Export the final committed backup from the takeover tab",
       "status": "passed",
-      "startedAt": "2026-12-02T22:51:04.922Z",
-      "durationMs": 118,
+      "startedAt": "2026-12-02T22:56:21.312Z",
+      "durationMs": 99,
       "facts": {
         "file": "backups/backup-final.json",
-        "sha256": "84c29ebccff31a03d09a4fcc0d69dd392154058a786b26c6194fb2d8834b0e58",
+        "sha256": "5d9f326afd9c5f7e5d0428c12aba38a99f52dc8f12b03ae795d89cb5938fd42a",
         "bytes": 2092,
         "version": 3,
-        "dbId": "e7098eba-74b4-4d5b-adfd-9db60fec14a8",
+        "dbId": "6c96298a-f560-4313-93ab-74d3bc7ec9a4",
         "records": 8,
-        "exportedAt": "2026-12-02T22:51:04.963Z"
+        "exportedAt": "2026-12-02T22:56:21.350Z"
       }
     },
     {
       "id": "fresh-profile",
       "title": "Open a fresh browser profile and prove the original database is absent",
       "status": "passed",
-      "startedAt": "2026-12-02T22:51:05.040Z",
-      "durationMs": 1050,
+      "startedAt": "2026-12-02T22:56:21.411Z",
+      "durationMs": 879,
       "facts": {
         "code": "not_found"
       }
@@ -238,18 +238,18 @@
       "id": "restore-fresh",
       "title": "Restore the off-site backup into the fresh profile and verify every record",
       "status": "passed",
-      "startedAt": "2026-12-02T22:51:06.090Z",
-      "durationMs": 188,
+      "startedAt": "2026-12-02T22:56:22.290Z",
+      "durationMs": 184,
       "facts": {
         "version": 3,
-        "dbId": "e7098eba-74b4-4d5b-adfd-9db60fec14a8"
+        "dbId": "6c96298a-f560-4313-93ab-74d3bc7ec9a4"
       }
     },
     {
       "id": "upgrade",
       "title": "Open or restore a candidate old-version database and verify its records (#16)",
       "status": "pending",
-      "startedAt": "2026-12-02T22:51:06.278Z",
+      "startedAt": "2026-12-02T22:56:22.474Z",
       "durationMs": 0,
       "pendingReason": "Waiting for #16: pass --upgrade-profile with --upgrade-db, or --upgrade-backup, plus --upgrade-expect."
     }
@@ -257,8 +257,8 @@
   "acknowledgements": [
     {
       "label": "save-1",
-      "at": "2026-12-02T22:51:02.660Z",
-      "dbId": "e7098eba-74b4-4d5b-adfd-9db60fec14a8",
+      "at": "2026-12-02T22:56:18.992Z",
+      "dbId": "6c96298a-f560-4313-93ab-74d3bc7ec9a4",
       "version": 1,
       "orders": [
         {
@@ -307,8 +307,8 @@
     },
     {
       "label": "save-2",
-      "at": "2026-12-02T22:51:02.925Z",
-      "dbId": "e7098eba-74b4-4d5b-adfd-9db60fec14a8",
+      "at": "2026-12-02T22:56:19.252Z",
+      "dbId": "6c96298a-f560-4313-93ab-74d3bc7ec9a4",
       "version": 2,
       "orders": [
         {
@@ -357,8 +357,8 @@
     },
     {
       "label": "offline-save",
-      "at": "2026-12-02T22:51:03.162Z",
-      "dbId": "e7098eba-74b4-4d5b-adfd-9db60fec14a8",
+      "at": "2026-12-02T22:56:19.486Z",
+      "dbId": "6c96298a-f560-4313-93ab-74d3bc7ec9a4",
       "version": 3,
       "orders": [
         {
@@ -414,8 +414,8 @@
   ],
   "acknowledgement": {
     "label": "offline-save",
-    "at": "2026-12-02T22:51:03.162Z",
-    "dbId": "e7098eba-74b4-4d5b-adfd-9db60fec14a8",
+    "at": "2026-12-02T22:56:19.486Z",
+    "dbId": "6c96298a-f560-4313-93ab-74d3bc7ec9a4",
     "version": 3,
     "orders": [
       {
@@ -471,30 +471,30 @@
   "backups": [
     {
       "file": "backups/backup-before-kill.json",
-      "sha256": "4f416fc777f9aeef48fb3565c82d7456dc73276c13b87d85dbd497f45b9f289a",
+      "sha256": "a7c9877a6f60b9b09cbe1b5c89597abfb1a8cedacc4d258a2febe94033120c1c",
       "bytes": 2092,
       "version": 3,
-      "dbId": "e7098eba-74b4-4d5b-adfd-9db60fec14a8",
+      "dbId": "6c96298a-f560-4313-93ab-74d3bc7ec9a4",
       "records": 8,
-      "exportedAt": "2026-12-02T22:51:03.209Z"
+      "exportedAt": "2026-12-02T22:56:19.537Z"
     },
     {
       "file": "backups/backup-final.json",
-      "sha256": "84c29ebccff31a03d09a4fcc0d69dd392154058a786b26c6194fb2d8834b0e58",
+      "sha256": "5d9f326afd9c5f7e5d0428c12aba38a99f52dc8f12b03ae795d89cb5938fd42a",
       "bytes": 2092,
       "version": 3,
-      "dbId": "e7098eba-74b4-4d5b-adfd-9db60fec14a8",
+      "dbId": "6c96298a-f560-4313-93ab-74d3bc7ec9a4",
       "records": 8,
-      "exportedAt": "2026-12-02T22:51:04.963Z"
+      "exportedAt": "2026-12-02T22:56:21.350Z"
     },
     {
       "file": "backups/backup-restored.json",
-      "sha256": "1793c1df47c637c1ef02f0aae6014fe909ff212280d449b1e1743b28b3fbaf0b",
+      "sha256": "cbc7fb13c3403c81cd57200374055b8188fe164bf86149356e42e01476a126e1",
       "bytes": 2092,
       "version": 3,
-      "dbId": "e7098eba-74b4-4d5b-adfd-9db60fec14a8",
+      "dbId": "6c96298a-f560-4313-93ab-74d3bc7ec9a4",
       "records": 8,
-      "exportedAt": "2026-12-02T22:51:06.268Z"
+      "exportedAt": "2026-12-02T22:56:22.466Z"
     }
   ],
   "screenshots": [

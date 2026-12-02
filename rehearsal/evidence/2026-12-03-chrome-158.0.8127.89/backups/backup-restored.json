@@ -1,9 +1,9 @@
 {
   "format": "koidb-backup",
   "formatVersion": 1,
-  "exportedAt": "2026-12-02T22:51:06.268Z",
+  "exportedAt": "2026-12-02T22:56:22.466Z",
   "database": {
-    "dbId": "e7098eba-74b4-4d5b-adfd-9db60fec14a8",
+    "dbId": "6c96298a-f560-4313-93ab-74d3bc7ec9a4",
     "name": "rehearsal-orders",
     "collections": [
       "orders",
@@ -14,7 +14,7 @@
       "inventory": 3
     },
     "version": 3,
-    "createdAt": "2026-12-02T22:51:02.244Z"
+    "createdAt": "2026-12-02T22:56:18.537Z"
   },
   "records": [
     {
@@ -102,6 +102,6 @@
   ],
   "checksum": {
     "algorithm": "SHA-256",
-    "value": "013ec228d6a9abb79c245d613e4d70ec1160cd4a6f4fff88f132c69f1cd4e54d"
+    "value": "e0c94184d1b753f0997097b5a0529e795f4359f4c2f7e38966f04298bd424f54"
   }
 }

@@ -1,9 +1,9 @@
 # KoiDB.js offline rehearsal
 
-- Generated: 2026-12-02T22:51:06.542Z
+- Generated: 2026-12-02T22:56:22.678Z
 - Last observed result: **pending-upgrade**
-- Commit: `8fcfc560e78406b05fcfeacd2aa394844e24b6d2`
-- Package: koidb@1.0.0, `koidb-1.0.0.tgz`, SHA-256 `f5fb770678024f7bd8ef1eba10315b1cde56dc58c8dea43582fd968d3c8efbf3`
+- Commit: `dd5e25ebce005271542f47d389a0f27bcd5655a5`
+- Package: koidb@1.0.0, `koidb-1.0.0.tgz`, SHA-256 `a153f359ff917d224fa3ecd83a28e52a8480ace0f00d15a5a386416678d7ed34`
 - Browser: Chrome/158.0.8127.89 (chrome)
 - Host: darwin 25.5.0 Darwin Kernel Version 25.5.0: Tue Jun  9 22:28:34 PDT 2026; root:xnu-12377.121.10~1/RELEASE_ARM64_T6050 arm64; Node v26.14.0
 
@@ -11,26 +11,26 @@
 
 | Step | Result | Duration | Detail |
 | --- | --- | ---: | --- |
-| pack-and-build | passed | 605 ms |  |
-| owner-profile | passed | 1120 ms |  |
+| pack-and-build | passed | 583 ms |  |
+| owner-profile | passed | 1002 ms |  |
 | support | passed | 4 ms |  |
-| create | passed | 196 ms |  |
-| save-1 | passed | 299 ms |  |
-| save-2 | passed | 265 ms |  |
-| offline-save | passed | 237 ms |  |
-| backup-before-kill | passed | 128 ms |  |
+| create | passed | 211 ms |  |
+| save-1 | passed | 325 ms |  |
+| save-2 | passed | 260 ms |  |
+| offline-save | passed | 235 ms |  |
+| backup-before-kill | passed | 129 ms |  |
 | kill | passed | 800 ms |  |
-| reopen-after-kill | passed | 175 ms |  |
-| takeover-busy | passed | 204 ms |  |
-| takeover | passed | 110 ms |  |
-| backup-final | passed | 118 ms |  |
-| fresh-profile | passed | 1050 ms |  |
-| restore-fresh | passed | 188 ms |  |
+| reopen-after-kill | passed | 182 ms |  |
+| takeover-busy | passed | 223 ms |  |
+| takeover | passed | 119 ms |  |
+| backup-final | passed | 99 ms |  |
+| fresh-profile | passed | 879 ms |  |
+| restore-fresh | passed | 184 ms |  |
 | upgrade | pending | 0 ms | Waiting for #16: pass --upgrade-profile with --upgrade-db, or --upgrade-backup, plus --upgrade-expect. |
 
 ## Acknowledged state
 
-- Database id: `e7098eba-74b4-4d5b-adfd-9db60fec14a8`
+- Database id: `6c96298a-f560-4313-93ab-74d3bc7ec9a4`
 - Version: 3
 - Orders: 5 (o-1001, o-1005, o-1003, o-1002, o-1004)
 - Inventory: 3 (boxes, labels, tape)
@@ -40,9 +40,9 @@
 
 | File | Version | Records | SHA-256 |
 | --- | ---: | ---: | --- |
-| backup-before-kill.json | v3 | 8 | 4f416fc777f9aeef48fb3565c82d7456dc73276c13b87d85dbd497f45b9f289a |
-| backup-final.json | v3 | 8 | 84c29ebccff31a03d09a4fcc0d69dd392154058a786b26c6194fb2d8834b0e58 |
-| backup-restored.json | v3 | 8 | 1793c1df47c637c1ef02f0aae6014fe909ff212280d449b1e1743b28b3fbaf0b |
+| backup-before-kill.json | v3 | 8 | a7c9877a6f60b9b09cbe1b5c89597abfb1a8cedacc4d258a2febe94033120c1c |
+| backup-final.json | v3 | 8 | 5d9f326afd9c5f7e5d0428c12aba38a99f52dc8f12b03ae795d89cb5938fd42a |
+| backup-restored.json | v3 | 8 | cbc7fb13c3403c81cd57200374055b8188fe164bf86149356e42e01476a126e1 |
 
 ## Screenshots
 

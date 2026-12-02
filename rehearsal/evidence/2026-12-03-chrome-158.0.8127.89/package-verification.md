@@ -1,15 +1,15 @@
 # Package verification
 
-- Generated: 2026-12-02T22:50:59.788Z
-- Commit: `8fcfc560e78406b05fcfeacd2aa394844e24b6d2`
+- Generated: 2026-12-02T22:56:16.353Z
+- Commit: `dd5e25ebce005271542f47d389a0f27bcd5655a5`
 - Result: **pass**
-- Tarball: `koidb-1.0.0.tgz`, 42484 B, SHA-256 `f5fb770678024f7bd8ef1eba10315b1cde56dc58c8dea43582fd968d3c8efbf3`
+- Tarball: `koidb-1.0.0.tgz`, 42488 B, SHA-256 `a153f359ff917d224fa3ecd83a28e52a8480ace0f00d15a5a386416678d7ed34`
 
 ## Checks
 
 | Check | Result | Detail |
 | --- | --- | --- |
-| pack | pass | koidb-1.0.0.tgz 42484 B, SHA-256 f5fb770678024f7bd8ef1eba10315b1cde56dc58c8dea43582fd968d3c8efbf3 |
+| pack | pass | koidb-1.0.0.tgz 42488 B, SHA-256 a153f359ff917d224fa3ecd83a28e52a8480ace0f00d15a5a386416678d7ed34 |
 | install | pass | installed the packed tarball into a clean consumer |
 | identity-and-license | pass | koidb@1.0.0 MIT license present |
 | zero-runtime-dependencies | pass | dependencies {} and no peer dependencies |
