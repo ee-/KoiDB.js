@@ -437,6 +437,10 @@ export function runTopKDifferential(seed: number): TopKDifferentialSummary {
     for (let index = 0; index < watches.length; index += 1) {
       const watch = watches[index]!;
       const expectedRows = modelQuery(model, watch.definition.spec);
+      setRangeIndexEnabled(false);
+      const fullScanRows = watch.query.exec();
+      setRangeIndexEnabled(true);
+      same(seed, step, `${watch.definition.name} full scan`, expectedRows, fullScanRows);
       const changedResult = !deepEqual(expectedRows, beforeResults[index]!);
       if (changedResult) changed.push(watch.definition.name);
       if (watch.errors.length > 0) {
