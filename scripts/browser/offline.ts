@@ -498,6 +498,7 @@ function parseSupport(value: unknown): {
   persistApi: boolean;
   persisted: boolean | null;
   strictDurability: boolean;
+  checksum: boolean;
 } {
   if (!isRecord(value)) throw new Error("Malformed support probe");
   const indexedDB = value.indexedDB;
@@ -505,16 +506,18 @@ function parseSupport(value: unknown): {
   const persistApi = value.persistApi;
   const persisted = value.persisted;
   const strictDurability = value.strictDurability;
+  const checksum = value.checksum;
   if (
     typeof indexedDB !== "boolean" ||
     typeof locks !== "boolean" ||
     typeof persistApi !== "boolean" ||
     !(persisted === null || typeof persisted === "boolean") ||
-    typeof strictDurability !== "boolean"
+    typeof strictDurability !== "boolean" ||
+    typeof checksum !== "boolean"
   ) {
     throw new Error("Malformed support probe");
   }
-  return { indexedDB, locks, persistApi, persisted, strictDurability };
+  return { indexedDB, locks, persistApi, persisted, strictDurability, checksum };
 }
 
 function expectMeta(result: unknown): Record<string, unknown> {
@@ -2302,12 +2305,20 @@ async function assertV1FixtureState(page: Page, name: string): Promise<void> {
   const meta = expectMeta(await call(page, "readMeta", name));
   assert.equal(meta.formatVersion, 1, "failed migration changed the source format");
   assert.equal(meta.version, 2, "failed migration changed the source version");
+  assert.equal(meta.dbId, v1Fixture.meta.dbId, "failed migration changed the source dbId");
+  assert.equal(
+    meta.createdAt,
+    v1Fixture.meta.createdAt,
+    "failed migration changed the source createdAt",
+  );
+  assert.deepEqual(meta.collections, v1Fixture.meta.collections);
+  assert.deepEqual(meta.sequences, v1Fixture.meta.sequences);
   const loaded = parseLoadedRecords(
     expectOk(
       await call(page, "loadRecords", {
         name,
-        collections: ["orders", "stock"],
-        sequences: { orders: 3, stock: 1 },
+        collections: parseStringArray(meta.collections),
+        sequences: parseSequences(meta.sequences),
         formatVersion: 1,
       }),
     ),
@@ -2325,18 +2336,39 @@ async function recoverFixtureAndCompare(page: Page, name: string): Promise<void>
   );
   assert.equal(restored.info.formatVersion, 2);
   assert.equal(restored.info.version, 2);
+  assert.equal(restored.info.dbId, v1Fixture.meta.dbId);
   assert.deepEqual(restored.info.collections, ["orders", "stock"]);
+  const targetMeta = expectMeta(await call(page, "readMeta", target));
+  assert.equal(targetMeta.formatVersion, 2);
+  assert.equal(targetMeta.version, 2);
+  assert.equal(targetMeta.dbId, v1Fixture.meta.dbId);
+  assert.equal(targetMeta.createdAt, v1Fixture.meta.createdAt);
+  assert.deepEqual(targetMeta.collections, v1Fixture.meta.collections);
+  assert.deepEqual(targetMeta.sequences, v1Fixture.meta.sequences);
   const loaded = parseLoadedRecords(
     expectOk(
       await call(page, "loadRecords", {
         name: target,
-        collections: ["orders", "stock"],
-        sequences: { orders: 3, stock: 1 },
+        collections: parseStringArray(targetMeta.collections),
+        sequences: parseSequences(targetMeta.sequences),
         formatVersion: 2,
       }),
     ),
   );
   assert.deepEqual(actualFixtureRecords(loaded), expectedFixtureRecords());
+  const targetBackup = parseBackup(
+    expectOk(await call(page, "exportBackup", restored.handle)),
+  );
+  assert.equal(targetBackup.formatVersion, 2);
+  assert.equal(targetBackup.database.formatVersion, 2);
+  assert.equal(targetBackup.database.dbId, v1Fixture.meta.dbId);
+  assert.equal(targetBackup.database.createdAt, v1Fixture.meta.createdAt);
+  assert.equal(targetBackup.database.version, 2);
+  assert.deepEqual(targetBackup.database.sequences, v1Fixture.meta.sequences);
+  assert.deepEqual(
+    targetBackup.records.map((record) => [record.collection, record.sequence, record.id, record.value]),
+    expectedFixtureRecords(),
+  );
   expectNull(await call(page, "close", restored.handle));
   expectNull(await call(page, "clearRecovery", name));
   assert.equal(expectOk(await call(page, "recovery", name)), null);
@@ -2440,6 +2472,7 @@ async function main(): Promise<void> {
       assert.equal(freshSupport.locks, true);
       assert.equal(freshSupport.persistApi, true);
       assert.equal(freshSupport.strictDurability, true);
+      assert.equal(freshSupport.checksum, true);
       assert.equal(typeof freshSupport.persisted, "boolean");
       assert.equal(seededSupport.strictDurability, true);
       assert.equal(grant.granted, true, "seeded profile did not grant persistent storage");
@@ -7185,6 +7218,126 @@ async function main(): Promise<void> {
         }
       });
 
+      await check("upgrade: recovery namespace cannot delete a user database", async () => {
+        const user = expectCreated(
+          await call(page, "create", {
+            name: "recovery:orders",
+            collections: ["orders"],
+          }),
+        );
+        expectStrictBatch(
+          await callArgs(page, "batch", [
+            user.handle,
+            [
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "user-row", status: "keep" },
+              },
+            ],
+          ]),
+        );
+        expectNull(await call(page, "close", user.handle));
+
+        await seedV1Fixture(page, "orders", v1Fixture);
+        expectNull(await call(page, "clearRecovery", "orders"));
+        const migrated = expectCreated(await call(page, "open", { name: "orders" }));
+        assert.equal(migrated.info.formatVersion, 2);
+        assert.equal(expectOk(await call(page, "recovery", "orders")), null);
+        expectNull(await call(page, "close", migrated.handle));
+
+        const userAgain = expectCreated(
+          await call(page, "open", { name: "recovery:orders" }),
+        );
+        assert.equal(userAgain.info.version, 1);
+        assert.deepEqual(
+          expectOk(await callArgs(page, "read", [userAgain.handle, "orders", "user-row"])),
+          { id: "user-row", status: "keep" },
+        );
+        expectNull(await call(page, "close", userAgain.handle));
+      });
+
+      await check("upgrade: missing Web Crypto reports capability, not corruption", async () => {
+        const v2 = expectCreated(
+          await call(page, "create", {
+            name: "no-crypto-v2",
+            collections: ["orders"],
+          }),
+        );
+        expectStrictBatch(
+          await callArgs(page, "batch", [
+            v2.handle,
+            [
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "v2", status: "open" },
+              },
+            ],
+          ]),
+        );
+        expectNull(await call(page, "close", v2.handle));
+        await seedV1Fixture(page, "no-crypto-v1", v1Fixture);
+
+        const noCrypto = await openPage(
+          activeContext,
+          server.url,
+          `(() => {
+            try {
+              Object.defineProperty(Crypto.prototype, "subtle", {
+                get: () => undefined,
+                configurable: true,
+              });
+            } catch {
+              Object.defineProperty(crypto, "subtle", {
+                value: undefined,
+                configurable: true,
+              });
+            }
+          })();`,
+        );
+        try {
+          const support = parseSupport(await call(noCrypto, "probe"));
+          assert.equal(support.checksum, false);
+          expectError(
+            await call(noCrypto, "create", {
+              name: "no-crypto-create",
+              collections: ["orders"],
+            }),
+            "capability",
+            "OfflineCapabilityError",
+          );
+          expectError(
+            await call(noCrypto, "open", { name: "no-crypto-v2" }),
+            "capability",
+            "OfflineCapabilityError",
+          );
+          expectError(
+            await call(noCrypto, "open", { name: "no-crypto-v1" }),
+            "capability",
+            "OfflineCapabilityError",
+          );
+          expectError(
+            await call(noCrypto, "restore", {
+              backup: v1BackupFixture,
+              name: "no-crypto-restore",
+            }),
+            "capability",
+            "OfflineCapabilityError",
+          );
+        } finally {
+          await noCrypto.close().catch(() => {});
+        }
+        await assertV1FixtureState(page, "no-crypto-v1");
+        const v2Again = expectCreated(await call(page, "open", { name: "no-crypto-v2" }));
+        assert.equal(v2Again.info.version, 1);
+        assert.deepEqual(
+          expectOk(await callArgs(page, "read", [v2Again.handle, "orders", "v2"])),
+          { id: "v2", status: "open" },
+        );
+        expectNull(await call(page, "close", v2Again.handle));
+      });
+
       await check("browser SIGKILL preserves acknowledged batches and never exposes partial writes", async () => {
         const owner = await openPage(activeContext, server.url);
         const created = expectCreated(
@@ -7392,17 +7545,20 @@ async function main(): Promise<void> {
       });
 
       // The fault suite owns the browser process for each seed, so release the
-      // suite's shared context before it starts.
-      if (context !== undefined) {
-        await context.close().catch(() => {});
-        context = undefined;
+      // suite's shared context before it starts. Upgrade-only runs must not
+      // touch fault traces, manifests, or seeds.
+      if (!upgradeOnly) {
+        if (context !== undefined) {
+          await context.close().catch(() => {});
+          context = undefined;
+        }
+        await runFaultSuite({
+          profile,
+          url: server.url,
+          channel: options.channel,
+          label: options.label,
+        });
       }
-      await runFaultSuite({
-        profile,
-        url: server.url,
-        channel: options.channel,
-        label: options.label,
-      });
 
       if (pageErrors.length > 0) {
         failures.push(`page errors:\n${pageErrors.join("\n")}`);

@@ -1,4 +1,4 @@
-export const OFFLINE_ERROR_CODES = [
+export const OFFLINE_ERROR_CODES = Object.freeze([
   "capability",
   "permission",
   "busy",
@@ -8,7 +8,7 @@ export const OFFLINE_ERROR_CODES = [
   "corruption",
   "quota",
   "conflict",
-] as const;
+] as const);
 
 export type OfflineErrorCode = (typeof OFFLINE_ERROR_CODES)[number];
 

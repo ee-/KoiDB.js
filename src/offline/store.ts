@@ -5,6 +5,7 @@ import {
   OfflineBusyError,
   OfflineCapabilityError,
   OfflineCorruptionError,
+  OfflineError,
   OfflineFormatTooNewError,
   OfflinePermissionError,
   toOfflineError,
@@ -490,6 +491,7 @@ export async function parseCommittedRecords(
       try {
         expected = await recordChecksum(collection, sequence, id, row);
       } catch (error) {
+        if (error instanceof OfflineError) throw error;
         throw new OfflineCorruptionError("Database record checksum could not be verified", {
           cause: error,
         });

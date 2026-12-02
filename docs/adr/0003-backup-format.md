@@ -116,7 +116,7 @@ completes leaves a complete v2 database that opens normally.
 ## Recovery copy
 
 Before migrating a v1 database, `openOfflineDb` writes the legacy snapshot as a
-standard v1 backup to `koidb:recovery:${name}` (store `backup`, key `"backup"`).
+standard v1 backup to `koidb-recovery:${name}` (store `backup`, key `"backup"`).
 The rewrite is a single strict transaction. If it aborts or the page/browser
 exits, the v1 database is unchanged and the copy remains. If cleanup is
 interrupted, v2 is already verified and the next current-format open clears the

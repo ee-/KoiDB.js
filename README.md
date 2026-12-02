@@ -172,7 +172,13 @@ import {
 } from "koidb/offline";
 
 const support = await probeOfflineSupport();
-if (!support.indexedDB || !support.locks || !support.persistApi || !support.strictDurability) {
+if (
+  !support.indexedDB ||
+  !support.locks ||
+  !support.persistApi ||
+  !support.strictDurability ||
+  !support.checksum
+) {
   // Fall back to the in-memory database.
 }
 
@@ -256,7 +262,7 @@ never write it. `FORMAT_VERSION` (2), `LEGACY_FORMAT_VERSION` (1),
 ### Upgrade and recovery
 
 Opening a v1 database first writes a complete v1 recovery backup to the
-separate IndexedDB database `koidb:recovery:${name}` (store `backup`, key
+separate IndexedDB database `koidb-recovery:${name}` (store `backup`, key
 `"backup"`), then rewrites records and metadata in one strict transaction and
 verifies the result. The copy is kept until verification and then deleted. A
 quota failure, transaction abort, page exit, or browser exit before `complete`
@@ -329,7 +335,10 @@ untouched and leave no destination database behind; retry with the same name
 works. Duplicates are rejected as `corruption`; restore never merges or
 deduplicates records. Errors extend `OfflineError` with the same stable codes as
 other offline operations, including `corruption`, `format_too_new`, `quota`, and
-`permission`. Web Crypto (`crypto.subtle`) is required for the SHA-256 checksum.
+`permission`. Web Crypto (`crypto.subtle`) is required for the SHA-256 checksum;
+absence maps to `capability`. Migration interruption tests use real page
+termination at copy/meta/cleanup boundaries; whole-browser SIGKILL evidence
+covers the normal save path, not every migration boundary.
 
 To recover after clearing site data, or on a new device or profile, persist
 storage there and restore the saved JSON. Reusing the original name is allowed

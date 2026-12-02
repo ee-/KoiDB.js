@@ -105,6 +105,7 @@ export interface OfflineSupport {
   readonly persistApi: boolean;
   readonly persisted: boolean | null;
   readonly strictDurability: boolean;
+  readonly checksum: boolean;
 }
 
 export interface OfflineDbOptions {
@@ -133,6 +134,10 @@ export async function probeOfflineSupport(): Promise<OfflineSupport> {
     locks !== undefined &&
     locks !== null &&
     typeof locks.request === "function";
+  const checksum =
+    typeof crypto !== "undefined" &&
+    crypto.subtle !== undefined &&
+    typeof crypto.subtle.digest === "function";
   const storage =
     typeof navigator !== "undefined" ? navigator.storage : undefined;
   const persistApi =
@@ -158,7 +163,14 @@ export async function probeOfflineSupport(): Promise<OfflineSupport> {
     }
   }
 
-  return { indexedDB: hasIndexedDb, locks: hasLocks, persistApi, persisted, strictDurability };
+  return {
+    indexedDB: hasIndexedDb,
+    locks: hasLocks,
+    persistApi,
+    persisted,
+    strictDurability,
+    checksum,
+  };
 }
 
 function buildState(
@@ -334,6 +346,7 @@ class OfflineDatabaseImpl implements OfflineDatabase, QuerySubscriptionHost {
     if (this.#closing !== undefined) {
       throw new Error("Database is closed");
     }
+    requireChecksumSupport();
     try {
       const snapshot = await readDatabaseSnapshot(this.#db, this.name);
       if (snapshot.meta.dbId !== this.dbId) {
@@ -561,12 +574,25 @@ function normalizeCollections(value: unknown): readonly string[] {
   return collections;
 }
 
+function requireChecksumSupport(): void {
+  if (
+    typeof crypto === "undefined" ||
+    crypto.subtle === undefined ||
+    typeof crypto.subtle.digest !== "function"
+  ) {
+    throw new OfflineCapabilityError(
+      "SHA-256 checksums require Web Crypto (crypto.subtle)",
+    );
+  }
+}
+
 function requireBasicSupport(): void {
   if (typeof indexedDB === "undefined" || indexedDB === null) {
     throw new OfflineCapabilityError("IndexedDB is not available");
   }
   requireLockSupport();
   requirePersistenceApi();
+  requireChecksumSupport();
 }
 
 async function requireDurabilityAndPersistence(): Promise<void> {

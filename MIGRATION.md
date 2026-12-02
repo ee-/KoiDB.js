@@ -30,7 +30,9 @@ The v2 layout keeps the same stores and key but wraps each record value as
 
 1. A v2 database is validated, read, and returned.
 2. A v1 database is validated, and a standard v1 recovery backup is written to
-   IndexedDB database `koidb:recovery:${name}` (store `backup`, key `"backup"`).
+   IndexedDB database `koidb-recovery:${name}` (store `backup`, key `"backup"`).
+  This namespace is disjoint from user databases, which always start with
+  `koidb:`; a user database named `recovery:orders` remains untouched.
 3. All records are rewritten as v2 envelopes and metadata is written as
    `formatVersion: 2` in one strict (`durability: "strict"`) transaction.
 4. The v2 database is re-read and its content fingerprint compared.
@@ -85,8 +87,10 @@ when no copy exists.
 | v1 client opens v2 | v2 unchanged | unaffected | `format_too_new`; use a v2 client |
 
 Quota exhaustion maps to `quota`; malformed/unexpected stored state maps to
-`corruption`; an unknown newer format maps to `format_too_new`. No failure path
-publishes a partial v2 database or notifies subscribers.
+`corruption`; an unknown newer format maps to `format_too_new`; missing Web
+Crypto maps to `capability`, never `corruption`. `probeOfflineSupport().checksum`
+reports the SHA-256 capability. No failure path publishes a partial v2 database
+or notifies subscribers.
 
 ## Downgrade rules
 
@@ -108,6 +112,10 @@ publishes a partial v2 database or notifies subscribers.
   manual site-data removal before retrying the same name.
 - Backup checksums authenticate content, not identity; they are not signatures.
 - Browser data eviction or device loss still requires a site-outside backup.
+- Migration interruption verification uses real page termination at each
+  recovery/meta/cleanup boundary plus typed quota/abort failures. The
+  whole-browser SIGKILL suite covers the normal save path, not every migration
+  boundary.
 
 ## Frozen API and error codes
 

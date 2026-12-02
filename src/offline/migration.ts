@@ -27,7 +27,14 @@ export const RECOVERY_STORE = "backup";
 export const RECOVERY_KEY = "backup";
 
 export function recoveryDatabaseName(name: string): string {
-  return `koidb:recovery:${name}`;
+  return `koidb-recovery:${name}`;
+}
+
+function validateRecoveryName(value: unknown): string {
+  if (typeof value !== "string" || value.length === 0) {
+    throw new TypeError("Database name must be a non-empty string");
+  }
+  return value;
 }
 
 function openRecoveryDb(name: string): Promise<IDBDatabase> {
@@ -90,7 +97,7 @@ async function readRecoveryRaw(name: string): Promise<unknown | undefined> {
 export async function readMigrationRecovery(
   name: string,
 ): Promise<OfflineBackup | null> {
-  const raw = await readRecoveryRaw(name);
+  const raw = await readRecoveryRaw(validateRecoveryName(name));
   if (raw === undefined) return null;
   await validateBackup(raw);
   return raw as OfflineBackup;
@@ -98,8 +105,9 @@ export async function readMigrationRecovery(
 
 /** Remove the retained migration recovery copy, if any. */
 export async function clearMigrationRecovery(name: string): Promise<void> {
-  if (!(await databaseExists(recoveryDatabaseName(name)))) return;
-  await deleteDatabase(recoveryDatabaseName(name));
+  const validName = validateRecoveryName(name);
+  if (!(await databaseExists(recoveryDatabaseName(validName)))) return;
+  await deleteDatabase(recoveryDatabaseName(validName));
 }
 
 async function writeRecoveryBackup(

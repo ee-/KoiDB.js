@@ -42,5 +42,27 @@
     "rc1-db.json": "f33f8da4511916c21a610b8c5d7d203f758bc9209a8b188bd69040f0b2ea0b31",
     "rc1-backup.json": "9b168da3ddfee2506be24084aea3c4a609940fec25d4507c2abed4dc387a2989",
     "v1-client.iife.js": "e009ca0d28a1161964efd0e72086b0dd72a70151468253f4deaa2e238802c541"
+  },
+  "reproduction": {
+    "command": "npm run fixture:v1",
+    "uses": "v1-client.iife.js (frozen rc.1 client) in Chrome Stable",
+    "checks": [
+      "IDB schema version 1",
+      "v1 metadata format",
+      "collection order",
+      "sequence counters",
+      "committed version",
+      "record keys/order/values",
+      "v1 backup validation and checksum",
+      "backup records/order/sequences/version",
+      "record content hash",
+      "backup content hash",
+      "frozen client bundle hash"
+    ],
+    "volatileFields": [
+      "dbId",
+      "createdAt",
+      "exportedAt"
+    ]
   }
 }

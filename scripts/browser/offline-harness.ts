@@ -1027,7 +1027,7 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
         throw new Error("Migration recovery injection points are not available");
       }
       const recoveryName = (value: unknown): boolean =>
-        typeof value === "string" && value.startsWith("koidb:recovery:");
+        typeof value === "string" && value.startsWith("koidb-recovery:");
       Object.defineProperty(factoryPrototype, "open", {
         value: function (this: IDBFactory, ...args: unknown[]): IDBOpenDBRequest {
           if (recoveryFailureMode === "open" && recoveryName(args[0])) {

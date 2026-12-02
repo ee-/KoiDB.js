@@ -96,7 +96,7 @@ formats. `formatVersion > 2` is `format_too_new` and is never rewritten.
 and then:
 
 1. Creates a standard v1 backup of the snapshot.
-2. Writes it to a separate recovery database, `koidb:recovery:${name}`,
+2. Writes it to a separate recovery database, `koidb-recovery:${name}`,
    object store `backup`, key `"backup"`.
 3. Rewrites every record as a v2 envelope and writes `formatVersion: 2` in one
    strict IndexedDB transaction.
