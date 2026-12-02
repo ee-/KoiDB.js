@@ -26,7 +26,11 @@
     "test:browser": "tsx scripts/browser/run.ts",
     "test:pack": "tsx scripts/test-pack.ts",
     "test": "npm run build && npm run check && npm run test:unit && npm run test:acceptance && npm run test:browser && npm run test:pack",
-    "prepack": "npm run build"
+    "prepack": "npm run build",
+    "bench:node": "tsx bench/run-node.ts",
+    "bench:browser": "tsx bench/run-browser.ts",
+    "bench:report": "tsx bench/report.ts",
+    "bench": "npm run bench:node && npm run bench:browser && npm run bench:report"
   },
   "keywords": [
     "database",
@@ -37,8 +41,10 @@
   "license": "MIT",
   "dependencies": {},
   "devDependencies": {
+    "@types/lokijs": "1.5.14",
     "@types/node": "^26.6.11",
     "esbuild": "^0.28.2",
+    "lokijs": "1.5.12",
     "playwright": "^1.65.2",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2"

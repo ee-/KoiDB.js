@@ -1,0 +1,61 @@
+# KoiDB.js v0.1 benchmarks
+
+Reproducible Node and Chromium comparison at 10,000 and 100,000 orders. The
+benchmark core in `bench/core/` is pure TypeScript with no Node built-ins and is
+bundled for the browser; the runners only add environment capture and file I/O.
+
+## Commands
+
+```sh
+npm install
+npm run bench:node
+npm run bench:browser
+npm run bench:report
+# or all three:
+npm run bench
+```
+
+`bench:browser` uses Playwright Chromium (required) and tries WebKit. If WebKit
+is unavailable, the run records a measurement gap in `bench/results/gaps.json`
+and the report; it is not a failure. Commands are run from the repository root.
+
+## What is measured
+
+- Fixed seed `20261202`; deterministic rows with scalar business fields and
+  48–95 character payload strings.
+- Scales: 10,000 rows × 30,000 YCSB ops and 100,000 rows × 15,000 YCSB ops per
+  workload; 3,000/1,500 warmup ops; three timed repetitions. A discarded
+  warmup run precedes point, bulk, serial, and order cases; cold-start samples
+  are fresh by design.
+- YCSB-derived workloads A (50/50 read/update), B (95/5), C (100% read), with
+  80% of key choices from the hot 20% of rows.
+- Cold-start first write, bulk load, serial inserts after load (batches of 50
+  repeated 50× per timed run to exceed browser timer resolution), and five
+  order-backfill rounds (mark a top-50 order done and re-query the amount-desc
+  top 50 with the next order backfilling).
+- Implementations: raw `Map`/array baseline (no validation or read copies),
+  KoiDB.js through its public API, and LokiJS 1.5.12 with
+  `indices: ["id"]`, `clone: true`, `disableMeta: true`.
+- Correctness runs before timing on separate instances: read values, update
+  hit flags, top-50 key arrays, and sorted state digests are compared with an
+  independent reference. Timed runs start from fresh instances and discard
+  warmups.
+- Per-operation latency uses `performance.now()`; p50/p99 use nearest-rank.
+  Timed point workloads exclude dataset construction.
+
+The whole suite is intentionally bounded (roughly 1.3M measured point
+operations plus setup and validation) to target under ~10 minutes per runtime.
+Correctness checks are not reduced.
+
+## Output
+
+- `bench/results/v0.1-node.json` — per-run aggregates and environment.
+- `bench/results/v0.1-chrome.json` — same in Chromium.
+- `bench/results/v0.1-webkit.json` — only when WebKit runs.
+- `bench/results/gaps.json` — optional-runtime measurement gaps.
+- `bench/REPORT.md` — generated only from the JSON by `bench/report.ts`;
+  rerunning the report after new results replaces it.
+
+The candidate targets used in the report are 2,000,000 point reads/s,
+200,000 mixed writes/s (YCSB A is the disclosed proxy), and ≤10 KB gzip for the
+core. Bundle sizes are measured with esbuild minification and gzip level 9.

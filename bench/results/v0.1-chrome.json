@@ -1,0 +1,1317 @@
+{
+  "meta": {
+    "suite": "koidb-v0.1-bench",
+    "runtime": "chromium",
+    "versions": {
+      "lokijs": "1.5.12",
+      "chromium": "159.0.8154.6",
+      "playwright": "1.65.2"
+    },
+    "environment": {
+      "os": "darwin 25.5.0",
+      "arch": "arm64",
+      "cpu": "Apple M5 Max",
+      "host": "same-host-sequential",
+      "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.8154.6 Safari/537.36"
+    },
+    "seed": 20261202,
+    "scales": [
+      {
+        "rows": 10000,
+        "opCount": 30000,
+        "warmupOps": 3000,
+        "repetitions": 3
+      },
+      {
+        "rows": 100000,
+        "opCount": 15000,
+        "warmupOps": 1500,
+        "repetitions": 3
+      }
+    ],
+    "coldStartSamples": 20,
+    "bulkLoadRepetitions": 3,
+    "serialInsertRepetitions": 3,
+    "serialInsertCount": 50,
+    "serialInsertBatches": 50,
+    "orderRounds": 5,
+    "orderRepetitions": 3,
+    "percentileMethod": "nearest-rank",
+    "clock": "performance.now()",
+    "validation": {
+      "ok": true,
+      "checks": 420132,
+      "method": "Whole workload per workload/implementation against an independent Map reference: read values, update hits, top-50 key arrays, and sorted state digests; run before timing."
+    },
+    "caveats": [
+      "Native baseline is a raw Map/array: no validation, reads return stored references, and updates replace records; it is not API-equivalent.",
+      "KoiDB uses the public API, including insert/update validation and boundary copies.",
+      "LokiJS 1.5.12 uses in-memory collections with indices [\"id\"], clone:true, and disableMeta:true; reads and top-50 queries clone documents and projected fields exclude $loki.",
+      "Point workloads exclude dataset construction; every timed repetition starts from a freshly loaded instance. Point, bulk-load, serial-insert, and order cases discard one warmup run; cold-start samples are fresh by design and have no warmup.",
+      "The serial-insert workload inserts 50 records per batch and repeats that batch 50 times per timed run to exceed browser timer resolution; throughput is per insert.",
+      "Order-backfill round timings include top-50 verification; setup dataset loads are excluded.",
+      "80% of point operations select keys from the hot 20% of rows; 20% select cold keys.",
+      "Latencies use performance.now() around each operation; p50/p99 use nearest-rank within a run, and aggregates are medians across repetitions.",
+      "Chromium's performance.now() resolution can quantize sub-resolution operations to 0 ms; zero p50/p99 entries are measured values, while throughput uses total elapsed time.",
+      "Node and Chromium ran sequentially on the same host; absolute values are machine-specific."
+    ]
+  },
+  "pointWorkloads": [
+    {
+      "scale": 10000,
+      "workload": "ycsb-a",
+      "implementation": "native",
+      "runs": [
+        {
+          "operations": 30000,
+          "elapsedMs": 7.199999809265137,
+          "throughput": 4166666.777045641,
+          "p50Ms": 0,
+          "p99Ms": 0
+        },
+        {
+          "operations": 30000,
+          "elapsedMs": 5.899999618530273,
+          "throughput": 5084746.091470627,
+          "p50Ms": 0,
+          "p99Ms": 0
+        },
+        {
+          "operations": 30000,
+          "elapsedMs": 5.599999904632568,
+          "throughput": 5357142.948374458,
+          "p50Ms": 0,
+          "p99Ms": 0
+        }
+      ],
+      "aggregate": {
+        "medianThroughput": 5084746.091470627,
+        "medianP50Ms": 0,
+        "medianP99Ms": 0
+      }
+    },
+    {
+      "scale": 10000,
+      "workload": "ycsb-a",
+      "implementation": "koi",
+      "runs": [
+        {
+          "operations": 30000,
+          "elapsedMs": 18.5,
+          "throughput": 1621621.6216216218,
+          "p50Ms": 0,
+          "p99Ms": 0
+        },
+        {
+          "operations": 30000,
+          "elapsedMs": 16.300000190734863,
+          "throughput": 1840490.7760094628,
+          "p50Ms": 0,
+          "p99Ms": 0
+        },
+        {
+          "operations": 30000,
+          "elapsedMs": 18,
+          "throughput": 1666666.6666666667,
+          "p50Ms": 0,
+          "p99Ms": 0
+        }
+      ],
+      "aggregate": {
+        "medianThroughput": 1666666.6666666667,
+        "medianP50Ms": 0,
+        "medianP99Ms": 0
+      }
+    },
+    {
+      "scale": 10000,
+      "workload": "ycsb-a",
+      "implementation": "lokijs",
+      "runs": [
+        {
+          "operations": 30000,
+          "elapsedMs": 103,
+          "throughput": 291262.13592233014,
+          "p50Ms": 0,
+          "p99Ms": 0.09999990463256836
+        },
+        {
+          "operations": 30000,
+          "elapsedMs": 100.80000019073486,
+          "throughput": 297619.0470558896,
+          "p50Ms": 0,
+          "p99Ms": 0.09999990463256836
+        },
+        {
+          "operations": 30000,
+          "elapsedMs": 95.2000002861023,
+          "throughput": 315126.04947312723,
+          "p50Ms": 0,
+          "p99Ms": 0.09999990463256836
+        }
+      ],
+      "aggregate": {
+        "medianThroughput": 297619.0470558896,
+        "medianP50Ms": 0,
+        "medianP99Ms": 0.09999990463256836
+      }
+    },
+    {
+      "scale": 10000,
+      "workload": "ycsb-b",
+      "implementation": "native",
+      "runs": [
+        {
+          "operations": 30000,
+          "elapsedMs": 5.300000190734863,
+          "throughput": 5660377.154786554,
+          "p50Ms": 0,
+          "p99Ms": 0
+        },
+        {
+          "operations": 30000,
+          "elapsedMs": 4.900000095367432,
+          "throughput": 6122448.860432199,
+          "p50Ms": 0,
+          "p99Ms": 0
+        },
+        {
+          "operations": 30000,
+          "elapsedMs": 5,
+          "throughput": 6000000,
+          "p50Ms": 0,
+          "p99Ms": 0
+        }
+      ],
+      "aggregate": {
+        "medianThroughput": 6000000,
+        "medianP50Ms": 0,
+        "medianP99Ms": 0
+      }
+    },
+    {
+      "scale": 10000,
+      "workload": "ycsb-b",
+      "implementation": "koi",
+      "runs": [
+        {
+          "operations": 30000,
+          "elapsedMs": 16.800000190734863,
+          "throughput": 1785714.2654405972,
+          "p50Ms": 0,
+          "p99Ms": 0
+        },
+        {
+          "operations": 30000,
+          "elapsedMs": 14.5,
+          "throughput": 2068965.5172413792,
+          "p50Ms": 0,
+          "p99Ms": 0
+        },
+        {
+          "operations": 30000,
+          "elapsedMs": 14.5,
+          "throughput": 2068965.5172413792,
+          "p50Ms": 0,
+          "p99Ms": 0
+        }
+      ],
+      "aggregate": {
+        "medianThroughput": 2068965.5172413792,
+        "medianP50Ms": 0,
+        "medianP99Ms": 0
+      }
+    },
+    {
+      "scale": 10000,
+      "workload": "ycsb-b",
+      "implementation": "lokijs",
+      "runs": [
+        {
+          "operations": 30000,
+          "elapsedMs": 38.30000019073486,
+          "throughput": 783289.813331575,
+          "p50Ms": 0,
+          "p99Ms": 0
+        },
+        {
+          "operations": 30000,
+          "elapsedMs": 26.800000190734863,
+          "throughput": 1119402.9771078667,
+          "p50Ms": 0,
+          "p99Ms": 0
+        },
+        {
+          "operations": 30000,
+          "elapsedMs": 24.800000190734863,
+          "throughput": 1209677.4100513041,
+          "p50Ms": 0,
+          "p99Ms": 0
+        }
+      ],
+      "aggregate": {
+        "medianThroughput": 1119402.9771078667,
+        "medianP50Ms": 0,
+        "medianP99Ms": 0
+      }
+    },
+    {
+      "scale": 10000,
+      "workload": "ycsb-c",
+      "implementation": "native",
+      "runs": [
+        {
+          "operations": 30000,
+          "elapsedMs": 4.799999713897705,
+          "throughput": 6250000.372529052,
+          "p50Ms": 0,
+          "p99Ms": 0
+        },
+        {
+          "operations": 30000,
+          "elapsedMs": 5,
+          "throughput": 6000000,
+          "p50Ms": 0,
+          "p99Ms": 0
+        },
+        {
+          "operations": 30000,
+          "elapsedMs": 4.599999904632568,
+          "throughput": 6521739.26564381,
+          "p50Ms": 0,
+          "p99Ms": 0
+        }
+      ],
+      "aggregate": {
+        "medianThroughput": 6250000.372529052,
+        "medianP50Ms": 0,
+        "medianP99Ms": 0
+      }
+    },
+    {
+      "scale": 10000,
+      "workload": "ycsb-c",
+      "implementation": "koi",
+      "runs": [
+        {
+          "operations": 30000,
+          "elapsedMs": 13.400000095367432,
+          "throughput": 2238805.9542157333,
+          "p50Ms": 0,
+          "p99Ms": 0
+        },
+        {
+          "operations": 30000,
+          "elapsedMs": 13.600000381469727,
+          "throughput": 2205882.2910678447,
+          "p50Ms": 0,
+          "p99Ms": 0
+        },
+        {
+          "operations": 30000,
+          "elapsedMs": 13.400000095367432,
+          "throughput": 2238805.9542157333,
+          "p50Ms": 0,
+          "p99Ms": 0
+        }
+      ],
+      "aggregate": {
+        "medianThroughput": 2238805.9542157333,
+        "medianP50Ms": 0,
+        "medianP99Ms": 0
+      }
+    },
+    {
+      "scale": 10000,
+      "workload": "ycsb-c",
+      "implementation": "lokijs",
+      "runs": [
+        {
+          "operations": 30000,
+          "elapsedMs": 19.300000190734863,
+          "throughput": 1554404.1297161109,
+          "p50Ms": 0,
+          "p99Ms": 0
+        },
+        {
+          "operations": 30000,
+          "elapsedMs": 19.699999809265137,
+          "throughput": 1522842.6543380297,
+          "p50Ms": 0,
+          "p99Ms": 0
+        },
+        {
+          "operations": 30000,
+          "elapsedMs": 19.59999990463257,
+          "throughput": 1530612.2523454367,
+          "p50Ms": 0,
+          "p99Ms": 0
+        }
+      ],
+      "aggregate": {
+        "medianThroughput": 1530612.2523454367,
+        "medianP50Ms": 0,
+        "medianP99Ms": 0
+      }
+    },
+    {
+      "scale": 100000,
+      "workload": "ycsb-a",
+      "implementation": "native",
+      "runs": [
+        {
+          "operations": 15000,
+          "elapsedMs": 5.200000286102295,
+          "throughput": 2884615.2259048005,
+          "p50Ms": 0,
+          "p99Ms": 0
+        },
+        {
+          "operations": 15000,
+          "elapsedMs": 4,
+          "throughput": 3750000,
+          "p50Ms": 0,
+          "p99Ms": 0
+        },
+        {
+          "operations": 15000,
+          "elapsedMs": 3.5,
+          "throughput": 4285714.285714285,
+          "p50Ms": 0,
+          "p99Ms": 0
+        }
+      ],
+      "aggregate": {
+        "medianThroughput": 3750000,
+        "medianP50Ms": 0,
+        "medianP99Ms": 0
+      }
+    },
+    {
+      "scale": 100000,
+      "workload": "ycsb-a",
+      "implementation": "koi",
+      "runs": [
+        {
+          "operations": 15000,
+          "elapsedMs": 12.5,
+          "throughput": 1200000,
+          "p50Ms": 0,
+          "p99Ms": 0
+        },
+        {
+          "operations": 15000,
+          "elapsedMs": 10.900000095367432,
+          "throughput": 1376146.776950497,
+          "p50Ms": 0,
+          "p99Ms": 0
+        },
+        {
+          "operations": 15000,
+          "elapsedMs": 10.300000190734863,
+          "throughput": 1456310.6526437656,
+          "p50Ms": 0,
+          "p99Ms": 0
+        }
+      ],
+      "aggregate": {
+        "medianThroughput": 1376146.776950497,
+        "medianP50Ms": 0,
+        "medianP99Ms": 0
+      }
+    },
+    {
+      "scale": 100000,
+      "workload": "ycsb-a",
+      "implementation": "lokijs",
+      "runs": [
+        {
+          "operations": 15000,
+          "elapsedMs": 469.40000009536743,
+          "throughput": 31955.688105991623,
+          "p50Ms": 0,
+          "p99Ms": 0.19999980926513672
+        },
+        {
+          "operations": 15000,
+          "elapsedMs": 472.80000019073486,
+          "throughput": 31725.88831207438,
+          "p50Ms": 0,
+          "p99Ms": 0.19999980926513672
+        },
+        {
+          "operations": 15000,
+          "elapsedMs": 475.59999990463257,
+          "throughput": 31539.10850085745,
+          "p50Ms": 0,
+          "p99Ms": 0.19999980926513672
+        }
+      ],
+      "aggregate": {
+        "medianThroughput": 31725.88831207438,
+        "medianP50Ms": 0,
+        "medianP99Ms": 0.19999980926513672
+      }
+    },
+    {
+      "scale": 100000,
+      "workload": "ycsb-b",
+      "implementation": "native",
+      "runs": [
+        {
+          "operations": 15000,
+          "elapsedMs": 3.6999998092651367,
+          "throughput": 4054054.2630404015,
+          "p50Ms": 0,
+          "p99Ms": 0
+        },
+        {
+          "operations": 15000,
+          "elapsedMs": 3,
+          "throughput": 5000000,
+          "p50Ms": 0,
+          "p99Ms": 0
+        },
+        {
+          "operations": 15000,
+          "elapsedMs": 3.0999999046325684,
+          "throughput": 4838709.826275912,
+          "p50Ms": 0,
+          "p99Ms": 0
+        }
+      ],
+      "aggregate": {
+        "medianThroughput": 4838709.826275912,
+        "medianP50Ms": 0,
+        "medianP99Ms": 0
+      }
+    },
+    {
+      "scale": 100000,
+      "workload": "ycsb-b",
+      "implementation": "koi",
+      "runs": [
+        {
+          "operations": 15000,
+          "elapsedMs": 15.200000286102295,
+          "throughput": 986842.0866883036,
+          "p50Ms": 0,
+          "p99Ms": 0
+        },
+        {
+          "operations": 15000,
+          "elapsedMs": 12.900000095367432,
+          "throughput": 1162790.6890781117,
+          "p50Ms": 0,
+          "p99Ms": 0
+        },
+        {
+          "operations": 15000,
+          "elapsedMs": 11.100000381469727,
+          "throughput": 1351351.3049099448,
+          "p50Ms": 0,
+          "p99Ms": 0
+        }
+      ],
+      "aggregate": {
+        "medianThroughput": 1162790.6890781117,
+        "medianP50Ms": 0,
+        "medianP99Ms": 0
+      }
+    },
+    {
+      "scale": 100000,
+      "workload": "ycsb-b",
+      "implementation": "lokijs",
+      "runs": [
+        {
+          "operations": 15000,
+          "elapsedMs": 65,
+          "throughput": 230769.23076923075,
+          "p50Ms": 0,
+          "p99Ms": 0.09999990463256836
+        },
+        {
+          "operations": 15000,
+          "elapsedMs": 58.59999990463257,
+          "throughput": 255972.6966623116,
+          "p50Ms": 0,
+          "p99Ms": 0.09999990463256836
+        },
+        {
+          "operations": 15000,
+          "elapsedMs": 56.799999713897705,
+          "throughput": 264084.5083724504,
+          "p50Ms": 0,
+          "p99Ms": 0.09999990463256836
+        }
+      ],
+      "aggregate": {
+        "medianThroughput": 255972.6966623116,
+        "medianP50Ms": 0,
+        "medianP99Ms": 0.09999990463256836
+      }
+    },
+    {
+      "scale": 100000,
+      "workload": "ycsb-c",
+      "implementation": "native",
+      "runs": [
+        {
+          "operations": 15000,
+          "elapsedMs": 3,
+          "throughput": 5000000,
+          "p50Ms": 0,
+          "p99Ms": 0
+        },
+        {
+          "operations": 15000,
+          "elapsedMs": 2.3999996185302734,
+          "throughput": 6250000.993410905,
+          "p50Ms": 0,
+          "p99Ms": 0
+        },
+        {
+          "operations": 15000,
+          "elapsedMs": 2.0999999046325684,
+          "throughput": 7142857.467236176,
+          "p50Ms": 0,
+          "p99Ms": 0
+        }
+      ],
+      "aggregate": {
+        "medianThroughput": 6250000.993410905,
+        "medianP50Ms": 0,
+        "medianP99Ms": 0
+      }
+    },
+    {
+      "scale": 100000,
+      "workload": "ycsb-c",
+      "implementation": "koi",
+      "runs": [
+        {
+          "operations": 15000,
+          "elapsedMs": 8,
+          "throughput": 1875000,
+          "p50Ms": 0,
+          "p99Ms": 0
+        },
+        {
+          "operations": 15000,
+          "elapsedMs": 11.200000286102295,
+          "throughput": 1339285.6800738655,
+          "p50Ms": 0,
+          "p99Ms": 0
+        },
+        {
+          "operations": 15000,
+          "elapsedMs": 7.700000286102295,
+          "throughput": 1948051.8756698556,
+          "p50Ms": 0,
+          "p99Ms": 0
+        }
+      ],
+      "aggregate": {
+        "medianThroughput": 1875000,
+        "medianP50Ms": 0,
+        "medianP99Ms": 0
+      }
+    },
+    {
+      "scale": 100000,
+      "workload": "ycsb-c",
+      "implementation": "lokijs",
+      "runs": [
+        {
+          "operations": 15000,
+          "elapsedMs": 20.299999713897705,
+          "throughput": 738916.2665717064,
+          "p50Ms": 0,
+          "p99Ms": 0
+        },
+        {
+          "operations": 15000,
+          "elapsedMs": 19.199999809265137,
+          "throughput": 781250.0077610215,
+          "p50Ms": 0,
+          "p99Ms": 0
+        },
+        {
+          "operations": 15000,
+          "elapsedMs": 20.399999618530273,
+          "throughput": 735294.1313966888,
+          "p50Ms": 0,
+          "p99Ms": 0
+        }
+      ],
+      "aggregate": {
+        "medianThroughput": 738916.2665717064,
+        "medianP50Ms": 0,
+        "medianP99Ms": 0
+      }
+    }
+  ],
+  "coldStart": [
+    {
+      "scale": 10000,
+      "implementation": "native",
+      "samples": 20,
+      "meanMs": 0,
+      "p50Ms": 0,
+      "p99Ms": 0,
+      "minMs": 0,
+      "maxMs": 0
+    },
+    {
+      "scale": 10000,
+      "implementation": "koi",
+      "samples": 20,
+      "meanMs": 0,
+      "p50Ms": 0,
+      "p99Ms": 0,
+      "minMs": 0,
+      "maxMs": 0
+    },
+    {
+      "scale": 10000,
+      "implementation": "lokijs",
+      "samples": 20,
+      "meanMs": 0.004999995231628418,
+      "p50Ms": 0,
+      "p99Ms": 0.09999990463256836,
+      "minMs": 0,
+      "maxMs": 0.09999990463256836
+    },
+    {
+      "scale": 100000,
+      "implementation": "native",
+      "samples": 20,
+      "meanMs": 0,
+      "p50Ms": 0,
+      "p99Ms": 0,
+      "minMs": 0,
+      "maxMs": 0
+    },
+    {
+      "scale": 100000,
+      "implementation": "koi",
+      "samples": 20,
+      "meanMs": 0,
+      "p50Ms": 0,
+      "p99Ms": 0,
+      "minMs": 0,
+      "maxMs": 0
+    },
+    {
+      "scale": 100000,
+      "implementation": "lokijs",
+      "samples": 20,
+      "meanMs": 0.004999995231628418,
+      "p50Ms": 0,
+      "p99Ms": 0.09999990463256836,
+      "minMs": 0,
+      "maxMs": 0.09999990463256836
+    }
+  ],
+  "bulkLoad": [
+    {
+      "scale": 10000,
+      "implementation": "native",
+      "runs": [
+        {
+          "rows": 10000,
+          "elapsedMs": 2.0999999046325684,
+          "throughput": 4761904.978157451,
+          "p50Ms": 0,
+          "p99Ms": 0
+        },
+        {
+          "rows": 10000,
+          "elapsedMs": 2.1999998092651367,
+          "throughput": 4545454.939534876,
+          "p50Ms": 0,
+          "p99Ms": 0
+        },
+        {
+          "rows": 10000,
+          "elapsedMs": 2.200000286102295,
+          "throughput": 4545453.954334179,
+          "p50Ms": 0,
+          "p99Ms": 0
+        }
+      ],
+      "aggregate": {
+        "medianThroughput": 4545454.939534876,
+        "medianP50Ms": 0,
+        "medianP99Ms": 0
+      }
+    },
+    {
+      "scale": 10000,
+      "implementation": "koi",
+      "runs": [
+        {
+          "rows": 10000,
+          "elapsedMs": 5.200000286102295,
+          "throughput": 1923076.817269867,
+          "p50Ms": 0,
+          "p99Ms": 0
+        },
+        {
+          "rows": 10000,
+          "elapsedMs": 5.100000381469727,
+          "throughput": 1960784.1670627843,
+          "p50Ms": 0,
+          "p99Ms": 0
+        },
+        {
+          "rows": 10000,
+          "elapsedMs": 5.5,
+          "throughput": 1818181.8181818184,
+          "p50Ms": 0,
+          "p99Ms": 0
+        }
+      ],
+      "aggregate": {
+        "medianThroughput": 1923076.817269867,
+        "medianP50Ms": 0,
+        "medianP99Ms": 0
+      }
+    },
+    {
+      "scale": 10000,
+      "implementation": "lokijs",
+      "runs": [
+        {
+          "rows": 10000,
+          "elapsedMs": 19.200000286102295,
+          "throughput": 520833.32557231194,
+          "p50Ms": 0,
+          "p99Ms": 0.09999990463256836
+        },
+        {
+          "rows": 10000,
+          "elapsedMs": 19.300000190734863,
+          "throughput": 518134.7099053703,
+          "p50Ms": 0,
+          "p99Ms": 0.09999990463256836
+        },
+        {
+          "rows": 10000,
+          "elapsedMs": 19.399999618530273,
+          "throughput": 515463.9276615404,
+          "p50Ms": 0,
+          "p99Ms": 0.09999990463256836
+        }
+      ],
+      "aggregate": {
+        "medianThroughput": 518134.7099053703,
+        "medianP50Ms": 0,
+        "medianP99Ms": 0.09999990463256836
+      }
+    },
+    {
+      "scale": 100000,
+      "implementation": "native",
+      "runs": [
+        {
+          "rows": 100000,
+          "elapsedMs": 16.09999990463257,
+          "throughput": 6211180.161015174,
+          "p50Ms": 0,
+          "p99Ms": 0
+        },
+        {
+          "rows": 100000,
+          "elapsedMs": 14.699999809265137,
+          "throughput": 6802721.176701776,
+          "p50Ms": 0,
+          "p99Ms": 0
+        },
+        {
+          "rows": 100000,
+          "elapsedMs": 14.700000286102295,
+          "throughput": 6802720.956035777,
+          "p50Ms": 0,
+          "p99Ms": 0
+        }
+      ],
+      "aggregate": {
+        "medianThroughput": 6802720.956035777,
+        "medianP50Ms": 0,
+        "medianP99Ms": 0
+      }
+    },
+    {
+      "scale": 100000,
+      "implementation": "koi",
+      "runs": [
+        {
+          "rows": 100000,
+          "elapsedMs": 45.799999713897705,
+          "throughput": 2183406.127176365,
+          "p50Ms": 0,
+          "p99Ms": 0
+        },
+        {
+          "rows": 100000,
+          "elapsedMs": 43.60000038146973,
+          "throughput": 2293577.9615841615,
+          "p50Ms": 0,
+          "p99Ms": 0
+        },
+        {
+          "rows": 100000,
+          "elapsedMs": 44.09999990463257,
+          "throughput": 2267573.7010488133,
+          "p50Ms": 0,
+          "p99Ms": 0
+        }
+      ],
+      "aggregate": {
+        "medianThroughput": 2267573.7010488133,
+        "medianP50Ms": 0,
+        "medianP99Ms": 0
+      }
+    },
+    {
+      "scale": 100000,
+      "implementation": "lokijs",
+      "runs": [
+        {
+          "rows": 100000,
+          "elapsedMs": 179.59999990463257,
+          "throughput": 556792.8733468815,
+          "p50Ms": 0,
+          "p99Ms": 0.09999990463256836
+        },
+        {
+          "rows": 100000,
+          "elapsedMs": 177,
+          "throughput": 564971.7514124294,
+          "p50Ms": 0,
+          "p99Ms": 0.09999990463256836
+        },
+        {
+          "rows": 100000,
+          "elapsedMs": 181.89999961853027,
+          "throughput": 549752.6124778119,
+          "p50Ms": 0,
+          "p99Ms": 0.09999990463256836
+        }
+      ],
+      "aggregate": {
+        "medianThroughput": 556792.8733468815,
+        "medianP50Ms": 0,
+        "medianP99Ms": 0.09999990463256836
+      }
+    }
+  ],
+  "serialInsert": [
+    {
+      "scale": 10000,
+      "implementation": "native",
+      "inserts": 50,
+      "batches": 50,
+      "runs": [
+        {
+          "operations": 2500,
+          "elapsedMs": 0.5,
+          "throughput": 5000000,
+          "p50Ms": 0,
+          "p99Ms": 0
+        },
+        {
+          "operations": 2500,
+          "elapsedMs": 0.5999999046325684,
+          "throughput": 4166667.328940603,
+          "p50Ms": 0,
+          "p99Ms": 0
+        },
+        {
+          "operations": 2500,
+          "elapsedMs": 0.5,
+          "throughput": 5000000,
+          "p50Ms": 0,
+          "p99Ms": 0
+        }
+      ],
+      "aggregate": {
+        "medianThroughput": 5000000,
+        "medianP50Ms": 0,
+        "medianP99Ms": 0
+      }
+    },
+    {
+      "scale": 10000,
+      "implementation": "koi",
+      "inserts": 50,
+      "batches": 50,
+      "runs": [
+        {
+          "operations": 2500,
+          "elapsedMs": 1.3999996185302734,
+          "throughput": 1785714.7722829469,
+          "p50Ms": 0,
+          "p99Ms": 0
+        },
+        {
+          "operations": 2500,
+          "elapsedMs": 2.9000000953674316,
+          "throughput": 862068.9371678274,
+          "p50Ms": 0,
+          "p99Ms": 0
+        },
+        {
+          "operations": 2500,
+          "elapsedMs": 1.0999999046325684,
+          "throughput": 2272727.469767438,
+          "p50Ms": 0,
+          "p99Ms": 0
+        }
+      ],
+      "aggregate": {
+        "medianThroughput": 1785714.7722829469,
+        "medianP50Ms": 0,
+        "medianP99Ms": 0
+      }
+    },
+    {
+      "scale": 10000,
+      "implementation": "lokijs",
+      "inserts": 50,
+      "batches": 50,
+      "runs": [
+        {
+          "operations": 2500,
+          "elapsedMs": 5.5,
+          "throughput": 454545.4545454546,
+          "p50Ms": 0,
+          "p99Ms": 0.09999990463256836
+        },
+        {
+          "operations": 2500,
+          "elapsedMs": 5,
+          "throughput": 500000,
+          "p50Ms": 0,
+          "p99Ms": 0.09999990463256836
+        },
+        {
+          "operations": 2500,
+          "elapsedMs": 6.099999904632568,
+          "throughput": 409836.0719811497,
+          "p50Ms": 0,
+          "p99Ms": 0.09999990463256836
+        }
+      ],
+      "aggregate": {
+        "medianThroughput": 454545.4545454546,
+        "medianP50Ms": 0,
+        "medianP99Ms": 0.09999990463256836
+      }
+    },
+    {
+      "scale": 100000,
+      "implementation": "native",
+      "inserts": 50,
+      "batches": 50,
+      "runs": [
+        {
+          "operations": 2500,
+          "elapsedMs": 0.40000009536743164,
+          "throughput": 6249998.509884236,
+          "p50Ms": 0,
+          "p99Ms": 0
+        },
+        {
+          "operations": 2500,
+          "elapsedMs": 0.39999961853027344,
+          "throughput": 6250005.960470161,
+          "p50Ms": 0,
+          "p99Ms": 0
+        },
+        {
+          "operations": 2500,
+          "elapsedMs": 0.40000009536743164,
+          "throughput": 6249998.509884236,
+          "p50Ms": 0,
+          "p99Ms": 0
+        }
+      ],
+      "aggregate": {
+        "medianThroughput": 6249998.509884236,
+        "medianP50Ms": 0,
+        "medianP99Ms": 0
+      }
+    },
+    {
+      "scale": 100000,
+      "implementation": "koi",
+      "inserts": 50,
+      "batches": 50,
+      "runs": [
+        {
+          "operations": 2500,
+          "elapsedMs": 1.0999999046325684,
+          "throughput": 2272727.469767438,
+          "p50Ms": 0,
+          "p99Ms": 0
+        },
+        {
+          "operations": 2500,
+          "elapsedMs": 1,
+          "throughput": 2500000,
+          "p50Ms": 0,
+          "p99Ms": 0
+        },
+        {
+          "operations": 2500,
+          "elapsedMs": 1.1999998092651367,
+          "throughput": 2083333.6644703015,
+          "p50Ms": 0,
+          "p99Ms": 0
+        }
+      ],
+      "aggregate": {
+        "medianThroughput": 2272727.469767438,
+        "medianP50Ms": 0,
+        "medianP99Ms": 0
+      }
+    },
+    {
+      "scale": 100000,
+      "implementation": "lokijs",
+      "inserts": 50,
+      "batches": 50,
+      "runs": [
+        {
+          "operations": 2500,
+          "elapsedMs": 4.700000286102295,
+          "throughput": 531914.861237859,
+          "p50Ms": 0,
+          "p99Ms": 0.09999990463256836
+        },
+        {
+          "operations": 2500,
+          "elapsedMs": 4.700000286102295,
+          "throughput": 531914.861237859,
+          "p50Ms": 0,
+          "p99Ms": 0.09999990463256836
+        },
+        {
+          "operations": 2500,
+          "elapsedMs": 5.599999904632568,
+          "throughput": 446428.57903120486,
+          "p50Ms": 0,
+          "p99Ms": 0.09999990463256836
+        }
+      ],
+      "aggregate": {
+        "medianThroughput": 531914.861237859,
+        "medianP50Ms": 0,
+        "medianP99Ms": 0.09999990463256836
+      }
+    }
+  ],
+  "orderBackfill": [
+    {
+      "scale": 10000,
+      "implementation": "native",
+      "rounds": 5,
+      "runs": [
+        {
+          "rounds": 5,
+          "elapsedMs": 11.800000190734863,
+          "p50RoundMs": 2.3000001907348633,
+          "p99RoundMs": 2.5999999046325684,
+          "validated": true
+        },
+        {
+          "rounds": 5,
+          "elapsedMs": 11.399999618530273,
+          "p50RoundMs": 2.299999713897705,
+          "p99RoundMs": 2.4000000953674316,
+          "validated": true
+        },
+        {
+          "rounds": 5,
+          "elapsedMs": 11.400000095367432,
+          "p50RoundMs": 2.3000001907348633,
+          "p99RoundMs": 2.4000000953674316,
+          "validated": true
+        }
+      ],
+      "aggregate": {
+        "medianElapsedMs": 11.400000095367432,
+        "medianP50RoundMs": 2.3000001907348633,
+        "medianP99RoundMs": 2.4000000953674316
+      }
+    },
+    {
+      "scale": 10000,
+      "implementation": "koi",
+      "rounds": 5,
+      "runs": [
+        {
+          "rounds": 5,
+          "elapsedMs": 23.199999809265137,
+          "p50RoundMs": 4.300000190734863,
+          "p99RoundMs": 5.899999618530273,
+          "validated": true
+        },
+        {
+          "rounds": 5,
+          "elapsedMs": 24.300000190734863,
+          "p50RoundMs": 4.699999809265137,
+          "p99RoundMs": 5.599999904632568,
+          "validated": true
+        },
+        {
+          "rounds": 5,
+          "elapsedMs": 23,
+          "p50RoundMs": 4.599999904632568,
+          "p99RoundMs": 4.900000095367432,
+          "validated": true
+        }
+      ],
+      "aggregate": {
+        "medianElapsedMs": 23.199999809265137,
+        "medianP50RoundMs": 4.599999904632568,
+        "medianP99RoundMs": 5.599999904632568
+      }
+    },
+    {
+      "scale": 10000,
+      "implementation": "lokijs",
+      "rounds": 5,
+      "runs": [
+        {
+          "rounds": 5,
+          "elapsedMs": 52.40000009536743,
+          "p50RoundMs": 10,
+          "p99RoundMs": 11.700000286102295,
+          "validated": true
+        },
+        {
+          "rounds": 5,
+          "elapsedMs": 50.30000019073486,
+          "p50RoundMs": 10.299999713897705,
+          "p99RoundMs": 11.300000190734863,
+          "validated": true
+        },
+        {
+          "rounds": 5,
+          "elapsedMs": 46.69999980926514,
+          "p50RoundMs": 9.199999809265137,
+          "p99RoundMs": 10.699999809265137,
+          "validated": true
+        }
+      ],
+      "aggregate": {
+        "medianElapsedMs": 50.30000019073486,
+        "medianP50RoundMs": 10,
+        "medianP99RoundMs": 11.300000190734863
+      }
+    },
+    {
+      "scale": 100000,
+      "implementation": "native",
+      "rounds": 5,
+      "runs": [
+        {
+          "rounds": 5,
+          "elapsedMs": 125.5,
+          "p50RoundMs": 25.100000381469727,
+          "p99RoundMs": 25.299999713897705,
+          "validated": true
+        },
+        {
+          "rounds": 5,
+          "elapsedMs": 121.09999990463257,
+          "p50RoundMs": 24.199999809265137,
+          "p99RoundMs": 24.5,
+          "validated": true
+        },
+        {
+          "rounds": 5,
+          "elapsedMs": 121.39999961853027,
+          "p50RoundMs": 24.100000381469727,
+          "p99RoundMs": 24.899999618530273,
+          "validated": true
+        }
+      ],
+      "aggregate": {
+        "medianElapsedMs": 121.39999961853027,
+        "medianP50RoundMs": 24.199999809265137,
+        "medianP99RoundMs": 24.899999618530273
+      }
+    },
+    {
+      "scale": 100000,
+      "implementation": "koi",
+      "rounds": 5,
+      "runs": [
+        {
+          "rounds": 5,
+          "elapsedMs": 222.90000009536743,
+          "p50RoundMs": 44.5,
+          "p99RoundMs": 46.10000038146973,
+          "validated": true
+        },
+        {
+          "rounds": 5,
+          "elapsedMs": 223.19999980926514,
+          "p50RoundMs": 44.19999980926514,
+          "p99RoundMs": 47.90000009536743,
+          "validated": true
+        },
+        {
+          "rounds": 5,
+          "elapsedMs": 221.19999980926514,
+          "p50RoundMs": 44,
+          "p99RoundMs": 45.89999961853027,
+          "validated": true
+        }
+      ],
+      "aggregate": {
+        "medianElapsedMs": 222.90000009536743,
+        "medianP50RoundMs": 44.19999980926514,
+        "medianP99RoundMs": 46.10000038146973
+      }
+    },
+    {
+      "scale": 100000,
+      "implementation": "lokijs",
+      "rounds": 5,
+      "runs": [
+        {
+          "rounds": 5,
+          "elapsedMs": 455.19999980926514,
+          "p50RoundMs": 85.09999990463257,
+          "p99RoundMs": 109.5,
+          "validated": true
+        },
+        {
+          "rounds": 5,
+          "elapsedMs": 426.1000003814697,
+          "p50RoundMs": 82.7000002861023,
+          "p99RoundMs": 95.30000019073486,
+          "validated": true
+        },
+        {
+          "rounds": 5,
+          "elapsedMs": 453.5,
+          "p50RoundMs": 85.40000009536743,
+          "p99RoundMs": 105.2999997138977,
+          "validated": true
+        }
+      ],
+      "aggregate": {
+        "medianElapsedMs": 453.5,
+        "medianP50RoundMs": 85.09999990463257,
+        "medianP99RoundMs": 105.2999997138977
+      }
+    }
+  ]
+}

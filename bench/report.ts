@@ -1,0 +1,296 @@
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import type {
+  BenchSuiteResult,
+  ColdStartResult,
+  PointResult,
+} from "./core/types.js";
+import { WORKLOADS } from "./core/workloads.js";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+const results = join(root, "bench/results");
+type StoredResult = BenchSuiteResult;
+interface Gaps {
+  readonly attempted: boolean;
+  readonly webkit: { readonly available: boolean; readonly reason?: string };
+}
+
+const node = JSON.parse(await readFile(join(results, "v0.1-node.json"), "utf8")) as StoredResult;
+const chrome = JSON.parse(await readFile(join(results, "v0.1-chrome.json"), "utf8")) as StoredResult;
+let webkit: StoredResult | undefined;
+try {
+  webkit = JSON.parse(await readFile(join(results, "v0.1-webkit.json"), "utf8")) as StoredResult;
+} catch {
+  webkit = undefined;
+}
+let gaps: Gaps | undefined;
+try {
+  gaps = JSON.parse(await readFile(join(results, "gaps.json"), "utf8")) as Gaps;
+} catch {
+  gaps = undefined;
+}
+
+const implementations = ["native", "koi", "lokijs"];
+const targetReadsPerSecond = 2_000_000;
+const targetMixedWritesPerSecond = 200_000;
+const targetGzipBytes = 10 * 1024;
+
+function int(value: number): string {
+  return Math.round(value).toLocaleString("en-US");
+}
+
+function decimal(value: number, digits = 3): string {
+  return value.toFixed(digits);
+}
+
+function factor(value: number): string {
+  return `${decimal(value, 2)}×`;
+}
+
+function gapText(target: number, measured: number): string {
+  return measured >= target
+    ? `met (${factor(target / measured)} of target)`
+    : `${factor(target / measured)} slower`;
+}
+
+function point(result: StoredResult, scale: number, workload: string, implementation: string): PointResult {
+  const found = result.pointWorkloads.find(
+    (entry) =>
+      entry.scale === scale &&
+      entry.workload === workload &&
+      entry.implementation === implementation,
+  );
+  if (found === undefined) {
+    throw new Error(`Missing point result ${scale}/${workload}/${implementation} for ${result.meta.runtime}`);
+  }
+  return found;
+}
+
+function cold(result: StoredResult, scale: number, implementation: string): ColdStartResult {
+  const found = result.coldStart.find(
+    (entry) => entry.scale === scale && entry.implementation === implementation,
+  );
+  if (found === undefined) {
+    throw new Error(`Missing cold-start result ${scale}/${implementation} for ${result.meta.runtime}`);
+  }
+  return found;
+}
+
+function environmentTable(result: StoredResult): string[] {
+  const versions = Object.entries(result.meta.versions)
+    .map(([name, version]) => `${name} ${version}`)
+    .join(", ");
+  return [
+    "| Field | Value |",
+    "| --- | --- |",
+    `| Runtime | ${result.meta.runtime} |`,
+    `| Versions | ${versions} |`,
+    `| OS | ${result.meta.environment.os ?? "unknown"} |`,
+    `| CPU | ${result.meta.environment.cpu ?? "unknown"} |`,
+    `| Arch | ${result.meta.environment.arch ?? "unknown"} |`,
+  ];
+}
+
+function pointTables(result: StoredResult): string[] {
+  const lines: string[] = [];
+  for (const scale of result.meta.scales) {
+    lines.push("", `### ${result.meta.runtime} — ${int(scale.rows)} rows`, "");
+    lines.push("| Workload | Implementation | Throughput (ops/s) | p50 (ms) | p99 (ms) |");
+    lines.push("| --- | --- | ---: | ---: | ---: |");
+    for (const workload of WORKLOADS) {
+      for (const implementation of implementations) {
+        const entry = point(result, scale.rows, workload, implementation);
+        lines.push(
+          `| ${workload} | ${implementation} | ${int(entry.aggregate.medianThroughput)} | ${decimal(entry.aggregate.medianP50Ms, 4)} | ${decimal(entry.aggregate.medianP99Ms, 4)} |`,
+        );
+      }
+    }
+  }
+  return lines;
+}
+
+function auxiliaryTables(result: StoredResult): string[] {
+  const lines: string[] = [];
+  lines.push("", `### ${result.meta.runtime} — cold start, bulk load, serial insert, backfill`, "");
+  lines.push("| Scale | Implementation | Cold p50 / p99 (ms) | Bulk load (rows/s) | Bulk p50 / p99 (ms) | Serial inserts/s | Serial p50 / p99 (ms) | Backfill ms/round p50 / p99 |");
+  lines.push("| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |");
+  for (const scale of result.meta.scales) {
+    for (const implementation of implementations) {
+      const coldStart = cold(result, scale.rows, implementation);
+      const bulk = result.bulkLoad.find(
+        (entry) => entry.scale === scale.rows && entry.implementation === implementation,
+      )!;
+      const serial = result.serialInsert.find(
+        (entry) => entry.scale === scale.rows && entry.implementation === implementation,
+      )!;
+      const backfill = result.orderBackfill.find(
+        (entry) => entry.scale === scale.rows && entry.implementation === implementation,
+      )!;
+      lines.push(
+        `| ${int(scale.rows)} | ${implementation} | ${decimal(coldStart.p50Ms, 4)} / ${decimal(coldStart.p99Ms, 4)} | ${int(bulk.aggregate.medianThroughput)} | ${decimal(bulk.aggregate.medianP50Ms, 4)} / ${decimal(bulk.aggregate.medianP99Ms, 4)} | ${int(serial.aggregate.medianThroughput)} | ${decimal(serial.aggregate.medianP50Ms, 4)} / ${decimal(serial.aggregate.medianP99Ms, 4)} | ${decimal(backfill.aggregate.medianElapsedMs / backfill.rounds, 3)} / ${decimal(backfill.aggregate.medianP50RoundMs, 4)} → ${decimal(backfill.aggregate.medianP99RoundMs, 4)} |`,
+      );
+    }
+  }
+  return lines;
+}
+
+function gapRows(result: StoredResult): string[] {
+  const lines: string[] = [];
+  for (const scale of result.meta.scales) {
+    const nativeRead = point(result, scale.rows, "ycsb-c", "native");
+    const koiRead = point(result, scale.rows, "ycsb-c", "koi");
+    const koiMixed = point(result, scale.rows, "ycsb-a", "koi");
+    lines.push(
+      `| ${result.meta.runtime} | ${int(scale.rows)} | ${int(koiRead.aggregate.medianThroughput)} | ${gapText(targetReadsPerSecond, koiRead.aggregate.medianThroughput)} | ${int(koiMixed.aggregate.medianThroughput)} | ${gapText(targetMixedWritesPerSecond, koiMixed.aggregate.medianThroughput)} | ${int(nativeRead.aggregate.medianThroughput)} |`,
+    );
+  }
+  return lines;
+}
+
+function optimizationCandidate(): string {
+  let best:
+    | { runtime: string; scale: number; native: number; koi: number; ratio: number }
+    | undefined;
+  for (const result of [node, chrome, ...(webkit === undefined ? [] : [webkit])]) {
+    for (const scale of result.meta.scales) {
+      const native = point(result, scale.rows, "ycsb-c", "native").aggregate.medianThroughput;
+      const koi = point(result, scale.rows, "ycsb-c", "koi").aggregate.medianThroughput;
+      const ratio = native / koi;
+      if (best === undefined || ratio > best.ratio) {
+        best = { runtime: result.meta.runtime, scale: scale.rows, native, koi, ratio };
+      }
+    }
+  }
+  if (best === undefined) return "No point-read comparison was available in the committed JSON.";
+  return `The largest measured point-read gap between KoiDB and the raw Map baseline is in ${best.runtime} at ${int(best.scale)} rows: ${int(best.koi)} vs ${int(best.native)} ops/s (${factor(best.ratio)} slower). YCSB C is read-only, so the next optimization to validate is reducing read-path allocation and boundary copying before changing storage structure.`;
+}
+
+const lines: string[] = [];
+lines.push("# KoiDB.js v0.1 benchmark baseline");
+lines.push("");
+lines.push(
+  "Generated by `bench/report.ts` from `bench/results/*.json`. Numbers are not hand-copied; rerun the commands below to regenerate.",
+);
+lines.push("");
+lines.push("## Commands");
+lines.push("");
+lines.push("```sh");
+lines.push("npm run bench:node");
+lines.push("npm run bench:browser");
+lines.push("npm run bench:report");
+lines.push("# or");
+lines.push("npm run bench");
+lines.push("```");
+lines.push("");
+lines.push("## Environment");
+lines.push("");
+lines.push("### Node");
+lines.push("");
+lines.push(...environmentTable(node));
+lines.push("");
+lines.push("### Chromium");
+lines.push("");
+lines.push(...environmentTable(chrome));
+if (webkit !== undefined) {
+  lines.push("");
+  lines.push("### WebKit");
+  lines.push("");
+  lines.push(...environmentTable(webkit));
+}
+lines.push("");
+lines.push("## Configuration");
+lines.push("");
+lines.push(`- Seed: \`${node.meta.seed}\``);
+lines.push(`- Percentile method: ${node.meta.percentileMethod}; per-operation clock: \`${node.meta.clock}\``);
+lines.push(`- Cold-start samples: ${node.meta.coldStartSamples}`);
+lines.push(`- Bulk-load repetitions: ${node.meta.bulkLoadRepetitions}`);
+lines.push(`- Serial-insert plan: ${node.meta.serialInsertRepetitions} timed repetitions × ${node.meta.serialInsertBatches} batches × ${node.meta.serialInsertCount} inserts`);
+lines.push(`- Backfill rounds/repetitions: ${node.meta.orderRounds} × ${node.meta.orderRepetitions}`);
+lines.push("- Warmup: one discarded run for point, bulk, serial, and order cases; cold-start samples are fresh by design.");
+lines.push("");
+lines.push("| Rows | Ops per YCSB workload | Warmup ops | Timed repetitions |");
+lines.push("| ---: | ---: | ---: | ---: |");
+for (const scale of node.meta.scales) {
+  lines.push(`| ${int(scale.rows)} | ${int(scale.opCount)} | ${int(scale.warmupOps)} | ${scale.repetitions} |`);
+}
+lines.push("");
+lines.push("Validation (before timing):");
+lines.push(
+  `- Node: ${node.meta.validation.ok ? "pass" : "FAIL"} — ${int(node.meta.validation.checks)} checks`,
+);
+lines.push(
+  `- Chromium: ${chrome.meta.validation.ok ? "pass" : "FAIL"} — ${int(chrome.meta.validation.checks)} checks`,
+);
+if (webkit !== undefined) {
+  lines.push(
+    `- WebKit: ${webkit.meta.validation.ok ? "pass" : "FAIL"} — ${int(webkit.meta.validation.checks)} checks`,
+  );
+}
+lines.push("");
+lines.push("## Point workloads");
+lines.push("");
+lines.push(...pointTables(node));
+lines.push(...pointTables(chrome));
+if (webkit !== undefined) lines.push(...pointTables(webkit));
+lines.push("");
+lines.push("Chromium's `performance.now()` resolution is coarser than KoiDB's sub-microsecond operations, so browser p50/p99 entries of `0.0000` are measured timer zeros, not missing values. Throughput uses total elapsed time.");
+lines.push("");
+lines.push("## Cold start, bulk, serial, and backfill");
+lines.push("");
+lines.push(...auxiliaryTables(node));
+lines.push(...auxiliaryTables(chrome));
+if (webkit !== undefined) lines.push(...auxiliaryTables(webkit));
+lines.push("");
+lines.push("## Bundle size");
+lines.push("");
+lines.push("esbuild-minified ESM, gzip level 9. KoiDB target: ≤ 10 KB gzip. The LokiJS bundle includes the full package with its optional fs import stubbed; it is not tree-shaken.");
+lines.push("");
+lines.push("| Implementation | Minified bytes | Gzip bytes | Gap to 10 KB gzip |");
+lines.push("| --- | ---: | ---: | ---: |");
+for (const size of node.size ?? []) {
+  lines.push(
+    `| ${size.implementation} | ${int(size.minifiedBytes)} | ${int(size.gzipBytes)} | ${size.gzipBytes <= targetGzipBytes ? `${int(targetGzipBytes - size.gzipBytes)} bytes under` : `${int(size.gzipBytes - targetGzipBytes)} bytes over`} |`,
+  );
+}
+lines.push("");
+lines.push("## Gaps to targets");
+lines.push("");
+lines.push(
+  `Read target is ${int(targetReadsPerSecond)} ops/s (YCSB C). Mixed-write target is ${int(targetMixedWritesPerSecond)} mixed ops/s; YCSB A is used as a disclosed proxy because pure update latency was not isolated.`,
+);
+lines.push("");
+lines.push("| Runtime | Rows | Koi YCSB C ops/s | Read gap | Koi YCSB A mixed ops/s | Mixed gap | Native YCSB C ops/s |");
+lines.push("| --- | ---: | ---: | ---: | ---: | ---: | ---: |");
+lines.push(...gapRows(node));
+lines.push(...gapRows(chrome));
+if (webkit !== undefined) lines.push(...gapRows(webkit));
+lines.push("");
+lines.push("## Runtime coverage");
+lines.push("");
+if (webkit !== undefined) {
+  lines.push("Node, Chromium, and WebKit were measured on the same host sequentially.");
+} else {
+  const reason = gaps?.webkit.reason ?? "WebKit result file and gap record were absent";
+  lines.push(`Node and Chromium were measured on the same host sequentially. WebKit/Safari gap: ${reason}`);
+}
+lines.push("");
+lines.push("## Semantic caveats");
+lines.push("");
+for (const caveat of node.meta.caveats) {
+  lines.push(`- ${caveat}`);
+}
+lines.push("");
+lines.push("## Next optimization candidate");
+lines.push("");
+lines.push(optimizationCandidate());
+lines.push("");
+lines.push("## Raw results");
+lines.push("");
+lines.push("- `bench/results/v0.1-node.json`");
+lines.push("- `bench/results/v0.1-chrome.json`");
+if (webkit !== undefined) lines.push("- `bench/results/v0.1-webkit.json`");
+lines.push("");
+
+await writeFile(join(root, "bench/REPORT.md"), `${lines.join("\n")}\n`);
+console.log(`bench report: wrote ${join(root, "bench/REPORT.md")}`);
