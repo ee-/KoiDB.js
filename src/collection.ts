@@ -35,6 +35,6 @@ export class CollectionImpl<T extends CollectionRecord<T>> implements Collection
   where(conditions: Partial<T>): Query<T> {
     const database = this.#database;
     const name = this.#name;
-    return new QueryImpl<T>(() => database.rowsOf(name)).where(conditions);
+    return new QueryImpl<T>(() => database.rowsOf(name), database).where(conditions);
   }
 }

@@ -29,3 +29,6 @@ Atomic batches, query subscriptions, and the optional durable browser adapter mu
 - Transaction, transaction-collection, and batch-created query handles are invalid once the batch ends; using them throws.
 - Staging copies every touched collection, so a batch costs O(total rows in the touched collections), not O(changed rows). Direct writes remain O(1).
 - Async callbacks are rejected as thenables; the returned promise is neutralised so its rejection cannot surface as an unhandled rejection.
+- `query.subscribe` is rejected inside a batch and poisons it; a transaction-created query also rejects subscription.
+- Listener and `onError` callbacks are synchronous. Listener thenables are consumed and their rejections routed to `onError` when present; `onError` thenables are consumed and swallowed.
+- Writes made during a subscription's initial synchronous delivery are queued after it; for a top-level subscribe they are announced before `subscribe()` returns.
