@@ -109,3 +109,26 @@ db.createCollection<{ readonly id: boolean }>("bad");
 const widenedKey: Key = Math.random() > 0.5 ? "a" : 1;
 // @ts-expect-error a widened Key does not fit a string-keyed collection
 orders.get(widenedKey);
+
+interface OptionalScalarRow {
+  readonly id: string;
+  count?: number;
+  note?: string | null;
+}
+
+const optionalScalars = db.createCollection<OptionalScalarRow>("optional-scalars");
+optionalScalars.insert({ id: "minimal" });
+optionalScalars.insert({ id: "full", count: 1, note: null });
+optionalScalars.where({ note: null });
+
+// @ts-expect-error missing optional fields are valid, explicit undefined is invalid
+optionalScalars.insert({ id: "undefined", count: undefined });
+
+// @ts-expect-error declared fields must be scalars
+db.createCollection<{ id: string; nested: { text: string } }>("nested");
+
+// @ts-expect-error optional declared fields must also be scalars
+db.createCollection<{ id: string; tags?: string[] }>("tags");
+
+// @ts-expect-error required fields cannot include undefined
+db.createCollection<{ id: string; count: number | undefined }>("undefined");

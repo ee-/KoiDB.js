@@ -192,3 +192,29 @@ test("keeps an own __proto__ field as data", () => {
   assert.equal(Object.getOwnPropertyDescriptor(stored, "__proto__")?.value, "data");
   assert.equal(({} as Record<string, unknown>).data, undefined);
 });
+
+test("insert, update and where use each validated descriptor value once", () => {
+  const collection = createDb().createCollection<Row>("snapshots");
+
+  function descriptorOnly<T extends object>(input: T): T {
+    const reads = new Set<PropertyKey>();
+    return new Proxy(input, {
+      get() {
+        assert.fail("input value must come from its property descriptor");
+      },
+      getOwnPropertyDescriptor(target, field) {
+        assert.equal(reads.has(field), false, String(field));
+        reads.add(field);
+        return Reflect.getOwnPropertyDescriptor(target, field);
+      },
+    });
+  }
+
+  collection.insert(descriptorOnly({ id: "a", amount: 1 }));
+  assert.equal(collection.get("a")?.amount, 1);
+  assert.equal(collection.update("a", descriptorOnly({ amount: 2 })), true);
+  const result = collection.where(descriptorOnly({ amount: 2 })).exec();
+  assert.deepEqual(result, [{ id: "a", amount: 2 }]);
+  result[0]!.amount = 3;
+  assert.equal(collection.get("a")?.amount, 2);
+});

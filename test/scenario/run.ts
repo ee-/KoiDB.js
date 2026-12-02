@@ -13,7 +13,7 @@ export interface ScenarioRow {
   readonly amount?: Scalar;
   readonly mixed?: Scalar;
   readonly note?: Scalar;
-  [field: string]: Scalar | undefined;
+  [field: string]: Scalar;
 }
 
 export const DIFFERENTIAL_SEEDS: readonly number[] = [1, 42, 20261202];
