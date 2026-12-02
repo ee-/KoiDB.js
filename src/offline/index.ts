@@ -1,3 +1,7 @@
+import {
+  SubscriptionStore,
+  type QuerySubscriptionHost,
+} from "../subscription.js";
 import type { CollectionRecord, Key, Row } from "../types.js";
 import { OfflineCollectionImpl } from "./collection.js";
 import { OfflineCommitBus, type OfflineCommitListener } from "./commit-bus.js";
@@ -195,7 +199,7 @@ function neutraliseThenable(value: unknown): void {
   }
 }
 
-class OfflineDatabaseImpl implements OfflineDatabase {
+class OfflineDatabaseImpl implements OfflineDatabase, QuerySubscriptionHost {
   readonly name: string;
   readonly dbId: string;
   readonly formatVersion: number;
@@ -206,6 +210,7 @@ class OfflineDatabaseImpl implements OfflineDatabase {
   readonly #db: IDBDatabase;
   readonly #lock: HeldLock;
   readonly #commitBus = new OfflineCommitBus();
+  readonly #subscriptions = new SubscriptionStore();
   #queue: Promise<void> = Promise.resolve();
   #batchActive = false;
   #activeTransaction: OfflineTransactionImpl | undefined;
@@ -226,6 +231,20 @@ class OfflineDatabaseImpl implements OfflineDatabase {
     this.#version = meta.version;
     this.#db = db;
     this.#lock = lock;
+    this.#commitBus.add(() => {
+      this.#subscriptions.publish();
+    });
+  }
+
+  subscribe(
+    evaluate: () => Row[],
+    listener: (rows: Row[]) => void,
+    onError?: (error: unknown) => void,
+  ): () => void {
+    if (this.#closing !== undefined) {
+      throw new Error("Database is closed");
+    }
+    return this.#subscriptions.subscribe(evaluate, listener, onError);
   }
 
   get version(): number {
@@ -249,7 +268,7 @@ class OfflineDatabaseImpl implements OfflineDatabase {
         throw new Error(`Collection "${name}" does not exist`);
       }
       return state;
-    });
+    }, this);
   }
 
   // Internal seam for #11; not part of the public OfflineDatabase interface yet.
@@ -280,6 +299,8 @@ class OfflineDatabaseImpl implements OfflineDatabase {
 
   close(): Promise<void> {
     this.#closing ??= (async () => {
+      this.#subscriptions.close();
+      this.#commitBus.clear();
       await this.#queue.catch(() => {});
       try {
         this.#db.close();

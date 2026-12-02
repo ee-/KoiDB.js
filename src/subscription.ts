@@ -104,6 +104,22 @@ export class SubscriptionStore implements QuerySubscriptionHost {
     };
   }
 
+  /**
+   * Invalidates every subscription and discards queued notifications.
+   * Offline close uses this before waiting for an in-flight commit.
+   */
+  close(): void {
+    for (const subscription of this.#subscriptions) {
+      subscription.active = false;
+      subscription.evaluate = undefined;
+      subscription.listener = undefined;
+      subscription.onError = undefined;
+      subscription.lastResult = undefined;
+    }
+    this.#subscriptions.clear();
+    this.#queue.length = 0;
+  }
+
   /** Called once for each data-changing commit, after its state is published. */
   publish(): void {
     const notifications: PendingNotification[] = [];

@@ -188,6 +188,15 @@ without opening a transaction. `db.version` increments once per data-changing
 batch. After `close()`, collection handles and `batch` reject; open a new
 session to read again.
 
+Offline queries support the same `query.subscribe(listener, onError?)`
+contract as the in-memory database. The initial ordered result is delivered
+synchronously from committed state. A data-changing batch notifies each
+subscription at most once, only after its strict transaction completes and the
+committed state/version is published, and only when the ordered result changed.
+No-op, rejected, aborted, quota-failed, and conflict-failed batches never
+notify. `close()` invalidates subscriptions before waiting for an in-flight
+commit.
+
 Creating and opening require IndexedDB, Web Locks, persistent storage
 permission, and strict IndexedDB durability. `createOfflineDb` never overwrites
 an existing database; `openOfflineDb` never creates one. Errors extend
