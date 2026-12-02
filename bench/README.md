@@ -48,7 +48,11 @@ and the report; it is not a failure. Commands are run from the repository root.
   full operation loop between one `performance.now()` pair for throughput,
   then replays the same operations on a second fresh store with per-operation
   timers for p50/p99. Throughput never includes per-operation timers, and the
-  latency pass's elapsed time is not used for throughput. Serial-insert
+  latency pass's elapsed time is not used for throughput. Throughput loops
+  consume read/update results into a numeric sink and keep timed stores
+  reachable on `globalThis` so JIT dead-code elimination cannot remove
+  operations; sink and retention overhead is included in throughput. Latency
+  passes consume results outside the timed region. Serial-insert
   throughput prebuilds 8 dataset-loaded fresh stores outside the timer and
   times one loop that inserts all 2,500 serial records into each (20,000
   inserts); the latency pass is one 2,500-insert store.

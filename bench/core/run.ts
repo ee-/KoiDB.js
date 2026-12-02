@@ -49,6 +49,11 @@ export interface BenchSuiteOptions {
   readonly environment?: Record<string, string>;
 }
 
+const benchGlobal = globalThis as typeof globalThis & {
+  __koiBenchSink?: number;
+  __koiBenchStores?: readonly BenchStore[];
+};
+
 interface Counter {
   checks: number;
 }
@@ -329,13 +334,21 @@ function validateScale(data: ScaleData, counter: Counter): void {
 }
 
 function timePointThroughput(store: BenchStore, ops: readonly PointOp[]): number {
+  let sink = 0;
   const start = performance.now();
   for (let index = 0; index < ops.length; index += 1) {
     const op = ops[index]!;
-    if (op.kind === "read") store.get(op.key);
-    else store.update(op.key, updatePatch(op));
+    if (op.kind === "read") {
+      const record = store.get(op.key);
+      sink += (record?.amount ?? 0);
+    } else {
+      const hit = store.update(op.key, updatePatch(op));
+      sink += hit ? 1 : 0;
+    }
   }
-  return performance.now() - start;
+  const elapsedMs = performance.now() - start;
+  benchGlobal.__koiBenchSink = sink;
+  return elapsedMs;
 }
 
 interface PointLatencies {
@@ -348,16 +361,22 @@ function timePointLatencies(store: BenchStore, ops: readonly PointOp[]): PointLa
   const all = new Array<number>(ops.length);
   const reads: number[] = [];
   const updates: number[] = [];
+  let sink = 0;
   for (let index = 0; index < ops.length; index += 1) {
     const op = ops[index]!;
+    let record: BenchRecord | undefined;
+    let hit = false;
     const start = performance.now();
-    if (op.kind === "read") store.get(op.key);
-    else store.update(op.key, updatePatch(op));
+    if (op.kind === "read") record = store.get(op.key);
+    else hit = store.update(op.key, updatePatch(op));
     const latency = performance.now() - start;
+    sink += (record?.amount ?? 0);
+    sink += hit ? 1 : 0;
     all[index] = latency;
     if (op.kind === "read") reads.push(latency);
     else updates.push(latency);
   }
+  benchGlobal.__koiBenchSink = sink;
   return { all, reads, updates };
 }
 
@@ -368,6 +387,7 @@ function timePointRun(
 ): PointRun {
   const elapsedMs = timePointThroughput(throughputStore, ops);
   const latencies = timePointLatencies(latencyStore, ops);
+  benchGlobal.__koiBenchStores = [throughputStore, latencyStore];
   const seconds = elapsedMs / 1000;
   return {
     operations: ops.length,
@@ -464,6 +484,7 @@ function timeBulkLoad(data: ScaleData): BulkLoadResult[] {
         latencyStore.insert(data.rows[index]!);
         latencies[index] = performance.now() - opStart;
       }
+      benchGlobal.__koiBenchStores = [throughputStore, latencyStore];
       runs.push({
         rows: data.rows.length,
         elapsedMs,
@@ -495,6 +516,7 @@ function timeSerialInserts(data: ScaleData): SerialInsertResult[] {
     for (const record of data.serial) warmup.insert(record);
     const runs: BenchRun[] = [];
     for (let repetition = 0; repetition < SERIAL_INSERT_REPETITIONS; repetition += 1) {
+      benchGlobal.__koiBenchStores = [];
       const throughputStores = new Array<BenchStore>(SERIAL_THROUGHPUT_STORES);
       for (let index = 0; index < throughputStores.length; index += 1) {
         throughputStores[index] = buildStore(implementation, data.rows);
@@ -508,8 +530,7 @@ function timeSerialInserts(data: ScaleData): SerialInsertResult[] {
         }
       }
       const elapsedMs = performance.now() - start;
-      // Release the prebuilt stores before the latency pass.
-      throughputStores.length = 0;
+      benchGlobal.__koiBenchStores = throughputStores;
 
       const latencyStore = buildStore(implementation, data.rows);
       const latencies = new Array<number>(data.serial.length);
@@ -518,6 +539,7 @@ function timeSerialInserts(data: ScaleData): SerialInsertResult[] {
         latencyStore.insert(data.serial[index]!);
         latencies[index] = performance.now() - opStart;
       }
+      benchGlobal.__koiBenchStores = [...throughputStores, latencyStore];
       runs.push({
         operations: throughputOperations,
         elapsedMs,
@@ -652,6 +674,7 @@ export function runBenchSuite(options: BenchSuiteOptions): BenchSuiteResult {
       "Order-backfill round timings cover only the update and the post-update top-50 re-query; the pre-update top-50 fetch/validation and post-timing assertions run outside the timer, and setup dataset loads are excluded.",
       "80% of point operations select keys from the hot 20% of rows; 20% select cold keys.",
       "Throughput passes wrap the entire operation loop in one performance.now() pair, so throughput contains no per-operation timers. Latency passes replay the identical operation sequence on a separate fresh store with per-operation performance.now() pairs; p50/p99 and per-type counts come from that pass. Aggregates are medians across repetitions, and per-type throughput is that type's count divided by the throughput pass's elapsed time.",
+      "Throughput loops consume read/update results into a numeric sink and retain timed stores on globalThis so the JIT cannot eliminate operations; sink and retention overhead are included in throughput. Latency passes consume results outside the timed region.",
       "Serial-insert throughput prebuilds 8 dataset-loaded fresh stores outside the timer, then times one loop that inserts the 2,500 serial records into each store (20,000 inserts total). The serial latency pass replays 2,500 inserts on one fresh loaded store.",
       "Timer-pair overhead is calibrated before timing as the median of empty performance.now() pairs after a warmup and reported as timerOverheadMs.",
       "Chromium's performance.now() resolution can quantize sub-resolution operations to 0 ms; zero p50/p99 entries are measured values, while throughput uses a separately timed operation loop.",

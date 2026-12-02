@@ -253,7 +253,7 @@ const timerOverheads = timerRuntimes
   .map((result) => `${result.meta.runtime} ${decimal(result.meta.timerOverheadMs * 1000, 3)} µs/pair`)
   .join(", ");
 lines.push(`- Timer-pair overhead: ${timerOverheads}; median of empty \`performance.now()\` pairs after warmup, calibrated before timing.`);
-lines.push("- Throughput pass: one `performance.now()` pair around the entire operation loop on a fresh store; no per-operation timers.");
+lines.push("- Throughput pass: one `performance.now()` pair around the entire operation loop on a fresh store; no per-operation timers. Loop results feed a numeric sink and timed stores stay reachable on `globalThis`, so JIT dead-code elimination cannot remove operations; sink and retention overhead are included in throughput.");
 lines.push("- Latency pass: a separate fresh store replays the same operations with per-operation `performance.now()` pairs; p50/p99 and read/update counts come from this pass, and its elapsed time is not used for throughput.");
 lines.push(`- Cold-start samples: ${node.meta.coldStartSamples}`);
 lines.push(`- Bulk-load repetitions: ${node.meta.bulkLoadRepetitions}`);
