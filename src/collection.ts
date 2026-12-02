@@ -1,8 +1,8 @@
 import { QueryImpl } from "./query.js";
-import type { Collection, Key, Query, Row } from "./types.js";
-import { copyRecord, validateKey, validatePatch, validateRecord } from "./validate.js";
+import type { Collection, CollectionRecord, Key, Query, Row } from "./types.js";
+import { copyRecord, snapshotPatch, snapshotRecord, validateKey } from "./validate.js";
 
-export class CollectionImpl<T extends { readonly id: Key }> implements Collection<T> {
+export class CollectionImpl<T extends CollectionRecord<T>> implements Collection<T> {
   readonly #name: string;
   readonly #records = new Map<Key, Row>();
 
@@ -11,15 +11,15 @@ export class CollectionImpl<T extends { readonly id: Key }> implements Collectio
   }
 
   insert(record: T): void {
-    validateRecord(record);
-    const id = record.id;
+    const snapshot = snapshotRecord(record);
+    const id = snapshot.id;
     if (this.#records.has(id)) {
       const label = typeof id === "string" ? JSON.stringify(id) : String(id);
       throw new Error(
         `Collection "${this.#name}" already has a record with key ${label}`,
       );
     }
-    this.#records.set(id, copyRecord(record));
+    this.#records.set(id, snapshot);
   }
 
   get(id: T["id"]): T | undefined {
@@ -32,12 +32,12 @@ export class CollectionImpl<T extends { readonly id: Key }> implements Collectio
 
   update(id: T["id"], patch: Partial<Omit<T, "id">>): boolean {
     validateKey(id);
-    validatePatch(patch);
+    const snapshot = snapshotPatch(patch);
     const stored = this.#records.get(id);
     if (stored === undefined) return false;
     const updated = Object.fromEntries([
       ...Object.entries(stored),
-      ...Object.entries(patch),
+      ...Object.entries(snapshot),
     ]);
     this.#records.set(id, updated);
     return true;

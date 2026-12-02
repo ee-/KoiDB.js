@@ -1,5 +1,5 @@
 import type { Key, Query, Row, Scalar } from "./types.js";
-import { copyRecord, validateConditions } from "./validate.js";
+import { copyRecord, snapshotConditions } from "./validate.js";
 
 const hasOwn = Object.prototype.hasOwnProperty;
 
@@ -77,10 +77,10 @@ export class QueryImpl<T extends { readonly id: Key }> implements Query<T> {
   }
 
   where(conditions: Partial<T>): Query<T> {
-    validateConditions(conditions);
+    const snapshot = snapshotConditions(conditions);
     return new QueryImpl<T>(
       this.#source,
-      [...this.#conditions, ...Object.entries(conditions)],
+      [...this.#conditions, ...Object.entries(snapshot)],
       this.#order,
       this.#limit,
     );

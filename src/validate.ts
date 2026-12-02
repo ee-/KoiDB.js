@@ -35,19 +35,27 @@ function isScalar(value: unknown): value is Scalar {
   );
 }
 
-function validateFlatProperties(
-  record: Record<string, unknown>,
+function snapshotFlatProperties(
+  record: unknown,
   label: "Record" | "Patch" | "Conditions",
-): void {
-  if (Object.getOwnPropertySymbols(record).length > 0) {
-    throw new Error(`${label} must not contain symbol keys`);
+): Row {
+  if (!isPlainRecord(record)) {
+    throw new Error(`${label} must be a plain object with string keys`);
   }
-  for (const name of Object.getOwnPropertyNames(record)) {
-    const descriptor = Object.getOwnPropertyDescriptor(record, name)!;
-    if (!descriptor.enumerable) {
+
+  const snapshot: Row = Object.create(null);
+  for (const name of Reflect.ownKeys(record)) {
+    if (typeof name === "symbol") {
+      throw new Error(`${label} must not contain symbol keys`);
+    }
+    if (label === "Patch" && name === "id") {
+      throw new Error('Patch must not include an "id" property');
+    }
+    const descriptor = Object.getOwnPropertyDescriptor(record, name);
+    if (!descriptor?.enumerable) {
       throw new Error(`${label} property "${name}" must be enumerable`);
     }
-    if (descriptor.get !== undefined || descriptor.set !== undefined) {
+    if (!hasOwn.call(descriptor, "value")) {
       throw new Error(`${label} property "${name}" must not be an accessor`);
     }
     if (!isScalar(descriptor.value)) {
@@ -55,35 +63,26 @@ function validateFlatProperties(
         `${label} property "${name}" must be a string, finite number, boolean, or null`,
       );
     }
+    snapshot[name] = descriptor.value;
   }
+  return snapshot;
 }
 
-export function validateRecord(record: unknown): asserts record is Row {
-  if (!isPlainRecord(record)) {
-    throw new Error("Record must be a plain object with string keys");
-  }
-  validateFlatProperties(record, "Record");
-  if (!hasOwn.call(record, "id")) {
+export function snapshotRecord(record: unknown): Row & { id: Key } {
+  const snapshot = snapshotFlatProperties(record, "Record");
+  if (!hasOwn.call(snapshot, "id")) {
     throw new Error('Record must have an "id" property');
   }
-  validateKey(record.id, 'Record "id"');
+  validateKey(snapshot.id, 'Record "id"');
+  return snapshot as Row & { id: Key };
 }
 
-export function validatePatch(patch: unknown): asserts patch is Row {
-  if (!isPlainRecord(patch)) {
-    throw new Error("Patch must be a plain object with string keys");
-  }
-  if (hasOwn.call(patch, "id")) {
-    throw new Error('Patch must not include an "id" property');
-  }
-  validateFlatProperties(patch, "Patch");
+export function snapshotPatch(patch: unknown): Row {
+  return snapshotFlatProperties(patch, "Patch");
 }
 
-export function validateConditions(conditions: unknown): asserts conditions is Row {
-  if (!isPlainRecord(conditions)) {
-    throw new Error("Conditions must be a plain object with string keys");
-  }
-  validateFlatProperties(conditions, "Conditions");
+export function snapshotConditions(conditions: unknown): Row {
+  return snapshotFlatProperties(conditions, "Conditions");
 }
 
 export function copyRecord(record: Row): Row {
