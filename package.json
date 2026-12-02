@@ -29,6 +29,7 @@
     "test:acceptance": "tsx --test test/acceptance/*.test.ts",
     "test:browser": "tsx scripts/browser/run.ts",
     "test:offline": "npm run build && tsx scripts/browser/offline.ts",
+    "test:fault": "npm run build && tsx scripts/browser/offline.ts --fault-only",
     "test:chrome": "npm run build && tsx scripts/browser/offline.ts --channel chrome",
     "test:chrome:required": "npm run build && KOIDB_REQUIRE_CHROME=1 tsx scripts/browser/offline.ts --channel chrome",
     "test:pack": "tsx scripts/test-pack.ts",
