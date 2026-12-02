@@ -47,6 +47,8 @@ export interface BenchSuiteOptions {
   readonly runtime: string;
   readonly versions: Record<string, string>;
   readonly environment?: Record<string, string>;
+  // Defaults to the committed SCALES; release smoke runs pass reduced scales.
+  readonly scales?: readonly ScaleConfig[];
 }
 
 const benchGlobal = globalThis as typeof globalThis & {
@@ -633,7 +635,8 @@ export function runBenchSuite(options: BenchSuiteOptions): BenchSuiteResult {
   const orderBackfill: OrderBackfillResult[] = [];
   const timerOverheadMs = calibrateTimerOverhead();
 
-  for (const config of SCALES) {
+  const scales = options.scales ?? SCALES;
+  for (const config of scales) {
     const data = prepareScale(config);
     validateScale(data, counter);
 
@@ -653,7 +656,7 @@ export function runBenchSuite(options: BenchSuiteOptions): BenchSuiteResult {
     environment: options.environment ?? {},
     seed: BENCH_SEED,
     pointThroughputReplays: POINT_THROUGHPUT_REPLAYS,
-    scales: SCALES.map((scale) => ({ ...scale })),
+    scales: scales.map((scale) => ({ ...scale })),
     coldStartSamples: COLD_START_SAMPLES,
     bulkLoadRepetitions: BULK_LOAD_REPETITIONS,
     serialInsertRepetitions: SERIAL_INSERT_REPETITIONS,

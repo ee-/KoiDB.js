@@ -1,0 +1,48 @@
+# Release benchmark reference
+
+Pre-registered before any five-round baseline is measured.
+
+## Host
+
+- Machine: Apple M5 Max, 18 physical / 18 logical cores, about 36 GiB RAM (38,654,705,664 bytes)
+- OS: macOS 26.5.2 (build 25F84), arm64
+- Node: v26.14.0, npm 10.9.8
+- Browser: Google Chrome 158.0.8127.89 is installed locally, but **release browser rounds use Playwright's bundled Chromium 1.65.2** (`chromium-1223` build family in `~/Library/Caches/ms-playwright`), not Chrome Stable. CI uses the same bundled Chromium.
+- Date pre-registered: 2026-12-03
+- Seed: 20261202 (`BENCH_SEED` in `bench/core/dataset.ts`)
+- Benchmarks run alone on the machine: no other builds, tests, or browsers during a round.
+
+## Commands
+
+Full baseline (five rounds per runtime, spec-compliant):
+
+```sh
+npm ci
+npm run bench:release
+```
+
+Reduced smoke (one round, tiny scales; not a baseline, written to `bench/results/release/smoke.json`):
+
+```sh
+KOIDB_RELEASE_SMOKE=1 npm run bench:release
+```
+
+Overrides: `KOIDB_RELEASE_ROUNDS=<n>` sets rounds per runtime. Output is `bench/results/release/baseline.json`.
+
+Estimated full-run duration: not yet measured. Expect on the order of one to two hours (the committed 100k suite was a single run with three repetitions per point case; five rounds of Node plus five browser rounds multiply that). Measure during the quiet window and record it here.
+
+## Measurement definitions
+
+- Each round is a fresh OS process. Node and browser rounds never share JIT state, heap, or a page.
+- Browser rounds run sequentially, never concurrently.
+- Point latency p50/p99 come from the per-operation timed pass; percentiles use nearest-rank.
+- Throughput comes from separately timed operation loops.
+- Retained memory is the heap state reported by the suite for each round.
+- Gzip core size: the `koi` entry from `src/index.ts`, minified with esbuild and gzipped at level 9. Budget: 10,240 bytes, enforced by `bench/release.ts`. Optional comparison entries (LokiJS) are reported separately and are not budgeted.
+- Clock resolution: `timerOverheadMs` per round, the calibrated `performance.now()` pair overhead.
+- Between-round spread: min, max, and relative spread around the median across the five rounds.
+- Raw per-round results are kept in the summary JSON.
+
+## Status
+
+The five-round baseline is **pending** a quiet machine window. No results are recorded in this document.

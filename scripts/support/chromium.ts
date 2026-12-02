@@ -12,6 +12,7 @@ export interface BrowserBundleOptions<T> {
   resultKey: BrowserResultKey;
   label: string;
   validate: (value: unknown) => T;
+  define?: Record<string, string>;
 }
 
 export async function runBrowserBundle<T>(
@@ -26,6 +27,7 @@ export async function runBrowserBundle<T>(
       platform: "browser",
       target: ["es2022"],
       outfile: join(output, "bundle.js"),
+      ...(options.define === undefined ? {} : { define: options.define }),
     });
     await writeFile(
       join(output, "index.html"),

@@ -44,6 +44,8 @@ function gzipBytes(code: string): number {
   return gzipSync(Buffer.from(code, "utf8"), { level: 9 }).byteLength;
 }
 
+// Core `koi` is budgeted; every other implementation is an optional comparison
+// entry and is reported separately (see bench/release-size.ts).
 export async function measureSizes(): Promise<SizeInfo[]> {
   const koi = await bundleKoi();
   const loki = await bundleLoki();
@@ -60,3 +62,4 @@ export async function measureSizes(): Promise<SizeInfo[]> {
     },
   ];
 }
+

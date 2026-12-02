@@ -1,0 +1,44 @@
+name: Nightly seeds
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  seeds:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      # Extended deterministic seeds; the default list stays [1, 42, 20261202].
+      KOIDB_SEEDS: "1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,42,20261202,777,4096,65537,99991,123456789"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Node seed sweep
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p test-results
+          npm run test:seeds 2>&1 | tee test-results/seeds.log
+      - name: Browser seed replay
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p test-results
+          npm run test:browser 2>&1 | tee test-results/browser.log
+      - name: Upload failing seed output
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: seed-failures
+          path: test-results/
+          if-no-files-found: warn

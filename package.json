@@ -32,12 +32,14 @@
     "test:chrome": "npm run build && tsx scripts/browser/offline.ts --channel chrome",
     "test:chrome:required": "npm run build && KOIDB_REQUIRE_CHROME=1 tsx scripts/browser/offline.ts --channel chrome",
     "test:pack": "tsx scripts/test-pack.ts",
+    "test:seeds": "tsx scripts/seeds.ts",
     "test": "npm run build && npm run check && npm run test:unit && npm run test:acceptance && npm run test:browser && npm run test:offline && npm run test:pack",
     "prepack": "npm run build",
     "bench:node": "tsx bench/run-node.ts",
     "bench:browser": "tsx bench/run-browser.ts",
     "bench:report": "tsx bench/report.ts",
-    "bench": "npm run bench:node && npm run bench:browser && npm run bench:report"
+    "bench": "npm run bench:node && npm run bench:browser && npm run bench:report",
+    "bench:release": "tsx bench/release.ts"
   },
   "keywords": [
     "database",

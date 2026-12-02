@@ -29,3 +29,6 @@ Thumbs.db
 /docs/research/
 /docs/drafts/
 /docs/brainstorming/
+
+# Release smoke output (not a baseline)
+/bench/results/release/smoke.json

@@ -22,6 +22,10 @@ const result = await runBrowserBundle({
   entryPoint: join(root, "scripts/browser/entry.ts"),
   resultKey: "__koidbBrowser",
   label: "Browser test",
+  define: {
+    "process.env.KOIDB_SEEDS":
+      process.env.KOIDB_SEEDS === undefined ? "undefined" : JSON.stringify(process.env.KOIDB_SEEDS),
+  },
   validate(value) {
     if (!isBrowserCheckResult(value)) {
       throw new Error("Browser test published a malformed result");
