@@ -83,7 +83,7 @@ interface Outcome {
   readonly value?: unknown;
 }
 
-class SeededRandom {
+export class SeededRandom {
   #state: number;
 
   constructor(seed: number) {

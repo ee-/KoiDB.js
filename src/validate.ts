@@ -18,6 +18,13 @@ export function validateKey(
   }
 }
 
+export function duplicateKeyError(collection: string, id: Key): Error {
+  const label = typeof id === "string" ? JSON.stringify(id) : String(id);
+  return new Error(
+    `Collection "${collection}" already has a record with key ${label}`,
+  );
+}
+
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return false;
