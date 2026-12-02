@@ -1011,7 +1011,7 @@ async function main(): Promise<void> {
         const facts = await verifyBackupFile(path, lastAcknowledgement!);
         backups.push(facts);
         await screenshot(page, "03-exported-before-kill.png");
-        return facts;
+        return { ...facts, file: relative(out, facts.file) };
       },
     );
 
@@ -1096,7 +1096,7 @@ async function main(): Promise<void> {
         const facts = await verifyBackupFile(path, lastAcknowledgement!);
         backups.push(facts);
         await screenshot(page, "07-final-backup.png");
-        return facts;
+        return { ...facts, file: relative(out, facts.file) };
       },
     );
 
@@ -1295,7 +1295,10 @@ async function main(): Promise<void> {
       steps,
       acknowledgements,
       acknowledgement: lastAcknowledgement,
-      backups,
+      backups: backups.map((backup) => ({
+        ...backup,
+        file: relative(out, backup.file),
+      })),
       screenshots,
       upgrade: upgradeFacts,
       pending: steps
