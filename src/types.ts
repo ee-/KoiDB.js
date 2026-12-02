@@ -4,8 +4,16 @@ export type Scalar = string | number | boolean | null;
 
 export type Row = Record<string, Scalar>;
 
+export interface Range<T> {
+  readonly gt?: T;
+  readonly gte?: T;
+  readonly lt?: T;
+  readonly lte?: T;
+}
+
 export interface Query<T> {
   where(conditions: Partial<T>): Query<T>;
+  range<K extends keyof T>(field: K, bounds: Range<T[K]>): Query<T>;
   orderBy(field: keyof T, direction: "asc" | "desc"): Query<T>;
   limit(n: number): Query<T>;
   exec(): T[];
@@ -25,6 +33,7 @@ export interface Collection<T extends CollectionRecord<T>> {
   update(id: T["id"], patch: Partial<Omit<T, "id">>): boolean;
   delete(id: T["id"]): boolean;
   where(conditions: Partial<T>): Query<T>;
+  range<K extends keyof T>(field: K, bounds: Range<T[K]>): Query<T>;
 }
 
 /**

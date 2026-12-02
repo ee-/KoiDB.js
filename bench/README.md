@@ -14,6 +14,9 @@ npm run bench:report
 # or all three:
 npm run bench
 
+# Range-index read/write/memory report (ticket #14):
+npm run bench:range
+
 # Five independent rounds per runtime, release summary:
 npm run bench:release
 ```

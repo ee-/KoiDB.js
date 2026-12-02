@@ -44,7 +44,7 @@ function isScalar(value: unknown): value is Scalar {
 
 function snapshotFlatProperties(
   record: unknown,
-  label: "Record" | "Patch" | "Conditions",
+  label: "Record" | "Patch" | "Conditions" | "Bounds",
 ): Row {
   if (!isPlainRecord(record)) {
     throw new Error(`${label} must be a plain object with string keys`);
@@ -90,6 +90,29 @@ export function snapshotPatch(patch: unknown): Row {
 
 export function snapshotConditions(conditions: unknown): Row {
   return snapshotFlatProperties(conditions, "Conditions");
+}
+
+export function snapshotBounds(bounds: unknown): Row {
+  const snapshot = snapshotFlatProperties(bounds, "Bounds");
+  let count = 0;
+  for (const name of Object.keys(snapshot)) {
+    if (name !== "gt" && name !== "gte" && name !== "lt" && name !== "lte") {
+      throw new Error(
+        `Bounds property "${name}" is not one of "gt", "gte", "lt", or "lte"`,
+      );
+    }
+    count += 1;
+  }
+  if (count === 0) {
+    throw new Error("Bounds must include at least one of gt, gte, lt, or lte");
+  }
+  if (hasOwn.call(snapshot, "gt") && hasOwn.call(snapshot, "gte")) {
+    throw new Error('Bounds must not include both "gt" and "gte"');
+  }
+  if (hasOwn.call(snapshot, "lt") && hasOwn.call(snapshot, "lte")) {
+    throw new Error('Bounds must not include both "lt" and "lte"');
+  }
+  return snapshot;
 }
 
 export function copyRecord(record: Row): Row {

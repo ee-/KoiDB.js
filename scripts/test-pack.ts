@@ -167,6 +167,18 @@ unsubscribe();
 unsubscribe();
 orders.update("q-d", { amount: 0 });
 if (snapshots.length !== 2) throw new Error("unsubscribe did not stop notifications");
+const ranged = orders
+  .range("amount", { gte: 2, lte: 9 })
+  .orderBy("amount", "asc")
+  .exec();
+if (ranged.map((record) => record.id).join(",") !== "q-a,q-c") {
+  throw new Error("typed range query failed");
+}
+const rangeCopy = ranged[0];
+rangeCopy.amount = -1;
+if (orders.range("amount", { gte: 2, lte: 9 }).orderBy("amount", "asc").exec()[0].amount !== 2) {
+  throw new Error("range result copy leaked");
+}
 const stock = db.createCollection("stock");
 stock.insert({ id: "s1", quantity: 10 });
 const versionBeforeBatch = db.version;
@@ -227,7 +239,7 @@ console.log("pack-consumer-node: ok");
   );
   await writeFile(
     join(consumer, "consumer.ts"),
-    `import { createDb, type Collection, type Key, type Query, type Transaction } from "koidb";
+    `import { createDb, type Collection, type Key, type Query, type Range, type Transaction } from "koidb";
 import type { OfflineDatabase, OfflineSupport } from "koidb/offline";
 
 interface Order {
@@ -259,6 +271,14 @@ const stop: () => void = query.subscribe(
   },
 );
 stop();
+const bounds: Range<number> = { gte: 1, lt: 10 };
+const ranged: Query<Order> = orders
+  .range("amount", bounds)
+  .orderBy("amount", "desc")
+  .limit(2);
+const rangedRows: Order[] = ranged.exec();
+// @ts-expect-error amount bounds must be numbers
+orders.range("amount", { gte: "1" });
 const version: number = db.version;
 const batched: boolean = db.batch((tx: Transaction) => {
   const txOrders = tx.collection<Order>("orders");
@@ -268,6 +288,7 @@ const batched: boolean = db.batch((tx: Transaction) => {
 if (found && found.amount < 0) throw new Error(String(key));
 if (updated && deleted) throw new Error("unexpected hit state");
 if (queried.length > 0 && queried[0].amount < 0) throw new Error("unexpected query result");
+if (rangedRows.length > 0 && rangedRows[0]!.amount < 0) throw new Error("unexpected range result");
 if (version < 0 || batched !== true) throw new Error("unexpected batch declaration result");
 export function checkOfflineTypes(
   support: OfflineSupport,

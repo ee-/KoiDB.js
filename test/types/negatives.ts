@@ -112,6 +112,33 @@ orders.orderBy("status", "up");
 // @ts-expect-error limit requires a number
 orders.limit("10");
 
+const ranged: Query<Order> = orders
+  .where({ status: "open" })
+  .range("amount", { gte: 1, lt: 10 })
+  .range("note", { gt: null })
+  .orderBy("amount", "desc")
+  .limit(5);
+void ranged;
+orders.range("status", { gte: "a", lte: "z" });
+
+// @ts-expect-error amount bounds must be numbers
+orders.range("amount", { gte: "1" });
+
+// @ts-expect-error range fields must exist on the record
+orders.range("missing", { gte: 1 });
+
+// @ts-expect-error unknown bound keys are rejected
+orders.range("amount", { eq: 1 });
+
+// @ts-expect-error explicit undefined is rejected by exact optional bounds
+orders.range("amount", { gte: undefined });
+
+// @ts-expect-error direction must be asc or desc after a range
+orders.range("amount", { gte: 1 }).orderBy("amount", "up");
+
+// @ts-expect-error string-keyed ids reject numeric id bounds
+orders.range("id", { gte: 1 });
+
 const events = db.createCollection<Event>("events");
 events.get(1);
 events.update(1, { name: "renamed" });

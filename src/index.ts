@@ -6,6 +6,7 @@ export type {
   Database,
   Key,
   Query,
+  Range,
   Scalar,
   Transaction,
   TransactionCollection,

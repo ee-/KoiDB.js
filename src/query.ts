@@ -1,8 +1,14 @@
+import { compareField, compareKeys, compareScalars, hasField } from "./order.js";
+import {
+  isRangeIndexEnabled,
+  rangeIndexStats,
+  snapshotRange,
+  type RangeIndexAccess,
+  type RangePredicate,
+} from "./range-index.js";
 import type { QuerySubscriptionHost } from "./subscription.js";
-import type { Key, Query, Row, Scalar } from "./types.js";
+import type { Key, Query, Range, Row, Scalar } from "./types.js";
 import { copyRecord, snapshotConditions } from "./validate.js";
-
-const hasOwn = Object.prototype.hasOwnProperty;
 
 type RecordSource = () => Iterable<readonly [Key, Row]>;
 
@@ -11,52 +17,31 @@ interface QueryOrder {
   readonly direction: "asc" | "desc";
 }
 
-function compareKeys(a: Key, b: Key): number {
-  if (typeof a === "number" && typeof b === "number") {
-    if (a < b) return -1;
-    if (a > b) return 1;
-    return 0;
-  }
-  if (typeof a === "number") return -1;
-  if (typeof b === "number") return 1;
-  if (a < b) return -1;
-  if (a > b) return 1;
-  return 0;
-}
-
-function valueRank(record: Row, field: string): number {
-  if (!hasOwn.call(record, field)) return 0;
-  const value = record[field];
-  if (value === null) return 1;
-  if (typeof value === "boolean") return 2;
-  if (typeof value === "number") return 3;
-  return 4;
-}
-
-function compareField(a: Row, b: Row, field: string): number {
-  const rankA = valueRank(a, field);
-  const rankB = valueRank(b, field);
-  if (rankA !== rankB) return rankA - rankB;
-  if (rankA < 2) return 0;
-
-  const valueA = a[field];
-  const valueB = b[field];
-  if (rankA === 2) {
-    if (valueA === valueB) return 0;
-    return valueA === false ? -1 : 1;
-  }
-  if (rankA === 3) {
-    if (typeof valueA === "number" && typeof valueB === "number") {
-      if (valueA < valueB) return -1;
-      if (valueA > valueB) return 1;
+function matches(
+  row: Row,
+  conditions: ReadonlyArray<readonly [string, Scalar]>,
+  ranges: ReadonlyArray<RangePredicate>,
+): boolean {
+  for (const [field, value] of conditions) {
+    if (!hasField(row, field) || row[field] !== value) {
+      return false;
     }
-    return 0;
   }
-  if (typeof valueA === "string" && typeof valueB === "string") {
-    if (valueA < valueB) return -1;
-    if (valueA > valueB) return 1;
+  for (const range of ranges) {
+    if (!hasField(row, range.field)) return false;
+    const value = row[range.field];
+    const lower = range.lower;
+    if (lower !== undefined) {
+      const order = compareScalars(value, lower.value);
+      if (order < 0 || (order === 0 && !lower.inclusive)) return false;
+    }
+    const upper = range.upper;
+    if (upper !== undefined) {
+      const order = compareScalars(value, upper.value);
+      if (order > 0 || (order === 0 && !upper.inclusive)) return false;
+    }
   }
-  return 0;
+  return true;
 }
 
 export class QueryImpl<T extends { readonly id: Key }> implements Query<T> {
@@ -65,6 +50,8 @@ export class QueryImpl<T extends { readonly id: Key }> implements Query<T> {
   readonly #conditions: ReadonlyArray<readonly [string, Scalar]>;
   readonly #order: QueryOrder | undefined;
   readonly #limit: number | undefined;
+  readonly #ranges: ReadonlyArray<RangePredicate>;
+  readonly #indexAccess: RangeIndexAccess | undefined;
 
   constructor(
     source: RecordSource,
@@ -72,12 +59,16 @@ export class QueryImpl<T extends { readonly id: Key }> implements Query<T> {
     conditions: ReadonlyArray<readonly [string, Scalar]> = [],
     order?: QueryOrder,
     limit?: number,
+    ranges: ReadonlyArray<RangePredicate> = [],
+    indexAccess?: RangeIndexAccess,
   ) {
     this.#source = source;
     this.#host = host;
     this.#conditions = conditions;
     this.#order = order;
     this.#limit = limit;
+    this.#ranges = ranges;
+    this.#indexAccess = indexAccess;
   }
 
   where(conditions: Partial<T>): Query<T> {
@@ -88,6 +79,21 @@ export class QueryImpl<T extends { readonly id: Key }> implements Query<T> {
       [...this.#conditions, ...Object.entries(snapshot)],
       this.#order,
       this.#limit,
+      this.#ranges,
+      this.#indexAccess,
+    );
+  }
+
+  range<K extends keyof T>(field: K, bounds: Range<T[K]>): Query<T> {
+    const predicate = snapshotRange(String(field), bounds);
+    return new QueryImpl<T>(
+      this.#source,
+      this.#host,
+      this.#conditions,
+      this.#order,
+      this.#limit,
+      [...this.#ranges, predicate],
+      this.#indexAccess,
     );
   }
 
@@ -101,6 +107,8 @@ export class QueryImpl<T extends { readonly id: Key }> implements Query<T> {
       this.#conditions,
       { field: String(field), direction },
       this.#limit,
+      this.#ranges,
+      this.#indexAccess,
     );
   }
 
@@ -108,7 +116,15 @@ export class QueryImpl<T extends { readonly id: Key }> implements Query<T> {
     if (!Number.isSafeInteger(n) || n < 0) {
       throw new Error("Query limit must be a non-negative safe integer");
     }
-    return new QueryImpl<T>(this.#source, this.#host, this.#conditions, this.#order, n);
+    return new QueryImpl<T>(
+      this.#source,
+      this.#host,
+      this.#conditions,
+      this.#order,
+      n,
+      this.#ranges,
+      this.#indexAccess,
+    );
   }
 
   subscribe(
@@ -133,21 +149,43 @@ export class QueryImpl<T extends { readonly id: Key }> implements Query<T> {
   }
 
   exec(): T[] {
-    const rows: Array<readonly [Key, Row]> = [];
-    for (const entry of this.#source()) {
-      const row = entry[1];
-      let matches = true;
-      for (const [field, value] of this.#conditions) {
-        if (!hasOwn.call(row, field) || row[field] !== value) {
-          matches = false;
-          break;
+    const ranges = this.#ranges;
+    const order = this.#order;
+    let rows: Array<readonly [Key, Row]> | undefined;
+    let indexed = false;
+
+    if (ranges.length > 0 && order !== undefined) {
+      const access = this.#indexAccess;
+      if (access !== undefined && isRangeIndexEnabled()) {
+        const narrow = ranges.find((range) => range.field === order.field);
+        if (narrow !== undefined) {
+          const rowsOf = access.rows();
+          const index = access.index(order.field);
+          const entries = index.select(rowsOf, narrow.lower, narrow.upper);
+          const candidates: Array<readonly [Key, Row]> = [];
+          for (const entry of entries) {
+            const row = rowsOf.get(entry.key);
+            if (row !== undefined && matches(row, this.#conditions, ranges)) {
+              candidates.push([entry.key, row]);
+            }
+          }
+          rows = candidates;
+          indexed = true;
+          rangeIndexStats.indexedQueries += 1;
         }
       }
-      if (matches) rows.push(entry);
     }
 
-    const order = this.#order;
-    if (order !== undefined) {
+    if (rows === undefined) {
+      const scanned: Array<readonly [Key, Row]> = [];
+      for (const entry of this.#source()) {
+        if (matches(entry[1], this.#conditions, ranges)) scanned.push(entry);
+      }
+      rows = scanned;
+      if (ranges.length > 0) rangeIndexStats.fullScanQueries += 1;
+    }
+
+    if (order !== undefined && (!indexed || order.direction === "desc")) {
       rows.sort((a, b) => {
         const primary = compareField(a[1], b[1], order.field);
         if (primary !== 0) {

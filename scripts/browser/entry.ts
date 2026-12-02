@@ -6,6 +6,7 @@ import {
 } from "../../test/scenario/run.js";
 import { runBackfillScenario } from "../../test/scenario/backfill.js";
 import { runBatchDifferential } from "../../test/scenario/batch.js";
+import { RANGE_SEEDS, runRangeDifferential } from "../../test/scenario/range.js";
 import {
   SUBSCRIPTION_SEEDS,
   runSubscriptionDifferential,
@@ -227,6 +228,15 @@ check("seeded differential replay", () => {
     assert(result.steps === DIFFERENTIAL_STEPS, `seed ${seed} ran ${result.steps} steps`);
   }
 });
+
+for (const seed of RANGE_SEEDS) {
+  check(`range differential seed ${seed}`, () => {
+    const result = runRangeDifferential(seed);
+    assert(result.builds === 8, `seed ${seed}: expected 8 index builds, got ${result.builds}`);
+    assert(result.indexedQueries > 0, `seed ${seed}: indexed range path did not run`);
+    assert(result.fullScanQueries > 0, `seed ${seed}: full-scan range path did not run`);
+  });
+}
 
 check("order backfill replay", () => {
   const result = runBackfillScenario();
