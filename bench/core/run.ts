@@ -47,6 +47,8 @@ export interface BenchSuiteOptions {
   readonly runtime: string;
   readonly versions: Record<string, string>;
   readonly environment?: Record<string, string>;
+  // Defaults to the committed SCALES; release smoke runs pass reduced scales.
+  readonly scales?: readonly ScaleConfig[];
 }
 
 const benchGlobal = globalThis as typeof globalThis & {
@@ -112,6 +114,19 @@ function calibrateTimerOverhead(): number {
     samples[index] = end - start;
   }
   return median(samples);
+}
+
+// Smallest positive delta between 10,000 consecutive performance.now() pairs.
+// Zero means every observed pair was quantized to 0 ms in this runtime.
+function measureClockResolution(): number {
+  let smallest = Number.POSITIVE_INFINITY;
+  for (let index = 0; index < TIMER_CALIBRATION_SAMPLES; index += 1) {
+    const start = performance.now();
+    const end = performance.now();
+    const delta = end - start;
+    if (delta > 0 && delta < smallest) smallest = delta;
+  }
+  return Number.isFinite(smallest) ? smallest : 0;
 }
 
 function aggregateRuns(runs: readonly BenchRun[]): {
@@ -632,8 +647,10 @@ export function runBenchSuite(options: BenchSuiteOptions): BenchSuiteResult {
   const serialInsert: SerialInsertResult[] = [];
   const orderBackfill: OrderBackfillResult[] = [];
   const timerOverheadMs = calibrateTimerOverhead();
+  const clockResolutionMs = measureClockResolution();
 
-  for (const config of SCALES) {
+  const scales = options.scales ?? SCALES;
+  for (const config of scales) {
     const data = prepareScale(config);
     validateScale(data, counter);
 
@@ -653,7 +670,7 @@ export function runBenchSuite(options: BenchSuiteOptions): BenchSuiteResult {
     environment: options.environment ?? {},
     seed: BENCH_SEED,
     pointThroughputReplays: POINT_THROUGHPUT_REPLAYS,
-    scales: SCALES.map((scale) => ({ ...scale })),
+    scales: scales.map((scale) => ({ ...scale })),
     coldStartSamples: COLD_START_SAMPLES,
     bulkLoadRepetitions: BULK_LOAD_REPETITIONS,
     serialInsertRepetitions: SERIAL_INSERT_REPETITIONS,
@@ -665,6 +682,7 @@ export function runBenchSuite(options: BenchSuiteOptions): BenchSuiteResult {
     percentileMethod: "nearest-rank",
     clock: "performance.now()",
     timerOverheadMs,
+    clockResolutionMs,
     validation: {
       ok: true,
       checks: counter.checks,
@@ -683,6 +701,7 @@ export function runBenchSuite(options: BenchSuiteOptions): BenchSuiteResult {
       "Throughput loops consume read/update results into a numeric sink and retain timed stores on globalThis so the JIT cannot eliminate operations; sink and retention overhead are included in throughput. Latency passes consume results outside the timed region.",
       "Serial-insert throughput prebuilds 8 dataset-loaded fresh stores outside the timer, then times one loop that inserts the 2,500 serial records into each store (20,000 inserts total). The serial latency pass replays 2,500 inserts on one fresh loaded store.",
       "Timer-pair overhead is calibrated before timing as the median of empty performance.now() pairs after a warmup and reported as timerOverheadMs.",
+      "Clock resolution is the smallest positive delta observed across 10,000 consecutive performance.now() pairs and is reported as clockResolutionMs; 0 means every observed pair was quantized to 0 ms.",
       "Chromium's performance.now() resolution can quantize sub-resolution operations to 0 ms; zero p50/p99 entries are measured values, while throughput uses a separately timed operation loop.",
       "Node and Chromium ran sequentially on the same host; absolute values are machine-specific.",
     ],
