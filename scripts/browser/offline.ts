@@ -7080,6 +7080,111 @@ async function main(): Promise<void> {
         expectNull(await call(page, "close", migrated.handle));
       });
 
+      await check("upgrade: real page interruptions at copy and cleanup boundaries", async () => {
+        const cases: Array<{
+          readonly name: string;
+          readonly expected: "v1" | "v2";
+          readonly signal: string;
+          readonly arm: (target: Page) => Promise<void>;
+        }> = [
+          {
+            name: "rc1-int-before-copy",
+            expected: "v1",
+            signal: "__koidb_recovery_block__:before-copy",
+            arm: async (target) => {
+              await callArgs(target, "setRecoveryFailure", ["open-block"]);
+            },
+          },
+          {
+            name: "rc1-int-during-copy",
+            expected: "v1",
+            signal: "__koidb_recovery_block__:during-copy",
+            arm: async (target) => {
+              await callArgs(target, "setRecoveryFailure", ["write-block"]);
+            },
+          },
+          {
+            name: "rc1-int-after-meta",
+            expected: "v1",
+            signal: "__koidb_fault_boundary__:after-meta-put",
+            arm: async (target) => {
+              await callArgs(target, "installFaultBoundary", [
+                "after-meta-put",
+                30_000,
+              ]);
+            },
+          },
+          {
+            name: "rc1-int-before-cleanup",
+            expected: "v2",
+            signal: "__koidb_recovery_block__:before-cleanup",
+            arm: async (target) => {
+              await callArgs(target, "setRecoveryFailure", ["cleanup-block"]);
+            },
+          },
+        ];
+        for (const boundary of cases) {
+          await seedV1Fixture(page, boundary.name, v1Fixture);
+          const migrationPage = await openPage(activeContext, server.url);
+          try {
+            await boundary.arm(migrationPage);
+            const signal = waitForConsole(migrationPage, boundary.signal);
+            const pending = call(migrationPage, "open", { name: boundary.name });
+            await Promise.race([
+              signal,
+              delay(5_000).then(() => {
+                throw new Error(`migration did not reach ${boundary.signal}`);
+              }),
+            ]);
+            await migrationPage.close();
+            await pending.catch(() => {});
+          } finally {
+            await migrationPage.close().catch(() => {});
+          }
+
+          if (boundary.expected === "v1") {
+            await assertV1FixtureState(page, boundary.name);
+            if (boundary.name === "rc1-int-after-meta") {
+              await recoverFixtureAndCompare(page, boundary.name);
+            } else {
+              assert.equal(
+                expectOk(await call(page, "recovery", boundary.name)),
+                null,
+              );
+            }
+            const migrated = expectCreated(
+              await call(page, "open", { name: boundary.name }),
+            );
+            assert.equal(migrated.info.formatVersion, 2);
+            assert.equal(migrated.info.version, 2);
+            expectNull(await call(page, "close", migrated.handle));
+          } else {
+            assert.ok(
+              isRecord(expectOk(await call(page, "recovery", boundary.name))),
+              "cleanup interruption lost the recovery copy",
+            );
+            const migrated = expectCreated(
+              await call(page, "open", { name: boundary.name }),
+            );
+            assert.equal(migrated.info.formatVersion, 2);
+            assert.equal(migrated.info.version, 2);
+            assert.equal(expectOk(await call(page, "recovery", boundary.name)), null);
+            const loaded = parseLoadedRecords(
+              expectOk(
+                await call(page, "loadRecords", {
+                  name: boundary.name,
+                  collections: ["orders", "stock"],
+                  sequences: { orders: 3, stock: 1 },
+                  formatVersion: 2,
+                }),
+              ),
+            );
+            assert.deepEqual(actualFixtureRecords(loaded), expectedFixtureRecords());
+            expectNull(await call(page, "close", migrated.handle));
+          }
+        }
+      });
+
       await check("browser SIGKILL preserves acknowledged batches and never exposes partial writes", async () => {
         const owner = await openPage(activeContext, server.url);
         const created = expectCreated(

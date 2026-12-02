@@ -258,7 +258,14 @@ export type CommitFailureMode =
   | "abort"
   | "async-quota"
   | "abort-after-meta";
-export type RecoveryFailureMode = "none" | "open" | "write" | "cleanup";
+export type RecoveryFailureMode =
+  | "none"
+  | "open"
+  | "write"
+  | "cleanup"
+  | "open-block"
+  | "write-block"
+  | "cleanup-block";
 
 // Harness-only interruption points used by the seeded fault suite. The
 // production entry never installs these hooks; they patch this page's IDB
@@ -266,7 +273,8 @@ export type RecoveryFailureMode = "none" | "open" | "write" | "cleanup";
 export type FaultPutBoundary =
   | "before-first-record-put"
   | "after-first-record-put"
-  | "before-meta-put";
+  | "before-meta-put"
+  | "after-meta-put";
 
 export interface OfflineTestApi {
   probe(): Promise<OfflineSupport>;
@@ -996,6 +1004,14 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
   let recoveryFailureMode: RecoveryFailureMode = "none";
   let recoveryFailureInstalled = false;
 
+  function blockRecoveryBoundary(label: string): void {
+    console.log(`__koidb_recovery_block__:${label}`);
+    const until = performance.now() + 30_000;
+    while (performance.now() < until) {
+      // Harness-only: hold the migration task so the test can interrupt it.
+    }
+  }
+
   function setRecoveryFailure(mode: RecoveryFailureMode): void {
     if (!recoveryFailureInstalled) {
       const factoryPrototype = IDBFactory.prototype;
@@ -1017,6 +1033,9 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
           if (recoveryFailureMode === "open" && recoveryName(args[0])) {
             throw new DOMException("recovery open quota", "QuotaExceededError");
           }
+          if (recoveryFailureMode === "open-block" && recoveryName(args[0])) {
+            blockRecoveryBoundary("before-copy");
+          }
           return Reflect.apply(originalOpen, this, args) as IDBOpenDBRequest;
         },
         configurable: true,
@@ -1026,6 +1045,9 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
         value: function (this: IDBFactory, ...args: unknown[]): IDBOpenDBRequest {
           if (recoveryFailureMode === "cleanup" && recoveryName(args[0])) {
             throw new DOMException("recovery cleanup quota", "QuotaExceededError");
+          }
+          if (recoveryFailureMode === "cleanup-block" && recoveryName(args[0])) {
+            blockRecoveryBoundary("before-cleanup");
           }
           return Reflect.apply(originalDelete, this, args) as IDBOpenDBRequest;
         },
@@ -1039,6 +1061,12 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
             this.name === "backup"
           ) {
             throw new DOMException("recovery write quota", "QuotaExceededError");
+          }
+          if (
+            recoveryFailureMode === "write-block" &&
+            this.name === "backup"
+          ) {
+            blockRecoveryBoundary("during-copy");
           }
           return Reflect.apply(originalPut, this, args) as IDBRequest<IDBValidKey>;
         },
@@ -1169,6 +1197,16 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
         faultArmed = false;
         request.onsuccess = () => {
           blockFaultBoundary("after-first-record-put");
+        };
+      }
+      if (
+        faultArmed &&
+        boundary === "after-meta-put" &&
+        this.name === "meta"
+      ) {
+        faultArmed = false;
+        request.onsuccess = () => {
+          blockFaultBoundary("after-meta-put");
         };
       }
       return request;
