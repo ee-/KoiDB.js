@@ -169,9 +169,11 @@ Read target is 2,000,000 ops/s (YCSB C). Mixed-write target is 200,000 updates/s
 | Runtime | Rows | Koi YCSB C ops/s | Read gap | Koi YCSB A update ops/s | Mixed-write gap | Native YCSB C ops/s |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | node | 10,000 | 3,322,807 | met (1.66× target) | 1,338,636 | met (6.69× target) | 65,093,572 |
-| node | 100,000 | 2,303,941 | met (1.15× target) | 774,050 | met (3.87× target) | 32,601,307 |
+| node | 100,000 | 2,303,941 | met (1.15× target)† | 774,050 | met (3.87× target) | 32,601,307 |
 | chromium | 10,000 | 4,255,319 | met (2.13× target) | 1,694,915 | met (8.47× target) | 70,588,243 |
-| chromium | 100,000 | 2,752,294 | met (1.38× target) | 1,145,038 | met (5.73× target) | 40,000,000 |
+| chromium | 100,000 | 2,752,294 | met (1.38× target)† | 1,145,038 | met (5.73× target) | 40,000,000 |
+
+† 100k read verdicts are provisional: the report reflects a single full-suite run with three timed repetitions per point case. 100k read margins are within observed run-to-run variance and are not proof of target attainment; observed full-run Chromium native 100k spread reached ~36%, and the Koi 100k YCSB C median moved across benchmark revisions. Treat 100k read margins below ~1.5× as noise. Mixed-write margins (3.87×–8.47×) remain clear passes.
 
 ## Runtime coverage
 
