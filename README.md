@@ -148,6 +148,28 @@ The `Query<T>` interface is exported for annotating reusable queries and
 `Range<T>` for reusable bounds; `query.subscribe` returns the unsubscribe
 function.
 
+### Incremental ordered top-K
+
+Subscriptions whose query has both `orderBy` and `limit` use an incremental
+ordered candidate cache when the collection has a shared index for the sort
+field and every row has that field. Commit deltas identify changed candidates;
+the cache evicts them and refills from the sorted index, preserving v0.1
+ordering including duplicate values and key-ascending ties. Deletes backfill
+from the index, batch cancellations produce no commit, and multiple subscribers
+share the index while keeping independent caches.
+
+Full re-execution remains the correctness reference and the fallback for every
+unsupported shape: no `orderBy`, no `limit`, a disabled range index, a row
+without the sort field, transaction-created queries, and offline queries. This
+work adds no public API.
+
+The release gate benchmark is reproducible with `npm run bench:top50`; it runs
+five fresh OS processes over 100,000 rows with 50% pending orders and duplicate
+amounts, updates one current top-50 row per iteration, and writes raw per-round
+JSON plus `bench/TOP50.md`. The core bundle contains the top-K path and remains
+within the 10 KiB gzip budget; the optional offline entry is reported
+separately.
+
 String and numeric keys are distinct: `"1"` and `1` address different records,
 including for update and delete.
 

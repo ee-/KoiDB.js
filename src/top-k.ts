@@ -1,0 +1,155 @@
+import type { CommitChanges, RowMap } from "./internal.js";
+import { hasField } from "./order.js";
+import { rowMatches } from "./predicate.js";
+import {
+  isRangeIndexEnabled,
+  type RangeBound,
+  type RangeIndex,
+  type RangePredicate,
+} from "./range-index.js";
+import type { IncrementalSubscription } from "./subscription.js";
+import type { Key, Row, Scalar } from "./types.js";
+
+export const topKStats = {
+  plans: 0,
+  updates: 0,
+  rebuilds: 0,
+  fallbacks: 0,
+};
+
+export function resetTopKStats(): void {
+  topKStats.plans = 0;
+  topKStats.updates = 0;
+  topKStats.rebuilds = 0;
+  topKStats.fallbacks = 0;
+}
+
+interface TopKOptions {
+  readonly name: string;
+  readonly rows: () => RowMap;
+  readonly index: RangeIndex;
+  readonly field: string;
+  readonly direction: "asc" | "desc";
+  readonly limit: number;
+  readonly conditions: ReadonlyArray<readonly [string, Scalar]>;
+  readonly ranges: ReadonlyArray<RangePredicate>;
+}
+
+/**
+ * Maintains one ordered top-K cache from the shared sorted index.
+ * A disabled index falls back for that update. A touched row without the sort
+ * field permanently falls back to full re-execution.
+ */
+export class TopKSubscription implements IncrementalSubscription {
+  readonly #name: string;
+  readonly #rows: () => RowMap;
+  readonly #index: RangeIndex;
+  readonly #field: string;
+  readonly #direction: "asc" | "desc";
+  readonly #limit: number;
+  readonly #conditions: ReadonlyArray<readonly [string, Scalar]>;
+  readonly #ranges: ReadonlyArray<RangePredicate>;
+  readonly #lower: RangeBound | undefined;
+  readonly #upper: RangeBound | undefined;
+  #keys: Key[] = [];
+  #cached = new Set<Key>();
+  #supported = true;
+
+  constructor(options: TopKOptions) {
+    this.#name = options.name;
+    this.#rows = options.rows;
+    this.#index = options.index;
+    this.#field = options.field;
+    this.#direction = options.direction;
+    this.#limit = options.limit;
+    this.#conditions = options.conditions;
+    this.#ranges = options.ranges;
+
+    const orderRange = options.ranges.find((range) => range.field === options.field);
+    this.#lower = orderRange?.lower;
+    this.#upper = orderRange?.upper;
+    this.#index.ensureBuilt(this.#rows());
+    topKStats.plans += 1;
+  }
+
+  reset(rows: readonly Row[]): void {
+    this.#keys = rows.map((row) => row.id as Key);
+    this.#cached = new Set(this.#keys);
+  }
+
+  update(changes: CommitChanges): Row[] | undefined {
+    if (!this.#supported) {
+      topKStats.fallbacks += 1;
+      return undefined;
+    }
+    if (!isRangeIndexEnabled()) {
+      topKStats.fallbacks += 1;
+      return undefined;
+    }
+
+    const deltas = changes.get(this.#name);
+    if (deltas === undefined || deltas.size === 0) {
+      topKStats.updates += 1;
+      return this.#currentRows();
+    }
+
+    let rebuild = false;
+    for (const [id, delta] of deltas) {
+      if (
+        (delta.before !== undefined && !hasField(delta.before, this.#field)) ||
+        (delta.after !== undefined && !hasField(delta.after, this.#field))
+      ) {
+        this.#supported = false;
+        topKStats.fallbacks += 1;
+        return undefined;
+      }
+      if (this.#cached.has(id)) {
+        rebuild = true;
+        continue;
+      }
+      if (
+        delta.after !== undefined &&
+        rowMatches(delta.after, this.#conditions, this.#ranges)
+      ) {
+        rebuild = true;
+      }
+    }
+
+    if (rebuild) {
+      this.#rebuild();
+      topKStats.rebuilds += 1;
+    }
+    topKStats.updates += 1;
+    return this.#currentRows();
+  }
+
+  #rebuild(): void {
+    const rows = this.#rows();
+    const next: Key[] = [];
+    if (this.#limit > 0) {
+      for (const entry of this.#index.iterate(
+        this.#direction,
+        this.#lower,
+        this.#upper,
+      )) {
+        const row = rows.get(entry.key);
+        if (row === undefined) continue;
+        if (!rowMatches(row, this.#conditions, this.#ranges)) continue;
+        next.push(entry.key);
+        if (next.length >= this.#limit) break;
+      }
+    }
+    this.#keys = next;
+    this.#cached = new Set(next);
+  }
+
+  #currentRows(): Row[] {
+    const rows = this.#rows();
+    const result: Row[] = [];
+    for (const key of this.#keys) {
+      const row = rows.get(key);
+      if (row !== undefined) result.push(row);
+    }
+    return result;
+  }
+}

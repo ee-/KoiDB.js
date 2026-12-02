@@ -17,11 +17,12 @@ export interface RangePredicate {
 
 /** Read access to the committed collection state used by indexed queries. */
 export interface RangeIndexAccess {
+  readonly name: string;
   readonly rows: () => RowMap;
   readonly index: (field: string) => RangeIndex;
 }
 
-interface Entry {
+export interface RangeEntry {
   readonly key: Key;
   readonly value: Scalar;
 }
@@ -67,7 +68,7 @@ export function snapshotRange(field: string, bounds: unknown): RangePredicate {
   return predicate;
 }
 
-function compareEntry(entry: Entry, value: Scalar, key: Key): number {
+function compareEntry(entry: RangeEntry, value: Scalar, key: Key): number {
   const primary = compareScalars(entry.value, value);
   return primary !== 0 ? primary : compareKeys(entry.key, key);
 }
@@ -82,7 +83,7 @@ function compareEntry(entry: Entry, value: Scalar, key: Key): number {
  */
 export class RangeIndex {
   readonly #field: string;
-  #entries: Entry[] = [];
+  #entries: RangeEntry[] = [];
   #built = false;
 
   constructor(field: string) {
@@ -91,7 +92,7 @@ export class RangeIndex {
 
   ensureBuilt(rows: RowMap): void {
     if (this.#built) return;
-    const entries: Entry[] = [];
+    const entries: RangeEntry[] = [];
     for (const [key, row] of rows) {
       if (hasField(row, this.#field)) {
         entries.push({ key, value: row[this.#field] });
@@ -111,12 +112,49 @@ export class RangeIndex {
     rows: RowMap,
     lower: RangeBound | undefined,
     upper: RangeBound | undefined,
-  ): readonly Entry[] {
+  ): readonly RangeEntry[] {
     this.ensureBuilt(rows);
     const entries = this.#entries;
     const start = lower === undefined ? 0 : this.#lowerBound(lower);
     const end = upper === undefined ? entries.length : this.#upperBound(upper);
     return start >= end ? [] : entries.slice(start, end);
+  }
+
+  /**
+   * Lazily walks entries in query order within both bounds.
+   * Ascending is value then key; descending is value descending with key
+   * ascending inside each equal-value group.
+   */
+  *iterate(
+    direction: "asc" | "desc",
+    lower: RangeBound | undefined,
+    upper: RangeBound | undefined,
+  ): IterableIterator<RangeEntry> {
+    const entries = this.#entries;
+    const start = lower === undefined ? 0 : this.#lowerBound(lower);
+    const end = upper === undefined ? entries.length : this.#upperBound(upper);
+    if (start >= end) return;
+    if (direction === "asc") {
+      for (let index = start; index < end; index += 1) {
+        yield entries[index]!;
+      }
+      return;
+    }
+    let index = end;
+    while (index > start) {
+      const value = entries[index - 1]!.value;
+      let groupStart = index - 1;
+      while (
+        groupStart > start &&
+        compareScalars(entries[groupStart - 1]!.value, value) === 0
+      ) {
+        groupStart -= 1;
+      }
+      for (let entryIndex = groupStart; entryIndex < index; entryIndex += 1) {
+        yield entries[entryIndex]!;
+      }
+      index = groupStart;
+    }
   }
 
   /** Keeps a built index exact after one committed insert, update, or delete. */
