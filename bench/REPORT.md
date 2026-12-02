@@ -37,6 +37,7 @@ npm run bench
 ## Configuration
 
 - Seed: `20261202`
+- Inputs: Node and Chromium (and WebKit when run) replay the same seed, deterministic dataset, and operation sequence from the shared benchmark core.
 - Percentile method: nearest-rank; per-operation clock: `performance.now()`
 - Cold-start samples: 20
 - Bulk-load repetitions: 3
@@ -86,7 +87,7 @@ Validation (before timing):
 
 ### chromium — 10,000 rows
 
-| Workload | Implementation | Throughput (ops/s) | p50 (ms) | p99 (ms) |
+| Workload | Implementation | Throughput (ops/s) | p50 ms (0 = below timer resolution) | p99 ms (0 = below timer resolution) |
 | --- | --- | ---: | ---: | ---: |
 | ycsb-a | native | 5,084,746 | 0.0000 | 0.0000 |
 | ycsb-a | koi | 1,666,667 | 0.0000 | 0.0000 |
@@ -100,7 +101,7 @@ Validation (before timing):
 
 ### chromium — 100,000 rows
 
-| Workload | Implementation | Throughput (ops/s) | p50 (ms) | p99 (ms) |
+| Workload | Implementation | Throughput (ops/s) | p50 ms (0 = below timer resolution) | p99 ms (0 = below timer resolution) |
 | --- | --- | ---: | ---: | ---: |
 | ycsb-a | native | 3,750,000 | 0.0000 | 0.0000 |
 | ycsb-a | koi | 1,376,147 | 0.0000 | 0.0000 |
@@ -112,14 +113,14 @@ Validation (before timing):
 | ycsb-c | koi | 1,875,000 | 0.0000 | 0.0000 |
 | ycsb-c | lokijs | 738,916 | 0.0000 | 0.0000 |
 
-Chromium's `performance.now()` resolution is coarser than KoiDB's sub-microsecond operations, so browser p50/p99 entries of `0.0000` are measured timer zeros, not missing values. Throughput uses total elapsed time.
+Chromium's `performance.now()` resolution is coarser than KoiDB's sub-microsecond operations. In Chromium point tables, `0.0000` means the measured duration was below timer resolution; it is not a claim of sub-resolution latency or a missing value. Throughput uses total elapsed time.
 
 ## Cold start, bulk, serial, and backfill
 
 
 ### node — cold start, bulk load, serial insert, backfill
 
-| Scale | Implementation | Cold p50 / p99 (ms) | Bulk load (rows/s) | Bulk p50 / p99 (ms) | Serial inserts/s | Serial p50 / p99 (ms) | Backfill ms/round p50 / p99 |
+| Scale | Implementation | Cold p50 / p99 (ms) | Bulk load (rows/s) | Bulk p50 / p99 (ms) | Serial inserts/s | Serial p50 / p99 (ms) | Backfill ms/round mean / p50 → p99 |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | 10,000 | native | 0.0002 / 0.0054 | 11,409,013 | 0.0000 / 0.0001 | 13,633,265 | 0.0000 / 0.0001 | 1.943 / 1.8877 → 2.0860 |
 | 10,000 | koi | 0.0008 / 0.0112 | 2,833,965 | 0.0003 / 0.0005 | 2,687,328 | 0.0003 / 0.0006 | 4.105 / 3.9768 → 4.9677 |
@@ -130,7 +131,7 @@ Chromium's `performance.now()` resolution is coarser than KoiDB's sub-microsecon
 
 ### chromium — cold start, bulk load, serial insert, backfill
 
-| Scale | Implementation | Cold p50 / p99 (ms) | Bulk load (rows/s) | Bulk p50 / p99 (ms) | Serial inserts/s | Serial p50 / p99 (ms) | Backfill ms/round p50 / p99 |
+| Scale | Implementation | Cold p50 / p99 (ms) | Bulk load (rows/s) | Bulk p50 / p99 (ms) | Serial inserts/s | Serial p50 / p99 (ms) | Backfill ms/round mean / p50 → p99 |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | 10,000 | native | 0.0000 / 0.0000 | 4,545,455 | 0.0000 / 0.0000 | 5,000,000 | 0.0000 / 0.0000 | 2.280 / 2.3000 → 2.4000 |
 | 10,000 | koi | 0.0000 / 0.0000 | 1,923,077 | 0.0000 / 0.0000 | 1,785,715 | 0.0000 / 0.0000 | 4.640 / 4.6000 → 5.6000 |
@@ -141,12 +142,15 @@ Chromium's `performance.now()` resolution is coarser than KoiDB's sub-microsecon
 
 ## Bundle size
 
-esbuild-minified ESM, gzip level 9. KoiDB target: ≤ 10 KB gzip. The LokiJS bundle includes the full package with its optional fs import stubbed; it is not tree-shaken.
+esbuild-minified ESM, gzip level 9. KoiDB target: 10 KiB (10,240 bytes; the spec's 10 KB budget). The LokiJS bundle includes the full package with its optional fs import stubbed; it is not tree-shaken.
 
-| Implementation | Minified bytes | Gzip bytes | Gap to 10 KB gzip |
+| Implementation | Minified bytes | Gzip bytes | Gap to 10 KiB target (10,240 bytes) |
 | --- | ---: | ---: | ---: |
 | koi | 3,804 | 1,444 | 8,796 bytes under |
 | lokijs | 82,415 | 20,837 | 10,597 bytes over |
+
+KoiDB is 8,796 bytes under the 10,240-byte gzip budget.
+LokiJS is 10,597 bytes over the same 10,240-byte budget.
 
 ## Gaps to targets
 
@@ -154,10 +158,10 @@ Read target is 2,000,000 ops/s (YCSB C). Mixed-write target is 200,000 mixed ops
 
 | Runtime | Rows | Koi YCSB C ops/s | Read gap | Koi YCSB A mixed ops/s | Mixed gap | Native YCSB C ops/s |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| node | 10,000 | 2,827,599 | met (0.71× of target) | 2,273,789 | met (0.09× of target) | 23,629,024 |
-| node | 100,000 | 1,564,048 | 1.28× slower | 1,260,367 | met (0.16× of target) | 12,703,790 |
-| chromium | 10,000 | 2,238,806 | met (0.89× of target) | 1,666,667 | met (0.12× of target) | 6,250,000 |
-| chromium | 100,000 | 1,875,000 | 1.07× slower | 1,376,147 | met (0.15× of target) | 6,250,001 |
+| node | 10,000 | 2,827,599 | met (1.41× target) | 2,273,789 | met (11.37× target) | 23,629,024 |
+| node | 100,000 | 1,564,048 | 1.28× slower | 1,260,367 | met (6.30× target) | 12,703,790 |
+| chromium | 10,000 | 2,238,806 | met (1.12× target) | 1,666,667 | met (8.33× target) | 6,250,000 |
+| chromium | 100,000 | 1,875,000 | 1.07× slower | 1,376,147 | met (6.88× target) | 6,250,001 |
 
 ## Runtime coverage
 
@@ -175,6 +179,7 @@ Node and Chromium were measured on the same host sequentially. WebKit/Safari gap
 - Latencies use performance.now() around each operation; p50/p99 use nearest-rank within a run, and aggregates are medians across repetitions.
 - Chromium's performance.now() resolution can quantize sub-resolution operations to 0 ms; zero p50/p99 entries are measured values, while throughput uses total elapsed time.
 - Node and Chromium ran sequentially on the same host; absolute values are machine-specific.
+- All measured workloads run single-threaded on the main thread/event loop; no workers are used.
 
 ## Next optimization candidate
 

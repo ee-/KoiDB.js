@@ -31,10 +31,25 @@ try {
   gaps = undefined;
 }
 
+if (node.meta.seed !== chrome.meta.seed) {
+  throw new Error(`Seed mismatch: node=${node.meta.seed}, chromium=${chrome.meta.seed}`);
+}
+if (webkit !== undefined && webkit.meta.seed !== node.meta.seed) {
+  throw new Error(`Seed mismatch: node=${node.meta.seed}, webkit=${webkit.meta.seed}`);
+}
+const scaleConfig = JSON.stringify(node.meta.scales);
+if (JSON.stringify(chrome.meta.scales) !== scaleConfig) {
+  throw new Error("Node and Chromium scale configurations differ");
+}
+if (webkit !== undefined && JSON.stringify(webkit.meta.scales) !== scaleConfig) {
+  throw new Error("Node and WebKit scale configurations differ");
+}
+
 const implementations = ["native", "koi", "lokijs"];
 const targetReadsPerSecond = 2_000_000;
 const targetMixedWritesPerSecond = 200_000;
 const targetGzipBytes = 10 * 1024;
+const gzipBudgetLabel = "10 KiB (10,240 bytes; the spec's 10 KB budget)";
 
 function int(value: number): string {
   return Math.round(value).toLocaleString("en-US");
@@ -50,8 +65,14 @@ function factor(value: number): string {
 
 function gapText(target: number, measured: number): string {
   return measured >= target
-    ? `met (${factor(target / measured)} of target)`
+    ? `met (${factor(measured / target)} target)`
     : `${factor(target / measured)} slower`;
+}
+
+function sizeGapText(gzipBytes: number): string {
+  return gzipBytes <= targetGzipBytes
+    ? `${int(targetGzipBytes - gzipBytes)} bytes under`
+    : `${int(gzipBytes - targetGzipBytes)} bytes over`;
 }
 
 function point(result: StoredResult, scale: number, workload: string, implementation: string): PointResult {
@@ -96,7 +117,13 @@ function pointTables(result: StoredResult): string[] {
   const lines: string[] = [];
   for (const scale of result.meta.scales) {
     lines.push("", `### ${result.meta.runtime} — ${int(scale.rows)} rows`, "");
-    lines.push("| Workload | Implementation | Throughput (ops/s) | p50 (ms) | p99 (ms) |");
+    const p50Header = result.meta.runtime === "chromium"
+      ? "p50 ms (0 = below timer resolution)"
+      : "p50 (ms)";
+    const p99Header = result.meta.runtime === "chromium"
+      ? "p99 ms (0 = below timer resolution)"
+      : "p99 (ms)";
+    lines.push(`| Workload | Implementation | Throughput (ops/s) | ${p50Header} | ${p99Header} |`);
     lines.push("| --- | --- | ---: | ---: | ---: |");
     for (const workload of WORKLOADS) {
       for (const implementation of implementations) {
@@ -113,7 +140,7 @@ function pointTables(result: StoredResult): string[] {
 function auxiliaryTables(result: StoredResult): string[] {
   const lines: string[] = [];
   lines.push("", `### ${result.meta.runtime} — cold start, bulk load, serial insert, backfill`, "");
-  lines.push("| Scale | Implementation | Cold p50 / p99 (ms) | Bulk load (rows/s) | Bulk p50 / p99 (ms) | Serial inserts/s | Serial p50 / p99 (ms) | Backfill ms/round p50 / p99 |");
+  lines.push("| Scale | Implementation | Cold p50 / p99 (ms) | Bulk load (rows/s) | Bulk p50 / p99 (ms) | Serial inserts/s | Serial p50 / p99 (ms) | Backfill ms/round mean / p50 → p99 |");
   lines.push("| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |");
   for (const scale of result.meta.scales) {
     for (const implementation of implementations) {
@@ -202,6 +229,7 @@ lines.push("");
 lines.push("## Configuration");
 lines.push("");
 lines.push(`- Seed: \`${node.meta.seed}\``);
+lines.push("- Inputs: Node and Chromium (and WebKit when run) replay the same seed, deterministic dataset, and operation sequence from the shared benchmark core.");
 lines.push(`- Percentile method: ${node.meta.percentileMethod}; per-operation clock: \`${node.meta.clock}\``);
 lines.push(`- Cold-start samples: ${node.meta.coldStartSamples}`);
 lines.push(`- Bulk-load repetitions: ${node.meta.bulkLoadRepetitions}`);
@@ -234,7 +262,7 @@ lines.push(...pointTables(node));
 lines.push(...pointTables(chrome));
 if (webkit !== undefined) lines.push(...pointTables(webkit));
 lines.push("");
-lines.push("Chromium's `performance.now()` resolution is coarser than KoiDB's sub-microsecond operations, so browser p50/p99 entries of `0.0000` are measured timer zeros, not missing values. Throughput uses total elapsed time.");
+lines.push("Chromium's `performance.now()` resolution is coarser than KoiDB's sub-microsecond operations. In Chromium point tables, `0.0000` means the measured duration was below timer resolution; it is not a claim of sub-resolution latency or a missing value. Throughput uses total elapsed time.");
 lines.push("");
 lines.push("## Cold start, bulk, serial, and backfill");
 lines.push("");
@@ -244,14 +272,23 @@ if (webkit !== undefined) lines.push(...auxiliaryTables(webkit));
 lines.push("");
 lines.push("## Bundle size");
 lines.push("");
-lines.push("esbuild-minified ESM, gzip level 9. KoiDB target: ≤ 10 KB gzip. The LokiJS bundle includes the full package with its optional fs import stubbed; it is not tree-shaken.");
+lines.push(`esbuild-minified ESM, gzip level 9. KoiDB target: ${gzipBudgetLabel}. The LokiJS bundle includes the full package with its optional fs import stubbed; it is not tree-shaken.`);
 lines.push("");
-lines.push("| Implementation | Minified bytes | Gzip bytes | Gap to 10 KB gzip |");
+lines.push("| Implementation | Minified bytes | Gzip bytes | Gap to 10 KiB target (10,240 bytes) |");
 lines.push("| --- | ---: | ---: | ---: |");
 for (const size of node.size ?? []) {
   lines.push(
-    `| ${size.implementation} | ${int(size.minifiedBytes)} | ${int(size.gzipBytes)} | ${size.gzipBytes <= targetGzipBytes ? `${int(targetGzipBytes - size.gzipBytes)} bytes under` : `${int(size.gzipBytes - targetGzipBytes)} bytes over`} |`,
+    `| ${size.implementation} | ${int(size.minifiedBytes)} | ${int(size.gzipBytes)} | ${sizeGapText(size.gzipBytes)} |`,
   );
+}
+const koiSize = (node.size ?? []).find((entry) => entry.implementation === "koi");
+const lokiSize = (node.size ?? []).find((entry) => entry.implementation === "lokijs");
+if (koiSize !== undefined) {
+  lines.push("");
+  lines.push(`KoiDB is ${sizeGapText(koiSize.gzipBytes)} the 10,240-byte gzip budget.`);
+}
+if (lokiSize !== undefined) {
+  lines.push(`LokiJS is ${sizeGapText(lokiSize.gzipBytes)} the same 10,240-byte budget.`);
 }
 lines.push("");
 lines.push("## Gaps to targets");
@@ -280,6 +317,7 @@ lines.push("");
 for (const caveat of node.meta.caveats) {
   lines.push(`- ${caveat}`);
 }
+lines.push("- All measured workloads run single-threaded on the main thread/event loop; no workers are used.");
 lines.push("");
 lines.push("## Next optimization candidate");
 lines.push("");
