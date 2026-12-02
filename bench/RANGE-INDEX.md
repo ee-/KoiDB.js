@@ -43,22 +43,23 @@ prints the table rendered here; numbers are not hand-picked.
 
 | Measurement | Result |
 | --- | ---: |
-| Range + orderBy amount asc + limit 50, indexed | 82,513 ns/query (12,119 queries/s) |
-| Same query, full scan | 1,002,286 ns/query (998 queries/s) |
-| Read speedup | **12.15x** |
-| Update indexed amount | 49,383 vs 1,965 ns/op (**25.1x** cost) |
-| Update unrelated note | 1,852 vs 1,930 ns/op (0.96x) |
-| Insert new key | 11,813 vs 597 ns/op (**19.8x** cost) |
-| Delete key | 22,322 vs 397 ns/op (**56.2x** cost) |
+| Range + orderBy amount asc + limit 50, indexed | 82,285 ns/query (12,153 queries/s) |
+| Same query, full scan | 1,503,459 ns/query (665 queries/s) |
+| Read speedup | **18.27x** |
+| Update indexed amount | 58,451 vs 2,466 ns/op (**23.7x** cost) |
+| Update unrelated note | 2,033 vs 1,888 ns/op (1.08x) |
+| Insert new key | 11,942 vs 629 ns/op (**19.0x** cost) |
+| Delete key | 22,922 vs 564 ns/op (**40.7x** cost) |
 | One index, 20,000 rows | 1,297,608 B (64.9 B/row/field) |
 | Core gzip | **4,592 B of 10,240 B** (within budget; v0.1 baseline was 2,939 B) |
 
 Across repeated full benchmark invocations on this host the read speedup was
-12.1–15.6x, indexed-field updates 19.7–25.7x, unrelated updates 0.96–1.5x
-(including the reviewer's 1.49–1.5x run), inserts 19.8–27.2x, deletes
-39.2–62.7x, and memory stayed at 64.9 B/row/field. Treat the write ratios as
-order-of-magnitude: the plain-store baselines move more between runs than the
-indexed costs, and the unrelated-update ratio has no stable fixed overhead.
+12–18x (the full-scan baseline moved between about 1.0 and 1.5 ms), indexed-field
+updates 19.7–25.7x, unrelated updates 0.96–1.5x (including the reviewer's
+1.49–1.5x run), inserts 19–27x, deletes 39–63x, and memory stayed at
+64.9 B/row/field. Treat the write ratios as order-of-magnitude: the plain-store
+baselines move more between runs than the indexed costs, and the
+unrelated-update ratio has no stable fixed overhead.
 The core bundle also carries the subscription and offline code merged from
 `main` before this branch; the range work itself remains within the shared
 10 KiB budget.

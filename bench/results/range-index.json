@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-02T21:39:27.922Z",
+  "generatedAt": "2026-12-02T21:41:00.535Z",
   "runtime": {
     "node": "v26.14.0",
     "os": "darwin 25.5.0",
@@ -11,62 +11,62 @@
     "iterations": 400,
     "limit": 50,
     "indexed": {
-      "relativeMs": 33.005082999999985,
-      "nsPerQuery": 82512.70749999996,
-      "queriesPerSecond": 12119.345374771521,
+      "relativeMs": 32.913917,
+      "nsPerQuery": 82284.7925,
+      "queriesPerSecond": 12152.91391784211,
       "checksum": 988911023,
       "indexedQueries": 400
     },
     "fullScan": {
-      "relativeMs": 400.9145000000001,
-      "nsPerQuery": 1002286.2500000001,
-      "queriesPerSecond": 997.7189650162314,
+      "relativeMs": 601.383625,
+      "nsPerQuery": 1503459.0625,
+      "queriesPerSecond": 665.1328426177217,
       "checksum": 988911023,
       "indexedQueries": 0
     },
-    "speedup": 12.147053228134595,
+    "speedup": 18.2714085655621,
     "indexedRuns": [
       {
-        "relativeMs": 42.440416,
-        "nsPerQuery": 106101.04,
-        "queriesPerSecond": 9424.978303699945,
+        "relativeMs": 42.657334000000006,
+        "nsPerQuery": 106643.33500000002,
+        "queriesPerSecond": 9377.05108340807,
         "checksum": 988911023,
         "indexedQueries": 400
       },
       {
-        "relativeMs": 30.116332999999997,
-        "nsPerQuery": 75290.83249999999,
-        "queriesPerSecond": 13281.829497635055,
+        "relativeMs": 32.913917,
+        "nsPerQuery": 82284.7925,
+        "queriesPerSecond": 12152.91391784211,
         "checksum": 988911023,
         "indexedQueries": 400
       },
       {
-        "relativeMs": 33.005082999999985,
-        "nsPerQuery": 82512.70749999996,
-        "queriesPerSecond": 12119.345374771521,
+        "relativeMs": 29.878124999999983,
+        "nsPerQuery": 74695.31249999996,
+        "queriesPerSecond": 13387.720949691462,
         "checksum": 988911023,
         "indexedQueries": 400
       }
     ],
     "fullScanRuns": [
       {
-        "relativeMs": 405.87733399999996,
-        "nsPerQuery": 1014693.3349999998,
-        "queriesPerSecond": 985.5194328244997,
+        "relativeMs": 412.491125,
+        "nsPerQuery": 1031227.8125,
+        "queriesPerSecond": 969.7178333230805,
         "checksum": 988911023,
         "indexedQueries": 0
       },
       {
-        "relativeMs": 400.9145000000001,
-        "nsPerQuery": 1002286.2500000001,
-        "queriesPerSecond": 997.7189650162314,
+        "relativeMs": 601.383625,
+        "nsPerQuery": 1503459.0625,
+        "queriesPerSecond": 665.1328426177217,
         "checksum": 988911023,
         "indexedQueries": 0
       },
       {
-        "relativeMs": 398.43399999999997,
-        "nsPerQuery": 996084.9999999999,
-        "queriesPerSecond": 1003.9303874669331,
+        "relativeMs": 1105.8029999999999,
+        "nsPerQuery": 2764507.5,
+        "queriesPerSecond": 361.7280835736565,
         "checksum": 988911023,
         "indexedQueries": 0
       }
@@ -75,31 +75,31 @@
   "write": [
     {
       "phase": "updateIndexed",
-      "indexedNsPerOp": 49383.104,
-      "plainNsPerOp": 1964.7500000000946,
-      "ratio": 25.134548415827776,
+      "indexedNsPerOp": 58450.958500000066,
+      "plainNsPerOp": 2465.541499999972,
+      "ratio": 23.707148510783828,
       "operations": 2000,
       "repetitions": 3,
       "runs": [
         {
-          "indexedNsPerOp": 56339.499999999935,
-          "plainNsPerOp": 1964.7500000000946,
+          "indexedNsPerOp": 61852.396,
+          "plainNsPerOp": 2506.3330000000406,
           "indexedHits": 2100,
           "plainHits": 2100,
           "indexedStateChecksum": 678615850,
           "plainStateChecksum": 678615850
         },
         {
-          "indexedNsPerOp": 49383.104,
-          "plainNsPerOp": 1822.1249999999145,
+          "indexedNsPerOp": 58450.958500000066,
+          "plainNsPerOp": 2154.416500000025,
           "indexedHits": 2100,
           "plainHits": 2100,
           "indexedStateChecksum": 678615850,
           "plainStateChecksum": 678615850
         },
         {
-          "indexedNsPerOp": 45110.75000000005,
-          "plainNsPerOp": 2295.603999999912,
+          "indexedNsPerOp": 51300.979000000094,
+          "plainNsPerOp": 2465.541499999972,
           "indexedHits": 2100,
           "plainHits": 2100,
           "indexedStateChecksum": 678615850,
@@ -109,31 +109,31 @@
     },
     {
       "phase": "updateOther",
-      "indexedNsPerOp": 1851.6875000000255,
-      "plainNsPerOp": 1930.4999999999382,
-      "ratio": 0.9591750841751281,
+      "indexedNsPerOp": 2032.8124999998636,
+      "plainNsPerOp": 1888.4585000000698,
+      "ratio": 1.0764401229890879,
       "operations": 2000,
       "repetitions": 3,
       "runs": [
         {
-          "indexedNsPerOp": 2063.6455000001206,
-          "plainNsPerOp": 2097.437500000069,
+          "indexedNsPerOp": 2112.8960000000916,
+          "plainNsPerOp": 2755.2705000000515,
           "indexedHits": 2100,
           "plainHits": 2100,
           "indexedStateChecksum": 3841229760,
           "plainStateChecksum": 3841229760
         },
         {
-          "indexedNsPerOp": 1828.5209999999097,
-          "plainNsPerOp": 1699.4580000000497,
+          "indexedNsPerOp": 2032.8124999998636,
+          "plainNsPerOp": 1888.4585000000698,
           "indexedHits": 2100,
           "plainHits": 2100,
           "indexedStateChecksum": 3841229760,
           "plainStateChecksum": 3841229760
         },
         {
-          "indexedNsPerOp": 1851.6875000000255,
-          "plainNsPerOp": 1930.4999999999382,
+          "indexedNsPerOp": 2013.5210000000825,
+          "plainNsPerOp": 1766.1459999999354,
           "indexedHits": 2100,
           "plainHits": 2100,
           "indexedStateChecksum": 3841229760,
@@ -143,31 +143,31 @@
     },
     {
       "phase": "insertIndexed",
-      "indexedNsPerOp": 11813.35399999989,
-      "plainNsPerOp": 597.354500000165,
-      "ratio": 19.776119540401265,
+      "indexedNsPerOp": 11942.187499999818,
+      "plainNsPerOp": 629.3749999999818,
+      "ratio": 18.97467725918596,
       "operations": 2000,
       "repetitions": 3,
       "runs": [
         {
-          "indexedNsPerOp": 11948.62500000022,
-          "plainNsPerOp": 983.604000000014,
+          "indexedNsPerOp": 12533.208000000059,
+          "plainNsPerOp": 1006.020499999977,
           "indexedHits": 2100,
           "plainHits": 2100,
           "indexedStateChecksum": 1006892514,
           "plainStateChecksum": 1006892514
         },
         {
-          "indexedNsPerOp": 11813.35399999989,
-          "plainNsPerOp": 460.3540000000521,
+          "indexedNsPerOp": 11893.291999999974,
+          "plainNsPerOp": 446.7079999999441,
           "indexedHits": 2100,
           "plainHits": 2100,
           "indexedStateChecksum": 1006892514,
           "plainStateChecksum": 1006892514
         },
         {
-          "indexedNsPerOp": 11702.791499999876,
-          "plainNsPerOp": 597.354500000165,
+          "indexedNsPerOp": 11942.187499999818,
+          "plainNsPerOp": 629.3749999999818,
           "indexedHits": 2100,
           "plainHits": 2100,
           "indexedStateChecksum": 1006892514,
@@ -177,31 +177,31 @@
     },
     {
       "phase": "deleteIndexed",
-      "indexedNsPerOp": 22321.521000000073,
-      "plainNsPerOp": 396.97899999987385,
-      "ratio": 56.22846800462283,
+      "indexedNsPerOp": 22922.14600000034,
+      "plainNsPerOp": 563.5000000002037,
+      "ratio": 40.67816503991491,
       "operations": 2000,
       "repetitions": 3,
       "runs": [
         {
-          "indexedNsPerOp": 22321.521000000073,
-          "plainNsPerOp": 619.707999999946,
+          "indexedNsPerOp": 24881.791499999963,
+          "plainNsPerOp": 607.354000000214,
           "indexedHits": 2100,
           "plainHits": 2100,
           "indexedStateChecksum": 460005536,
           "plainStateChecksum": 460005536
         },
         {
-          "indexedNsPerOp": 22175.166499999934,
-          "plainNsPerOp": 378.0830000000605,
+          "indexedNsPerOp": 22922.14600000034,
+          "plainNsPerOp": 563.5000000002037,
           "indexedHits": 2100,
           "plainHits": 2100,
           "indexedStateChecksum": 460005536,
           "plainStateChecksum": 460005536
         },
         {
-          "indexedNsPerOp": 22769.041500000185,
-          "plainNsPerOp": 396.97899999987385,
+          "indexedNsPerOp": 22342.396000000008,
+          "plainNsPerOp": 409.4584999998006,
           "indexedHits": 2100,
           "plainHits": 2100,
           "indexedStateChecksum": 460005536,
