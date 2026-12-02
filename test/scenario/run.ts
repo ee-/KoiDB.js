@@ -305,6 +305,7 @@ function runProbeModel(model: ModelDatabase, probe: Probe): ModelRow[] {
 }
 
 const VALID_IDS: readonly Key[] = [
+  -1,
   0,
   1,
   2,
@@ -323,7 +324,6 @@ const VALID_IDS: readonly Key[] = [
 
 const INVALID_IDS: readonly unknown[] = [
   "",
-  -1,
   1.5,
   Number.NaN,
   Number.POSITIVE_INFINITY,
