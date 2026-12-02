@@ -115,6 +115,12 @@ export class QueryImpl<T extends { readonly id: Key }> implements Query<T> {
     listener: (rows: T[]) => void,
     onError?: (error: unknown) => void,
   ): () => void {
+    if (typeof listener !== "function") {
+      throw new Error("Subscription listener must be a function");
+    }
+    if (onError !== undefined && typeof onError !== "function") {
+      throw new Error("Subscription onError must be a function");
+    }
     const host = this.#host;
     if (host === undefined) {
       throw new Error("This query cannot be subscribed to");

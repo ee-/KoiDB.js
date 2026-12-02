@@ -113,10 +113,16 @@ stop(); // idempotent; no further notifications
   Each notification uses the full re-executed result at that commit, including
   while other listeners are still running. Listener errors go to `onError` when
   provided and are otherwise swallowed; the subscription stays active and other
-  listeners still run. Writes made during a notification commit after the
-  current notification and are announced later in commit order. The returned
-  unsubscribe function is idempotent, releases the subscription, and suppresses
-  queued notifications. Queries created inside `db.batch` cannot be subscribed.
+  listeners still run. Listener and `onError` callbacks are synchronous; a
+  returned thenable is neutralised, listener rejections are routed to `onError`
+  when provided, and `onError` rejections are swallowed. Writes made during a
+  notification commit after the current notification and are announced later in
+  commit order. Writes made during the initial synchronous delivery are queued
+  after it; for a top-level subscribe they are announced before `subscribe()`
+  returns. The returned unsubscribe function is idempotent, releases the
+  subscription, and suppresses queued notifications. Subscribing inside
+  `db.batch` is rejected and poisons the batch; queries created inside a batch
+  also reject subscription.
 
 The `Query<T>` interface is exported for annotating reusable queries and its
 `subscribe` method returns the unsubscribe function.

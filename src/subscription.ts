@@ -1,4 +1,5 @@
 import { rowsEqual } from "./internal.js";
+import { consumeThenable, isThenable } from "./thenable.js";
 import type { Row } from "./types.js";
 import { copyRecord } from "./validate.js";
 
@@ -40,7 +41,10 @@ function reportError(subscription: Subscription, error: unknown): void {
   const onError = subscription.onError;
   if (onError === undefined) return;
   try {
-    onError(error);
+    const returned: unknown = onError(error);
+    if (isThenable(returned)) {
+      consumeThenable(returned, () => {});
+    }
   } catch {
     // A throwing error handler must not interrupt other listeners.
   }
@@ -158,7 +162,10 @@ export class SubscriptionStore implements QuerySubscriptionHost {
     const listener = subscription.listener;
     if (listener === undefined) return;
     try {
-      listener(rows);
+      const returned: unknown = listener(rows);
+      if (isThenable(returned)) {
+        consumeThenable(returned, (reason) => reportError(subscription, reason));
+      }
     } catch (error) {
       reportError(subscription, error);
     }

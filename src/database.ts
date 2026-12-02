@@ -10,6 +10,7 @@ import {
   SubscriptionStore,
   type QuerySubscriptionHost,
 } from "./subscription.js";
+import { consumeThenable, isThenable } from "./thenable.js";
 import { TransactionImpl } from "./transaction.js";
 import type {
   Collection,
@@ -25,36 +26,6 @@ import {
   snapshotRecord,
   validateKey,
 } from "./validate.js";
-
-function isThenable(value: unknown): boolean {
-  if ((typeof value !== "object" || value === null) && typeof value !== "function") {
-    return false;
-  }
-  try {
-    return typeof (value as { then?: unknown }).then === "function";
-  } catch {
-    return true;
-  }
-}
-
-function neutraliseThenable(value: unknown): void {
-  // Async callbacks are rejected; consume their rejection instead of leaving it unhandled.
-  // Prefer the intrinsic then so a Promise subclass cannot hide its rejection
-  // behind an overridden catch or then.
-  try {
-    if (value instanceof Promise) {
-      Promise.prototype.then.call(value, undefined, () => {});
-      return;
-    }
-  } catch {
-    // Fall through for objects that only look like promises.
-  }
-  try {
-    Promise.prototype.then.call(Promise.resolve(value), undefined, () => {});
-  } catch {
-    // A hostile thenable cannot be observed further.
-  }
-}
 
 export class DatabaseImpl implements Database, QuerySubscriptionHost {
   #collections = new Map<string, RowMap>();
@@ -72,6 +43,11 @@ export class DatabaseImpl implements Database, QuerySubscriptionHost {
     listener: (rows: Row[]) => void,
     onError?: (error: unknown) => void,
   ): () => void {
+    if (this.#batchActive) {
+      const error = new Error("Subscriptions are not allowed inside db.batch");
+      this.#activeTransaction?.recordFailure(error);
+      throw error;
+    }
     return this.#subscriptions.subscribe(evaluate, listener, onError);
   }
 
@@ -116,7 +92,7 @@ export class DatabaseImpl implements Database, QuerySubscriptionHost {
     try {
       result = fn(facade);
       if (isThenable(result)) {
-        neutraliseThenable(result);
+        consumeThenable(result, () => {});
         throw new Error("db.batch callback must not return a thenable");
       }
     } catch (error) {
@@ -223,8 +199,9 @@ export class DatabaseImpl implements Database, QuerySubscriptionHost {
       }
     }
     this.#version += 1;
+    const version = this.#version;
     this.#subscriptions.publish();
-    return { version: this.#version, changes };
+    return { version, changes };
   }
 
   #assertDirectWrite(): void {
