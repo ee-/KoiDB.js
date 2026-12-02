@@ -254,11 +254,11 @@ const timerOverheads = timerRuntimes
   .join(", ");
 lines.push(`- Timer-pair overhead: ${timerOverheads}; median of empty \`performance.now()\` pairs after warmup, calibrated before timing.`);
 lines.push("- Throughput pass: one `performance.now()` pair around the entire operation loop on a fresh store; no per-operation timers.");
-lines.push("- A serial-insert throughput pass that completes below clock resolution is retried on a fresh store; only a measurable elapsed time is used.");
 lines.push("- Latency pass: a separate fresh store replays the same operations with per-operation `performance.now()` pairs; p50/p99 and read/update counts come from this pass, and its elapsed time is not used for throughput.");
 lines.push(`- Cold-start samples: ${node.meta.coldStartSamples}`);
 lines.push(`- Bulk-load repetitions: ${node.meta.bulkLoadRepetitions}`);
-lines.push(`- Serial-insert plan: ${node.meta.serialInsertRepetitions} timed repetitions × ${node.meta.serialInsertBatches} batches × ${node.meta.serialInsertCount} inserts`);
+const serialInsertsPerStore = node.meta.serialInsertBatches * node.meta.serialInsertCount;
+lines.push(`- Serial-insert plan: ${node.meta.serialInsertRepetitions} timed repetitions. Throughput uses ${node.meta.serialThroughputStores} prebuilt fresh stores × ${node.meta.serialInsertBatches} batches × ${node.meta.serialInsertCount} inserts = ${int(node.meta.serialThroughputStores * serialInsertsPerStore)} inserts per timed pass; store construction is excluded. The latency pass replays ${int(serialInsertsPerStore)} inserts on one fresh loaded store.`);
 lines.push(`- Backfill rounds/repetitions: ${node.meta.orderRounds} × ${node.meta.orderRepetitions}`);
 lines.push("- Warmup: one discarded run for point, bulk, serial, and order cases; cold-start samples are fresh by design.");
 lines.push("- Point tables report overall throughput plus read/update counts, wall-clock throughput, and p50/p99 per type; overall totals are retained and aggregates are medians across repetitions.");

@@ -29,8 +29,9 @@ and the report; it is not a failure. Commands are run from the repository root.
   are fresh by design.
 - YCSB-derived workloads A (50/50 read/update), B (95/5), C (100% read), with
   80% of key choices from the hot 20% of rows.
-- Cold-start first write, bulk load, serial inserts after load (batches of 50
-  repeated 50× per timed run to exceed browser timer resolution), and five
+- Cold-start first write, bulk load, serial inserts after load (8 prebuilt
+  fresh stores × 50 batches × 50 inserts = 20,000 inserts in the throughput
+  pass; the latency pass is one 2,500-insert store), and five
   order-backfill rounds (mark a top-50 order done and re-query the amount-desc
   top 50 with the next order backfilling). Each timed backfill round includes
   only the update and the post-update top-50 re-query; the pre-update top-50
@@ -48,8 +49,9 @@ and the report; it is not a failure. Commands are run from the repository root.
   then replays the same operations on a second fresh store with per-operation
   timers for p50/p99. Throughput never includes per-operation timers, and the
   latency pass's elapsed time is not used for throughput. Serial-insert
-  throughput passes that finish below clock resolution are retried on a fresh
-  store so a measurable elapsed time is used.
+  throughput prebuilds 8 dataset-loaded fresh stores outside the timer and
+  times one loop that inserts all 2,500 serial records into each (20,000
+  inserts); the latency pass is one 2,500-insert store.
 - Timer-pair overhead is calibrated before timing (warmup plus empty
   `performance.now()` pairs, median) and recorded as `timerOverheadMs` in the
   JSON metadata.
