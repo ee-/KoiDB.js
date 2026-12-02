@@ -11,6 +11,7 @@ import type {
   CollectionRecord,
   Key,
   Query,
+  Range,
   Row,
   Transaction,
   TransactionCollection,
@@ -246,6 +247,12 @@ class TransactionQuery<T extends CollectionRecord<T>> implements Query<T> {
     );
   }
 
+  range<K extends keyof T>(field: K, bounds: Range<Exclude<T[K], undefined>>): Query<T> {
+    return this.#guard(
+      () => new TransactionQuery(this.#transaction, this.#query.range(field, bounds)),
+    );
+  }
+
   orderBy(field: keyof T, direction: "asc" | "desc"): Query<T> {
     return this.#guard(
       () => new TransactionQuery(
@@ -311,5 +318,9 @@ class TransactionCollectionImpl<T extends CollectionRecord<T>>
 
   where(conditions: Partial<T>): Query<T> {
     return this.#transaction.query<T>(this.#name, conditions);
+  }
+
+  range<K extends keyof T>(field: K, bounds: Range<Exclude<T[K], undefined>>): Query<T> {
+    return this.#transaction.query<T>(this.#name, {}).range(field, bounds);
   }
 }

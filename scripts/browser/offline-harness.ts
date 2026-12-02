@@ -16,7 +16,7 @@ import type {
   OfflineTransaction,
 } from "../../src/offline/index.js";
 import type { CommittedRecord } from "../../src/offline/store.js";
-import type { Key, Row, Scalar } from "../../src/types.js";
+import type { Key, Query, Range, Row, Scalar } from "../../src/types.js";
 
 interface OfflineApi {
   readonly OfflineError: typeof OfflineError;
@@ -85,6 +85,20 @@ export interface OfflineSeedRecord {
 
 export type TestRecord = { readonly id: Key; [field: string]: Scalar };
 
+export interface OfflineRangeRequest {
+  readonly field: string;
+  readonly bounds: Range<Scalar>;
+}
+
+export interface OfflineCollectionRangeRequest {
+  readonly collection: string;
+  readonly field: string;
+  readonly bounds: Range<Scalar>;
+  readonly orderBy?: string;
+  readonly direction?: "asc" | "desc";
+  readonly limit?: number;
+}
+
 export type OfflineBatchOperation =
   | {
       readonly kind: "insert";
@@ -103,6 +117,19 @@ export type OfflineBatchOperation =
       readonly kind: "query";
       readonly collection: string;
       readonly conditions: Record<string, Scalar>;
+      readonly ranges?: readonly OfflineRangeRequest[];
+      readonly orderBy?: string;
+      readonly direction?: "asc" | "desc";
+      readonly limit?: number;
+    }
+  | {
+      readonly kind: "range";
+      readonly collection: string;
+      readonly field: string;
+      readonly bounds: Range<Scalar>;
+      readonly orderBy?: string;
+      readonly direction?: "asc" | "desc";
+      readonly limit?: number;
     }
   | { readonly kind: "throw" };
 
@@ -191,6 +218,7 @@ export interface OfflineStartedBatch {
 export interface OfflineQueryRequest {
   readonly collection: string;
   readonly conditions?: Record<string, Scalar>;
+  readonly ranges?: readonly OfflineRangeRequest[];
   readonly orderBy?: string;
   readonly direction?: "asc" | "desc";
   readonly limit?: number;
@@ -198,9 +226,21 @@ export interface OfflineQueryRequest {
 
 export interface OfflineRetainedQueryRequest {
   readonly conditions?: Record<string, Scalar>;
+  readonly ranges?: readonly OfflineRangeRequest[];
   readonly orderBy?: string;
   readonly direction?: "asc" | "desc";
   readonly limit?: number;
+}
+
+function applyRanges(
+  query: Query<TestRecord>,
+  ranges: readonly OfflineRangeRequest[] | undefined,
+): Query<TestRecord> {
+  let next = query;
+  for (const range of ranges ?? []) {
+    next = next.range(range.field, range.bounds);
+  }
+  return next;
 }
 
 export type CommitFailureMode = "none" | "quota" | "abort" | "async-quota";
@@ -275,6 +315,10 @@ export interface OfflineTestApi {
   query(
     handle: number,
     request: OfflineQueryRequest,
+  ): Promise<OfflineCallResult<readonly unknown[]>>;
+  collectionRange(
+    handle: number,
+    request: OfflineCollectionRangeRequest,
   ): Promise<OfflineCallResult<readonly unknown[]>>;
   version(handle: number): Promise<OfflineCallResult<number>>;
   batch(
@@ -983,14 +1027,33 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
               .get(operation.id),
           );
           break;
-        case "query":
-          reads.push(
-            transaction
-              .collection<TestRecord>(operation.collection)
-              .where(operation.conditions)
-              .exec(),
-          );
+        case "query": {
+          let query = transaction
+            .collection<TestRecord>(operation.collection)
+            .where(operation.conditions);
+          query = applyRanges(query, operation.ranges);
+          if (operation.orderBy !== undefined) {
+            query = query.orderBy(operation.orderBy, operation.direction ?? "asc");
+          }
+          if (operation.limit !== undefined) {
+            query = query.limit(operation.limit);
+          }
+          reads.push(query.exec());
           break;
+        }
+        case "range": {
+          let query = transaction
+            .collection<TestRecord>(operation.collection)
+            .range(operation.field, operation.bounds);
+          if (operation.orderBy !== undefined) {
+            query = query.orderBy(operation.orderBy, operation.direction ?? "asc");
+          }
+          if (operation.limit !== undefined) {
+            query = query.limit(operation.limit);
+          }
+          reads.push(query.exec());
+          break;
+        }
         case "throw":
           throw new Error("Harness-injected batch failure");
       }
@@ -1232,6 +1295,23 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
     let query = getDb(handle)
       .collection<TestRecord>(request.collection)
       .where(request.conditions ?? {});
+    query = applyRanges(query, request.ranges);
+    if (request.orderBy !== undefined) {
+      query = query.orderBy(request.orderBy, request.direction ?? "asc");
+    }
+    if (request.limit !== undefined) {
+      query = query.limit(request.limit);
+    }
+    return query.exec();
+  }
+
+  function runCollectionRange(
+    handle: number,
+    request: OfflineCollectionRangeRequest,
+  ): readonly unknown[] {
+    let query = getDb(handle)
+      .collection<TestRecord>(request.collection)
+      .range(request.field, request.bounds);
     if (request.orderBy !== undefined) {
       query = query.orderBy(request.orderBy, request.direction ?? "asc");
     }
@@ -1402,6 +1482,10 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
 
     query(handle, request) {
       return capture(() => runQuery(handle, request));
+    },
+
+    collectionRange(handle, request) {
+      return capture(() => runCollectionRange(handle, request));
     },
 
     version(handle) {
@@ -1585,6 +1669,7 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
           throw new Error(`Unknown retained collection ${retained}`);
         }
         let query = collection.where(request.conditions ?? {});
+        query = applyRanges(query, request.ranges);
         if (request.orderBy !== undefined) {
           query = query.orderBy(request.orderBy, request.direction ?? "asc");
         }
