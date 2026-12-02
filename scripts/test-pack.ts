@@ -68,9 +68,15 @@ try {
     join(consumer, "consumer.mjs"),
     `import { createDb } from "koidb";
 import {
+  BACKUP_FORMAT_VERSION,
+  FORMAT_VERSION,
+  LEGACY_FORMAT_VERSION,
+  OFFLINE_ERROR_CODES,
   OfflineCapabilityError,
+  clearMigrationRecovery,
   createOfflineDb,
   probeOfflineSupport,
+  readMigrationRecovery,
   restoreBackup,
 } from "koidb/offline";
 
@@ -222,6 +228,15 @@ if (typeof OfflineCapabilityError !== "function") {
 if (typeof restoreBackup !== "function") {
   throw new Error("offline restoreBackup was not exported");
 }
+if (typeof readMigrationRecovery !== "function" || typeof clearMigrationRecovery !== "function") {
+  throw new Error("offline migration recovery APIs were not exported");
+}
+if (FORMAT_VERSION !== 2 || LEGACY_FORMAT_VERSION !== 1 || BACKUP_FORMAT_VERSION !== 2) {
+  throw new Error("offline format constants are not frozen");
+}
+if (!Array.isArray(OFFLINE_ERROR_CODES) || OFFLINE_ERROR_CODES.length !== 9) {
+  throw new Error("offline error code set is not frozen");
+}
 if (typeof indexedDB === "undefined") {
   let capability = false;
   try {
@@ -251,7 +266,15 @@ console.log("pack-consumer-node: ok");
   type Range,
   type Transaction,
 } from "koidb";
-import { restoreBackup } from "koidb/offline";
+import {
+  BACKUP_FORMAT_VERSION,
+  FORMAT_VERSION,
+  LEGACY_FORMAT_VERSION,
+  OFFLINE_ERROR_CODES,
+  clearMigrationRecovery,
+  readMigrationRecovery,
+  restoreBackup,
+} from "koidb/offline";
 import type {
   OfflineBackup,
   OfflineDatabase,
@@ -326,6 +349,12 @@ export function checkBackupTypes(
 ): boolean {
   return (
     typeof restoreBackup === "function" &&
+    typeof readMigrationRecovery === "function" &&
+    typeof clearMigrationRecovery === "function" &&
+    FORMAT_VERSION === 2 &&
+    LEGACY_FORMAT_VERSION === 1 &&
+    BACKUP_FORMAT_VERSION === 2 &&
+    OFFLINE_ERROR_CODES.includes("format_too_new") &&
     backup.format === "koidb-backup" &&
     backup.database.version === database.version
   );

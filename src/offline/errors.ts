@@ -1,13 +1,16 @@
-export type OfflineErrorCode =
-  | "capability"
-  | "permission"
-  | "busy"
-  | "not_found"
-  | "already_exists"
-  | "format_too_new"
-  | "corruption"
-  | "quota"
-  | "conflict";
+export const OFFLINE_ERROR_CODES = Object.freeze([
+  "capability",
+  "permission",
+  "busy",
+  "not_found",
+  "already_exists",
+  "format_too_new",
+  "corruption",
+  "quota",
+  "conflict",
+] as const);
+
+export type OfflineErrorCode = (typeof OFFLINE_ERROR_CODES)[number];
 
 export class OfflineError extends Error {
   readonly code: OfflineErrorCode;

@@ -3,6 +3,7 @@ import {
   type QuerySubscriptionHost,
 } from "../subscription.js";
 import type { CollectionRecord, Key, Row } from "../types.js";
+import { recordChecksum } from "./checksum.js";
 import {
   createBackup,
   readDatabaseSnapshot,
@@ -25,6 +26,7 @@ import {
 } from "./errors.js";
 import {
   FORMAT_VERSION,
+  LEGACY_FORMAT_VERSION,
   META_KEY,
   META_STORE,
   RECORD_STORE,
@@ -39,6 +41,7 @@ import {
   parseMeta,
   probeStrictDurability,
   readCommittedRecords,
+  readFormatVersion,
   readMeta,
   requestPersistence,
   requireLockSupport,
@@ -48,6 +51,10 @@ import {
   type HeldLock,
   type StoredMeta,
 } from "./store.js";
+import {
+  clearStaleRecovery,
+  migrateLegacyDatabase,
+} from "./migration.js";
 import {
   OfflineTransactionImpl,
   type OfflineCollectionState,
@@ -73,7 +80,11 @@ export {
   OfflinePermissionError,
   OfflineQuotaError,
 } from "./errors.js";
+export { OFFLINE_ERROR_CODES } from "./errors.js";
 export type { OfflineErrorCode } from "./errors.js";
+export { FORMAT_VERSION, LEGACY_FORMAT_VERSION } from "./store.js";
+export { BACKUP_FORMAT_VERSION } from "./backup.js";
+export { readMigrationRecovery, clearMigrationRecovery } from "./migration.js";
 export type {
   BackupChecksum,
   BackupDatabase,
@@ -94,6 +105,7 @@ export interface OfflineSupport {
   readonly persistApi: boolean;
   readonly persisted: boolean | null;
   readonly strictDurability: boolean;
+  readonly checksum: boolean;
 }
 
 export interface OfflineDbOptions {
@@ -122,6 +134,10 @@ export async function probeOfflineSupport(): Promise<OfflineSupport> {
     locks !== undefined &&
     locks !== null &&
     typeof locks.request === "function";
+  const checksum =
+    typeof crypto !== "undefined" &&
+    crypto.subtle !== undefined &&
+    typeof crypto.subtle.digest === "function";
   const storage =
     typeof navigator !== "undefined" ? navigator.storage : undefined;
   const persistApi =
@@ -147,7 +163,14 @@ export async function probeOfflineSupport(): Promise<OfflineSupport> {
     }
   }
 
-  return { indexedDB: hasIndexedDb, locks: hasLocks, persistApi, persisted, strictDurability };
+  return {
+    indexedDB: hasIndexedDb,
+    locks: hasLocks,
+    persistApi,
+    persisted,
+    strictDurability,
+    checksum,
+  };
 }
 
 function buildState(
@@ -323,6 +346,7 @@ class OfflineDatabaseImpl implements OfflineDatabase, QuerySubscriptionHost {
     if (this.#closing !== undefined) {
       throw new Error("Database is closed");
     }
+    requireChecksumSupport();
     try {
       const snapshot = await readDatabaseSnapshot(this.#db, this.name);
       if (snapshot.meta.dbId !== this.dbId) {
@@ -395,7 +419,19 @@ class OfflineDatabaseImpl implements OfflineDatabase, QuerySubscriptionHost {
     }
   }
 
-  #commitPlan(plan: OfflineCommitPlan): Promise<CommitResult> {
+  async #commitPlan(plan: OfflineCommitPlan): Promise<CommitResult> {
+    const values = await Promise.all(
+      plan.operations.map((operation) =>
+        operation.type === "put"
+          ? recordChecksum(
+              operation.collection,
+              operation.sequence,
+              operation.id,
+              operation.value,
+            )
+          : Promise.resolve(undefined),
+      ),
+    );
     return new Promise((resolve, reject) => {
       let settled = false;
       const fail = (error: unknown): void => {
@@ -465,7 +501,8 @@ class OfflineDatabaseImpl implements OfflineDatabase, QuerySubscriptionHost {
           }
 
           const recordStore = transaction.objectStore(RECORD_STORE);
-          for (const operation of plan.operations) {
+          for (let index = 0; index < plan.operations.length; index += 1) {
+            const operation = plan.operations[index]!;
             const key = [
               operation.collection,
               operation.sequence,
@@ -474,7 +511,10 @@ class OfflineDatabaseImpl implements OfflineDatabase, QuerySubscriptionHost {
             if (operation.type === "delete") {
               recordStore.delete(key);
             } else {
-              recordStore.put(operation.value, key);
+              recordStore.put(
+                { row: operation.value, checksum: values[index] },
+                key,
+              );
             }
           }
           metaStore.put(
@@ -534,12 +574,25 @@ function normalizeCollections(value: unknown): readonly string[] {
   return collections;
 }
 
+function requireChecksumSupport(): void {
+  if (
+    typeof crypto === "undefined" ||
+    crypto.subtle === undefined ||
+    typeof crypto.subtle.digest !== "function"
+  ) {
+    throw new OfflineCapabilityError(
+      "SHA-256 checksums require Web Crypto (crypto.subtle)",
+    );
+  }
+}
+
 function requireBasicSupport(): void {
   if (typeof indexedDB === "undefined" || indexedDB === null) {
     throw new OfflineCapabilityError("IndexedDB is not available");
   }
   requireLockSupport();
   requirePersistenceApi();
+  requireChecksumSupport();
 }
 
 async function requireDurabilityAndPersistence(): Promise<void> {
@@ -604,14 +657,48 @@ export async function openOfflineDb(options: {
     if (rawMeta === undefined) {
       throw new OfflineNotFoundError(`Database "${name}" has no metadata`);
     }
-    const meta = parseMeta(rawMeta, name);
     if (opened.version > FORMAT_VERSION) {
       throw new OfflineFormatTooNewError(
         `Database schema version ${opened.version} is newer than supported version ${FORMAT_VERSION}`,
       );
     }
-    const committed = await readCommittedRecords(opened, meta.collections, meta.sequences);
+    const formatVersion = readFormatVersion(rawMeta);
+    if (formatVersion > FORMAT_VERSION) {
+      throw new OfflineFormatTooNewError(
+        `Database format version ${formatVersion} is newer than supported version ${FORMAT_VERSION}`,
+      );
+    }
+    if (formatVersion === LEGACY_FORMAT_VERSION) {
+      const legacyMeta = parseMeta(rawMeta, name, LEGACY_FORMAT_VERSION);
+      const legacyRecords = await readCommittedRecords(
+        opened,
+        legacyMeta.collections,
+        legacyMeta.sequences,
+        LEGACY_FORMAT_VERSION,
+      );
+      await requireDurabilityAndPersistence();
+      const migrated = await migrateLegacyDatabase(
+        opened,
+        name,
+        legacyMeta,
+        legacyRecords,
+      );
+      return new OfflineDatabaseImpl(
+        migrated.meta,
+        opened,
+        lock,
+        migrated.records,
+      );
+    }
+    const meta = parseMeta(rawMeta, name);
+    const committed = await readCommittedRecords(
+      opened,
+      meta.collections,
+      meta.sequences,
+      FORMAT_VERSION,
+    );
     await requireDurabilityAndPersistence();
+    await clearStaleRecovery(name);
     return new OfflineDatabaseImpl(meta, opened, lock, committed);
   } catch (error) {
     db?.close();
@@ -652,7 +739,7 @@ export async function restoreBackup(
     }
     await requireDurabilityAndPersistence();
     const meta: StoredMeta = {
-      formatVersion: validated.meta.formatVersion,
+      formatVersion: FORMAT_VERSION,
       dbId: validated.meta.dbId,
       name,
       collections: [...validated.meta.collections],

@@ -1,0 +1,64 @@
+{
+  "format": "koidb-backup",
+  "formatVersion": 1,
+  "exportedAt": "2026-12-02T22:50:29.051Z",
+  "database": {
+    "dbId": "a206a136-6d6f-40c4-923d-d0b2de5bc299",
+    "name": "rc1-orders",
+    "collections": [
+      "orders",
+      "stock"
+    ],
+    "sequences": {
+      "orders": 3,
+      "stock": 1
+    },
+    "version": 2,
+    "createdAt": "2026-12-02T22:50:29.045Z"
+  },
+  "records": [
+    {
+      "collection": "orders",
+      "sequence": 0,
+      "id": "o-1",
+      "value": {
+        "id": "o-1",
+        "status": "paid",
+        "amount": 10
+      }
+    },
+    {
+      "collection": "orders",
+      "sequence": 1,
+      "id": "o-2",
+      "value": {
+        "id": "o-2",
+        "status": "open",
+        "amount": 5
+      }
+    },
+    {
+      "collection": "orders",
+      "sequence": 2,
+      "id": "o-3",
+      "value": {
+        "id": "o-3",
+        "status": "open",
+        "amount": 7
+      }
+    },
+    {
+      "collection": "stock",
+      "sequence": 0,
+      "id": "s-1",
+      "value": {
+        "id": "s-1",
+        "quantity": 2
+      }
+    }
+  ],
+  "checksum": {
+    "algorithm": "SHA-256",
+    "value": "a76617d1ece9c50aa24c75d26fb77097f65204f2a48bcd733d1ca1cf4a675df8"
+  }
+}

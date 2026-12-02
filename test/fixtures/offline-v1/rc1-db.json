@@ -1,0 +1,67 @@
+{
+  "idbVersion": 1,
+  "meta": {
+    "formatVersion": 1,
+    "dbId": "a206a136-6d6f-40c4-923d-d0b2de5bc299",
+    "name": "rc1-orders",
+    "collections": [
+      "orders",
+      "stock"
+    ],
+    "sequences": {
+      "orders": 3,
+      "stock": 1
+    },
+    "version": 2,
+    "createdAt": "2026-12-02T22:50:29.045Z"
+  },
+  "records": [
+    {
+      "key": [
+        "orders",
+        0,
+        "o-1"
+      ],
+      "value": {
+        "id": "o-1",
+        "status": "paid",
+        "amount": 10
+      }
+    },
+    {
+      "key": [
+        "orders",
+        1,
+        "o-2"
+      ],
+      "value": {
+        "id": "o-2",
+        "status": "open",
+        "amount": 5
+      }
+    },
+    {
+      "key": [
+        "orders",
+        2,
+        "o-3"
+      ],
+      "value": {
+        "id": "o-3",
+        "status": "open",
+        "amount": 7
+      }
+    },
+    {
+      "key": [
+        "stock",
+        0,
+        "s-1"
+      ],
+      "value": {
+        "id": "s-1",
+        "quantity": 2
+      }
+    }
+  ]
+}

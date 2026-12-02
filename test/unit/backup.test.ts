@@ -5,6 +5,8 @@ import {
   canonicalJson,
   validateBackup,
 } from "../../src/offline/backup.js";
+import { recordChecksum } from "../../src/offline/checksum.js";
+import type { Row } from "../../src/types.js";
 
 type Json = Record<string, unknown>;
 
@@ -131,6 +133,45 @@ test("a valid backup validates from an object and from JSON text", async () => {
   assert.deepEqual(fromText.records, fromObject.records);
 });
 
+async function v2Content(): Promise<Json> {
+  const legacy = baseContent();
+  const database = databaseOf(legacy);
+  const records = await Promise.all(
+    recordsOf(legacy).map(async (record) => ({
+      ...record,
+      checksum: await recordChecksum(
+        record.collection as string,
+        record.sequence as number,
+        record.id as string | number,
+        record.value as Row,
+      ),
+    })),
+  );
+  return {
+    ...legacy,
+    formatVersion: 2,
+    database: { formatVersion: 2, ...database },
+    records,
+  };
+}
+
+test("v2 backups validate per-record and global checksums", async () => {
+  const content = await v2Content();
+  const backup = sign(content);
+  const validated = await validateBackup(JSON.stringify(backup));
+  assert.equal(validated.formatVersion, 2);
+  assert.equal(validated.meta.formatVersion, 2);
+  assert.deepEqual(validated.records.map((record) => record.id), ["a", 2, "s"]);
+
+  const tampered = JSON.parse(JSON.stringify(backup)) as Json;
+  (recordsOf(tampered)[0] as Json).checksum = "0".repeat(64);
+  await rejectsWithCode(validateBackup(tampered), "corruption");
+
+  const missing = JSON.parse(JSON.stringify(backup)) as Json;
+  delete (recordsOf(missing)[0] as Json).checksum;
+  await rejectsWithCode(validateBackup(missing), "corruption");
+});
+
 test("checksums survive a JSON text round-trip for numbers", async () => {
   const content = baseContent();
   (recordsOf(content)[0].value as Json).amount = -0;
@@ -149,7 +190,7 @@ test("backup format and version failures are typed", async () => {
   await rejectsWithCode(validateBackup(oldVersion), "corruption");
 
   const newVersion = sign(baseContent());
-  newVersion.formatVersion = 2;
+  newVersion.formatVersion = 3;
   await rejectsWithCode(validateBackup(newVersion), "format_too_new");
 
   await rejectsWithCode(

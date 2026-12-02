@@ -1,6 +1,6 @@
 {
   "name": "koidb",
-  "version": "0.1.0",
+  "version": "1.0.0-rc.2",
   "description": "Zero-dependency in-memory database with typed collections and primary-key reads.",
   "type": "module",
   "main": "./dist/index.js",
@@ -30,6 +30,9 @@
     "test:browser": "tsx scripts/browser/run.ts",
     "test:offline": "npm run build && tsx scripts/browser/offline.ts",
     "test:fault": "npm run build && tsx scripts/browser/offline.ts --fault-only",
+    "test:upgrade": "npm run build && tsx scripts/browser/offline.ts --upgrade-only",
+    "test:upgrade:chrome": "npm run build && KOIDB_REQUIRE_CHROME=1 tsx scripts/browser/offline.ts --upgrade-only --channel chrome",
+    "fixture:v1": "tsx scripts/fixtures/reproduce-v1.ts",
     "test:chrome": "npm run build && tsx scripts/browser/offline.ts --channel chrome",
     "test:chrome:required": "npm run build && KOIDB_REQUIRE_CHROME=1 tsx scripts/browser/offline.ts --channel chrome",
     "test:pack": "tsx scripts/test-pack.ts",
