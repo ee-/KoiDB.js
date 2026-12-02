@@ -115,26 +115,43 @@ function environmentTable(result: StoredResult): string[] {
 
 function pointTables(result: StoredResult): string[] {
   const lines: string[] = [];
+  const timerNote = result.meta.runtime === "chromium" ? " (0 = below timer resolution)" : "";
   for (const scale of result.meta.scales) {
     lines.push("", `### ${result.meta.runtime} — ${int(scale.rows)} rows`, "");
-    const p50Header = result.meta.runtime === "chromium"
-      ? "p50 ms (0 = below timer resolution)"
-      : "p50 (ms)";
-    const p99Header = result.meta.runtime === "chromium"
-      ? "p99 ms (0 = below timer resolution)"
-      : "p99 (ms)";
-    lines.push(`| Workload | Implementation | Throughput (ops/s) | ${p50Header} | ${p99Header} |`);
-    lines.push("| --- | --- | ---: | ---: | ---: |");
+    lines.push(
+      `| Workload | Implementation | Total ops/s | Read count | Read ops/s | Read p50 / p99 ms${timerNote} | Update count | Update ops/s | Update p50 / p99 ms${timerNote} |`,
+    );
+    lines.push("| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
     for (const workload of WORKLOADS) {
       for (const implementation of implementations) {
         const entry = point(result, scale.rows, workload, implementation);
+        const { reads, updates } = entry.aggregate;
+        const readRate = reads.count === 0 ? "—" : int(reads.medianThroughput);
+        const readLatency =
+          reads.count === 0 ? "—" : `${decimal(reads.medianP50Ms, 4)} / ${decimal(reads.medianP99Ms, 4)}`;
+        const updateRate = updates.count === 0 ? "—" : int(updates.medianThroughput);
+        const updateLatency =
+          updates.count === 0 ? "—" : `${decimal(updates.medianP50Ms, 4)} / ${decimal(updates.medianP99Ms, 4)}`;
         lines.push(
-          `| ${workload} | ${implementation} | ${int(entry.aggregate.medianThroughput)} | ${decimal(entry.aggregate.medianP50Ms, 4)} | ${decimal(entry.aggregate.medianP99Ms, 4)} |`,
+          `| ${workload} | ${implementation} | ${int(entry.aggregate.medianThroughput)} | ${int(reads.count)} | ${readRate} | ${readLatency} | ${int(updates.count)} | ${updateRate} | ${updateLatency} |`,
         );
       }
     }
   }
   return lines;
+}
+
+function mixDisclosure(result: StoredResult): string {
+  const firstScale = result.meta.scales[0]!;
+  const a = point(result, firstScale.rows, "ycsb-a", "koi").aggregate;
+  const aTotal = a.reads.count + a.updates.count;
+  const aReadPct = (100 * a.reads.count) / aTotal;
+  const shares = result.meta.scales.map((scale) => {
+    const b = point(result, scale.rows, "ycsb-b", "koi").aggregate;
+    const total = b.reads.count + b.updates.count;
+    return `${decimal((100 * b.updates.count) / total, 2)}% updates at ${int(scale.rows)} rows`;
+  });
+  return `YCSB A is a ${decimal(aReadPct, 2)}% read / ${decimal(100 - aReadPct, 2)}% update mix by construction. YCSB B targets 95% reads / 5% updates; measured share: ${shares.join(" and ")}. YCSB C is read-only, so update statistics are shown as \`—\`.`;
 }
 
 function auxiliaryTables(result: StoredResult): string[] {
@@ -167,9 +184,9 @@ function gapRows(result: StoredResult): string[] {
   for (const scale of result.meta.scales) {
     const nativeRead = point(result, scale.rows, "ycsb-c", "native");
     const koiRead = point(result, scale.rows, "ycsb-c", "koi");
-    const koiMixed = point(result, scale.rows, "ycsb-a", "koi");
+    const koiUpdate = point(result, scale.rows, "ycsb-a", "koi").aggregate.updates;
     lines.push(
-      `| ${result.meta.runtime} | ${int(scale.rows)} | ${int(koiRead.aggregate.medianThroughput)} | ${gapText(targetReadsPerSecond, koiRead.aggregate.medianThroughput)} | ${int(koiMixed.aggregate.medianThroughput)} | ${gapText(targetMixedWritesPerSecond, koiMixed.aggregate.medianThroughput)} | ${int(nativeRead.aggregate.medianThroughput)} |`,
+      `| ${result.meta.runtime} | ${int(scale.rows)} | ${int(koiRead.aggregate.medianThroughput)} | ${gapText(targetReadsPerSecond, koiRead.aggregate.medianThroughput)} | ${int(koiUpdate.medianThroughput)} | ${gapText(targetMixedWritesPerSecond, koiUpdate.medianThroughput)} | ${int(nativeRead.aggregate.medianThroughput)} |`,
     );
   }
   return lines;
@@ -236,6 +253,8 @@ lines.push(`- Bulk-load repetitions: ${node.meta.bulkLoadRepetitions}`);
 lines.push(`- Serial-insert plan: ${node.meta.serialInsertRepetitions} timed repetitions × ${node.meta.serialInsertBatches} batches × ${node.meta.serialInsertCount} inserts`);
 lines.push(`- Backfill rounds/repetitions: ${node.meta.orderRounds} × ${node.meta.orderRepetitions}`);
 lines.push("- Warmup: one discarded run for point, bulk, serial, and order cases; cold-start samples are fresh by design.");
+lines.push("- Point per-operation stats: read and update counts, wall-clock throughput (type count / run elapsed), and p50/p99 per type; overall totals are retained. Aggregates are medians across repetitions, and read plus update rates sum to the overall rate.");
+lines.push("- Backfill round timing covers only the update and the post-update top-50 re-query; the pre-update fetch/validation and post-timing assertions run outside the timer.");
 lines.push("");
 lines.push("| Rows | Ops per YCSB workload | Warmup ops | Timed repetitions |");
 lines.push("| ---: | ---: | ---: | ---: |");
@@ -257,6 +276,8 @@ if (webkit !== undefined) {
 }
 lines.push("");
 lines.push("## Point workloads");
+lines.push("");
+lines.push(mixDisclosure(node));
 lines.push("");
 lines.push(...pointTables(node));
 lines.push(...pointTables(chrome));
@@ -294,10 +315,10 @@ lines.push("");
 lines.push("## Gaps to targets");
 lines.push("");
 lines.push(
-  `Read target is ${int(targetReadsPerSecond)} ops/s (YCSB C). Mixed-write target is ${int(targetMixedWritesPerSecond)} mixed ops/s; YCSB A is used as a disclosed proxy because pure update latency was not isolated.`,
+  `Read target is ${int(targetReadsPerSecond)} ops/s (YCSB C). Mixed-write target is ${int(targetMixedWritesPerSecond)} updates/s, compared against YCSB A's measured update throughput; YCSB A's reads are excluded from this gap (YCSB A is a 50/50 read/update mix).`,
 );
 lines.push("");
-lines.push("| Runtime | Rows | Koi YCSB C ops/s | Read gap | Koi YCSB A mixed ops/s | Mixed gap | Native YCSB C ops/s |");
+lines.push("| Runtime | Rows | Koi YCSB C ops/s | Read gap | Koi YCSB A update ops/s | Mixed-write gap | Native YCSB C ops/s |");
 lines.push("| --- | ---: | ---: | ---: | ---: | ---: | ---: |");
 lines.push(...gapRows(node));
 lines.push(...gapRows(chrome));
