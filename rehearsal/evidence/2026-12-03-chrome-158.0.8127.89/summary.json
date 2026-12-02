@@ -1,0 +1,521 @@
+{
+  "schemaVersion": 1,
+  "ticket": 17,
+  "generatedAt": "2026-12-02T22:51:06.542Z",
+  "result": "pending-upgrade",
+  "commit": {
+    "sha": "8fcfc560e78406b05fcfeacd2aa394844e24b6d2",
+    "dirty": false,
+    "dirtyFiles": []
+  },
+  "package": {
+    "name": "koidb",
+    "version": "1.0.0",
+    "filename": "koidb-1.0.0.tgz",
+    "sha256": "f5fb770678024f7bd8ef1eba10315b1cde56dc58c8dea43582fd968d3c8efbf3",
+    "bytes": 42484,
+    "bundleInputs": [
+      "node_modules/koidb/dist/internal.js",
+      "node_modules/koidb/dist/thenable.js",
+      "node_modules/koidb/dist/validate.js",
+      "node_modules/koidb/dist/subscription.js",
+      "node_modules/koidb/dist/offline/errors.js",
+      "node_modules/koidb/dist/offline/store.js",
+      "node_modules/koidb/dist/offline/backup.js",
+      "node_modules/koidb/dist/order.js",
+      "node_modules/koidb/dist/range-index.js",
+      "node_modules/koidb/dist/query.js",
+      "node_modules/koidb/dist/offline/collection.js",
+      "node_modules/koidb/dist/offline/commit-bus.js",
+      "node_modules/koidb/dist/offline/transaction.js",
+      "node_modules/koidb/dist/offline/index.js"
+    ]
+  },
+  "environment": {
+    "node": "v26.14.0",
+    "npm": "11.21.3",
+    "os": "darwin 25.5.0 Darwin Kernel Version 25.5.0: Tue Jun  9 22:28:34 PDT 2026; root:xnu-12377.121.10~1/RELEASE_ARM64_T6050",
+    "arch": "arm64",
+    "cpu": "Apple M5 Max",
+    "totalMemoryBytes": 38654705664,
+    "browser": "Chrome/158.0.8127.89",
+    "channel": "chrome",
+    "headless": true
+  },
+  "steps": [
+    {
+      "id": "pack-and-build",
+      "title": "Pack the release tarball, install it, and build the app from the installed entries",
+      "status": "passed",
+      "startedAt": "2026-12-02T22:51:00.295Z",
+      "durationMs": 605,
+      "facts": {
+        "name": "koidb",
+        "version": "1.0.0",
+        "filename": "koidb-1.0.0.tgz",
+        "sha256": "f5fb770678024f7bd8ef1eba10315b1cde56dc58c8dea43582fd968d3c8efbf3",
+        "bytes": 42484,
+        "bundleInputs": [
+          "node_modules/koidb/dist/internal.js",
+          "node_modules/koidb/dist/thenable.js",
+          "node_modules/koidb/dist/validate.js",
+          "node_modules/koidb/dist/subscription.js",
+          "node_modules/koidb/dist/offline/errors.js",
+          "node_modules/koidb/dist/offline/store.js",
+          "node_modules/koidb/dist/offline/backup.js",
+          "node_modules/koidb/dist/order.js",
+          "node_modules/koidb/dist/range-index.js",
+          "node_modules/koidb/dist/query.js",
+          "node_modules/koidb/dist/offline/collection.js",
+          "node_modules/koidb/dist/offline/commit-bus.js",
+          "node_modules/koidb/dist/offline/transaction.js",
+          "node_modules/koidb/dist/offline/index.js"
+        ]
+      }
+    },
+    {
+      "id": "owner-profile",
+      "title": "Launch a seeded persistent owner profile",
+      "status": "passed",
+      "startedAt": "2026-12-02T22:51:00.901Z",
+      "durationMs": 1120,
+      "facts": {
+        "profile": "profiles/owner"
+      }
+    },
+    {
+      "id": "support",
+      "title": "Verify IndexedDB, Web Locks, Persistence API, and strict durability",
+      "status": "passed",
+      "startedAt": "2026-12-02T22:51:02.161Z",
+      "durationMs": 4,
+      "facts": {
+        "support": {
+          "indexedDB": true,
+          "locks": true,
+          "persistApi": true,
+          "persisted": false,
+          "strictDurability": true
+        },
+        "product": "Chrome/158.0.8127.89"
+      }
+    },
+    {
+      "id": "create",
+      "title": "Create the offline database once",
+      "status": "passed",
+      "startedAt": "2026-12-02T22:51:02.165Z",
+      "durationMs": 196,
+      "facts": {
+        "dbId": "e7098eba-74b4-4d5b-adfd-9db60fec14a8",
+        "version": 0,
+        "support": {
+          "indexedDB": true,
+          "locks": true,
+          "persistApi": true,
+          "persisted": false,
+          "strictDurability": true
+        }
+      }
+    },
+    {
+      "id": "save-1",
+      "title": "Stage orders and inventory, then save one atomic batch",
+      "status": "passed",
+      "startedAt": "2026-12-02T22:51:02.361Z",
+      "durationMs": 299,
+      "facts": {
+        "version": 1,
+        "deliveries": 2
+      }
+    },
+    {
+      "id": "save-2",
+      "title": "Edit existing orders and inventory, then save",
+      "status": "passed",
+      "startedAt": "2026-12-02T22:51:02.660Z",
+      "durationMs": 265,
+      "facts": {
+        "version": 2
+      }
+    },
+    {
+      "id": "offline-save",
+      "title": "Edit while offline and show saved only after the batch resolves",
+      "status": "passed",
+      "startedAt": "2026-12-02T22:51:02.925Z",
+      "durationMs": 237,
+      "facts": {
+        "offline": true,
+        "version": 3
+      }
+    },
+    {
+      "id": "backup-before-kill",
+      "title": "Export a committed backup outside the site before terminating the browser",
+      "status": "passed",
+      "startedAt": "2026-12-02T22:51:03.162Z",
+      "durationMs": 128,
+      "facts": {
+        "file": "backups/backup-before-kill.json",
+        "sha256": "4f416fc777f9aeef48fb3565c82d7456dc73276c13b87d85dbd497f45b9f289a",
+        "bytes": 2092,
+        "version": 3,
+        "dbId": "e7098eba-74b4-4d5b-adfd-9db60fec14a8",
+        "records": 8,
+        "exportedAt": "2026-12-02T22:51:03.209Z"
+      }
+    },
+    {
+      "id": "kill",
+      "title": "Terminate the browser process without a clean close",
+      "status": "passed",
+      "startedAt": "2026-12-02T22:51:03.290Z",
+      "durationMs": 800,
+      "facts": {
+        "killed": true
+      }
+    },
+    {
+      "id": "reopen-after-kill",
+      "title": "Reopen the same profile and verify every acknowledged record and order",
+      "status": "passed",
+      "startedAt": "2026-12-02T22:51:04.430Z",
+      "durationMs": 175,
+      "facts": {
+        "version": 3,
+        "dbId": "e7098eba-74b4-4d5b-adfd-9db60fec14a8"
+      }
+    },
+    {
+      "id": "takeover-busy",
+      "title": "A second tab receives busy and does not steal the lock",
+      "status": "passed",
+      "startedAt": "2026-12-02T22:51:04.605Z",
+      "durationMs": 204,
+      "facts": {
+        "code": "busy"
+      }
+    },
+    {
+      "id": "takeover",
+      "title": "Take over after the owner tab closes and verify committed state",
+      "status": "passed",
+      "startedAt": "2026-12-02T22:51:04.812Z",
+      "durationMs": 110,
+      "facts": {
+        "version": 3,
+        "dbId": "e7098eba-74b4-4d5b-adfd-9db60fec14a8"
+      }
+    },
+    {
+      "id": "backup-final",
+      "title": "Export the final committed backup from the takeover tab",
+      "status": "passed",
+      "startedAt": "2026-12-02T22:51:04.922Z",
+      "durationMs": 118,
+      "facts": {
+        "file": "backups/backup-final.json",
+        "sha256": "84c29ebccff31a03d09a4fcc0d69dd392154058a786b26c6194fb2d8834b0e58",
+        "bytes": 2092,
+        "version": 3,
+        "dbId": "e7098eba-74b4-4d5b-adfd-9db60fec14a8",
+        "records": 8,
+        "exportedAt": "2026-12-02T22:51:04.963Z"
+      }
+    },
+    {
+      "id": "fresh-profile",
+      "title": "Open a fresh browser profile and prove the original database is absent",
+      "status": "passed",
+      "startedAt": "2026-12-02T22:51:05.040Z",
+      "durationMs": 1050,
+      "facts": {
+        "code": "not_found"
+      }
+    },
+    {
+      "id": "restore-fresh",
+      "title": "Restore the off-site backup into the fresh profile and verify every record",
+      "status": "passed",
+      "startedAt": "2026-12-02T22:51:06.090Z",
+      "durationMs": 188,
+      "facts": {
+        "version": 3,
+        "dbId": "e7098eba-74b4-4d5b-adfd-9db60fec14a8"
+      }
+    },
+    {
+      "id": "upgrade",
+      "title": "Open or restore a candidate old-version database and verify its records (#16)",
+      "status": "pending",
+      "startedAt": "2026-12-02T22:51:06.278Z",
+      "durationMs": 0,
+      "pendingReason": "Waiting for #16: pass --upgrade-profile with --upgrade-db, or --upgrade-backup, plus --upgrade-expect."
+    }
+  ],
+  "acknowledgements": [
+    {
+      "label": "save-1",
+      "at": "2026-12-02T22:51:02.660Z",
+      "dbId": "e7098eba-74b4-4d5b-adfd-9db60fec14a8",
+      "version": 1,
+      "orders": [
+        {
+          "id": "o-1001",
+          "status": "open",
+          "amount": 420,
+          "note": "Packaging tape"
+        },
+        {
+          "id": "o-1003",
+          "status": "open",
+          "amount": 260,
+          "note": "Boxes"
+        },
+        {
+          "id": "o-1002",
+          "status": "paid",
+          "amount": 180,
+          "note": "Shipping labels"
+        },
+        {
+          "id": "o-1004",
+          "status": "backorder",
+          "amount": 95,
+          "note": "Bubble wrap"
+        }
+      ],
+      "inventory": [
+        {
+          "id": "boxes",
+          "quantity": 12
+        },
+        {
+          "id": "labels",
+          "quantity": 50
+        },
+        {
+          "id": "tape",
+          "quantity": 24
+        }
+      ],
+      "subscription": {
+        "orders": 2,
+        "inventory": 2
+      }
+    },
+    {
+      "label": "save-2",
+      "at": "2026-12-02T22:51:02.925Z",
+      "dbId": "e7098eba-74b4-4d5b-adfd-9db60fec14a8",
+      "version": 2,
+      "orders": [
+        {
+          "id": "o-1001",
+          "status": "open",
+          "amount": 430,
+          "note": "Packaging tape"
+        },
+        {
+          "id": "o-1003",
+          "status": "paid",
+          "amount": 265,
+          "note": "Boxes"
+        },
+        {
+          "id": "o-1002",
+          "status": "paid",
+          "amount": 180,
+          "note": "Shipping labels"
+        },
+        {
+          "id": "o-1004",
+          "status": "backorder",
+          "amount": 95,
+          "note": "Bubble wrap"
+        }
+      ],
+      "inventory": [
+        {
+          "id": "boxes",
+          "quantity": 12
+        },
+        {
+          "id": "labels",
+          "quantity": 45
+        },
+        {
+          "id": "tape",
+          "quantity": 20
+        }
+      ],
+      "subscription": {
+        "orders": 3,
+        "inventory": 3
+      }
+    },
+    {
+      "label": "offline-save",
+      "at": "2026-12-02T22:51:03.162Z",
+      "dbId": "e7098eba-74b4-4d5b-adfd-9db60fec14a8",
+      "version": 3,
+      "orders": [
+        {
+          "id": "o-1001",
+          "status": "open",
+          "amount": 430,
+          "note": "Packaging tape"
+        },
+        {
+          "id": "o-1005",
+          "status": "open",
+          "amount": 310,
+          "note": "Stretch film"
+        },
+        {
+          "id": "o-1003",
+          "status": "paid",
+          "amount": 265,
+          "note": "Boxes"
+        },
+        {
+          "id": "o-1002",
+          "status": "paid",
+          "amount": 180,
+          "note": "Shipping labels"
+        },
+        {
+          "id": "o-1004",
+          "status": "backorder",
+          "amount": 95,
+          "note": "Bubble wrap"
+        }
+      ],
+      "inventory": [
+        {
+          "id": "boxes",
+          "quantity": 10
+        },
+        {
+          "id": "labels",
+          "quantity": 45
+        },
+        {
+          "id": "tape",
+          "quantity": 20
+        }
+      ],
+      "subscription": {
+        "orders": 4,
+        "inventory": 4
+      }
+    }
+  ],
+  "acknowledgement": {
+    "label": "offline-save",
+    "at": "2026-12-02T22:51:03.162Z",
+    "dbId": "e7098eba-74b4-4d5b-adfd-9db60fec14a8",
+    "version": 3,
+    "orders": [
+      {
+        "id": "o-1001",
+        "status": "open",
+        "amount": 430,
+        "note": "Packaging tape"
+      },
+      {
+        "id": "o-1005",
+        "status": "open",
+        "amount": 310,
+        "note": "Stretch film"
+      },
+      {
+        "id": "o-1003",
+        "status": "paid",
+        "amount": 265,
+        "note": "Boxes"
+      },
+      {
+        "id": "o-1002",
+        "status": "paid",
+        "amount": 180,
+        "note": "Shipping labels"
+      },
+      {
+        "id": "o-1004",
+        "status": "backorder",
+        "amount": 95,
+        "note": "Bubble wrap"
+      }
+    ],
+    "inventory": [
+      {
+        "id": "boxes",
+        "quantity": 10
+      },
+      {
+        "id": "labels",
+        "quantity": 45
+      },
+      {
+        "id": "tape",
+        "quantity": 20
+      }
+    ],
+    "subscription": {
+      "orders": 4,
+      "inventory": 4
+    }
+  },
+  "backups": [
+    {
+      "file": "backups/backup-before-kill.json",
+      "sha256": "4f416fc777f9aeef48fb3565c82d7456dc73276c13b87d85dbd497f45b9f289a",
+      "bytes": 2092,
+      "version": 3,
+      "dbId": "e7098eba-74b4-4d5b-adfd-9db60fec14a8",
+      "records": 8,
+      "exportedAt": "2026-12-02T22:51:03.209Z"
+    },
+    {
+      "file": "backups/backup-final.json",
+      "sha256": "84c29ebccff31a03d09a4fcc0d69dd392154058a786b26c6194fb2d8834b0e58",
+      "bytes": 2092,
+      "version": 3,
+      "dbId": "e7098eba-74b4-4d5b-adfd-9db60fec14a8",
+      "records": 8,
+      "exportedAt": "2026-12-02T22:51:04.963Z"
+    },
+    {
+      "file": "backups/backup-restored.json",
+      "sha256": "1793c1df47c637c1ef02f0aae6014fe909ff212280d449b1e1743b28b3fbaf0b",
+      "bytes": 2092,
+      "version": 3,
+      "dbId": "e7098eba-74b4-4d5b-adfd-9db60fec14a8",
+      "records": 8,
+      "exportedAt": "2026-12-02T22:51:06.268Z"
+    }
+  ],
+  "screenshots": [
+    "screenshots/01-created.png",
+    "screenshots/02-offline-saved.png",
+    "screenshots/03-exported-before-kill.png",
+    "screenshots/04-reopened-after-kill.png",
+    "screenshots/05-second-tab-busy.png",
+    "screenshots/06-takeover.png",
+    "screenshots/07-final-backup.png",
+    "screenshots/08-fresh-profile-missing.png",
+    "screenshots/09-restored-fresh-profile.png"
+  ],
+  "upgrade": {
+    "status": "pending",
+    "issue": "#16",
+    "reason": "The old-candidate upgrade fixture is not available yet. Pass --upgrade-profile with --upgrade-db, or --upgrade-backup, plus --upgrade-expect after #16 lands."
+  },
+  "pending": [
+    "upgrade: Waiting for #16: pass --upgrade-profile with --upgrade-db, or --upgrade-backup, plus --upgrade-expect."
+  ],
+  "failure": null,
+  "pageErrors": []
+}

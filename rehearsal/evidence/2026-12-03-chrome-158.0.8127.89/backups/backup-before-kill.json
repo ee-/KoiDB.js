@@ -1,0 +1,107 @@
+{
+  "format": "koidb-backup",
+  "formatVersion": 1,
+  "exportedAt": "2026-12-02T22:51:03.209Z",
+  "database": {
+    "dbId": "e7098eba-74b4-4d5b-adfd-9db60fec14a8",
+    "name": "rehearsal-orders",
+    "collections": [
+      "orders",
+      "inventory"
+    ],
+    "sequences": {
+      "orders": 5,
+      "inventory": 3
+    },
+    "version": 3,
+    "createdAt": "2026-12-02T22:51:02.244Z"
+  },
+  "records": [
+    {
+      "collection": "orders",
+      "sequence": 0,
+      "id": "o-1001",
+      "value": {
+        "id": "o-1001",
+        "status": "open",
+        "amount": 430,
+        "note": "Packaging tape"
+      }
+    },
+    {
+      "collection": "orders",
+      "sequence": 1,
+      "id": "o-1002",
+      "value": {
+        "id": "o-1002",
+        "status": "paid",
+        "amount": 180,
+        "note": "Shipping labels"
+      }
+    },
+    {
+      "collection": "orders",
+      "sequence": 2,
+      "id": "o-1003",
+      "value": {
+        "id": "o-1003",
+        "status": "paid",
+        "amount": 265,
+        "note": "Boxes"
+      }
+    },
+    {
+      "collection": "orders",
+      "sequence": 3,
+      "id": "o-1004",
+      "value": {
+        "id": "o-1004",
+        "status": "backorder",
+        "amount": 95,
+        "note": "Bubble wrap"
+      }
+    },
+    {
+      "collection": "orders",
+      "sequence": 4,
+      "id": "o-1005",
+      "value": {
+        "id": "o-1005",
+        "status": "open",
+        "amount": 310,
+        "note": "Stretch film"
+      }
+    },
+    {
+      "collection": "inventory",
+      "sequence": 0,
+      "id": "tape",
+      "value": {
+        "id": "tape",
+        "quantity": 20
+      }
+    },
+    {
+      "collection": "inventory",
+      "sequence": 1,
+      "id": "labels",
+      "value": {
+        "id": "labels",
+        "quantity": 45
+      }
+    },
+    {
+      "collection": "inventory",
+      "sequence": 2,
+      "id": "boxes",
+      "value": {
+        "id": "boxes",
+        "quantity": 10
+      }
+    }
+  ],
+  "checksum": {
+    "algorithm": "SHA-256",
+    "value": "ea08f448c2af79c0e4aec7654e695366f76e9430f6af19f6991d3e7ba2f3f961"
+  }
+}

@@ -10,7 +10,7 @@ verification, rehearsal, and upgrade rows are rerun on the release commit.
 - Parent spec: [#5](https://github.com/ee-/KoiDB.js/issues/5)
 - Tested tree: `origin/main` at `08d451960fa2cbb4f1ddb0bc0f25d71aa1f30b76`
   (including #26) plus this PR. The clean evidence commit was
-  `4fc260b6404c68788fa106d78b8fcea4134e70dc`; the final run must be repeated on
+  `8fcfc560e78406b05fcfeacd2aa394844e24b6d2`; the final run must be repeated on
   the merged release commit after #15 and #16.
 - Package under test: `koidb@1.0.0`, tarball `koidb-1.0.0.tgz`, 42,484 bytes,
   SHA-256 `f5fb770678024f7bd8ef1eba10315b1cde56dc58c8dea43582fd968d3c8efbf3`.
