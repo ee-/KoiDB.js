@@ -9,7 +9,7 @@ import {
   type Page,
 } from "playwright";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { release as osRelease, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
@@ -1320,6 +1320,7 @@ class FaultTrace {
   readonly #scenario: FaultScenario;
   readonly #label: string;
   readonly #channel: Channel;
+  #browser: string | null = null;
   readonly #events: Array<{
     readonly step: number;
     readonly event: string;
@@ -1330,6 +1331,10 @@ class FaultTrace {
     this.#scenario = scenario;
     this.#label = label;
     this.#channel = channel;
+  }
+
+  setBrowser(product: string): void {
+    this.#browser = product;
   }
 
   add(event: string, detail?: unknown): void {
@@ -1348,6 +1353,13 @@ class FaultTrace {
       description: this.#scenario.description,
       label: this.#label,
       channel: this.#channel,
+      runtime: {
+        browser: this.#browser,
+        node: process.version,
+        platform: process.platform,
+        arch: process.arch,
+        osRelease: osRelease(),
+      },
       outcome,
       events: this.#events,
     };
@@ -1583,6 +1595,19 @@ function waitForConsole(page: Page, text: string, timeout = 10_000): Promise<voi
     .then(() => undefined);
 }
 
+function waitForConsoleText(
+  page: Page,
+  prefix: string,
+  timeout = 10_000,
+): Promise<string> {
+  return page
+    .waitForEvent("console", {
+      predicate: (message) => message.text().startsWith(prefix),
+      timeout,
+    })
+    .then((message) => message.text());
+}
+
 async function waitUntil(
   condition: () => Promise<boolean>,
   timeout: number,
@@ -1654,6 +1679,7 @@ async function runFaultScenario(
     await launch(
       scenario.kind === "simulated" ? scenario.initScript : undefined,
     );
+    trace.setBrowser(await browserProduct(context, page));
     trace.add("browser-launched", {
       channel: environment.channel,
       label: environment.label,
@@ -1662,8 +1688,6 @@ async function runFaultScenario(
     if (scenario.kind === "kill-put") {
       const created = await setupFaultDb(page, scenario, trace);
       expectNull(await callArgs(page, "installFaultBoundary", [scenario.boundary]));
-      expectNull(await callArgs(page, "observeCommits", [created.handle]));
-      expectNull(await callArgs(page, "resetCommitNotifications", []));
       trace.add("injection-armed", { boundary: scenario.boundary });
       const signal = waitForConsole(
         page,
@@ -1721,6 +1745,15 @@ async function runFaultScenario(
         "IDB complete event did not reach the blocked handler",
       );
       trace.add("idb-complete-handler-blocked", { pending: started.pending });
+      const callerSettled = expectBooleanValue(
+        await callArgs(page, "batchSettled", [started.pending]),
+      );
+      assert.equal(
+        callerSettled,
+        false,
+        "caller promise settled before the IDB complete handler ran",
+      );
+      trace.add("caller-settlement-observed", { settled: callerSettled });
       const memoryVersion = expectNumberValue(
         await callArgs(page, "version", [created.handle]),
       );
@@ -1778,19 +1811,31 @@ async function runFaultScenario(
       const created = await setupFaultDb(page, scenario, trace);
       expectNull(await callArgs(page, "armNotifyBlock", [created.handle]));
       trace.add("notification-block-armed", {});
-      const signal = waitForConsole(page, "__koidb_fault_notified__:2");
+      const signal = waitForConsoleText(
+        page,
+        "__koidb_fault_notified__:2:settled=",
+      );
       const started = expectStarted(
         await callArgs(page, "startBatch", [created.handle, FAULT_PROBE_OPS]),
       );
-      await signal;
+      const notification = await signal;
+      assert.equal(
+        notification,
+        "__koidb_fault_notified__:2:settled=false",
+        "caller promise had already settled when the commit notification fired",
+      );
       trace.add("commit-notified-before-resolve", {
         version: FAULT_NEW_VERSION,
         pending: started.pending,
+        settledAtNotify: false,
+        callerSettlement: "pending-by-code-order",
       });
       acknowledged = false;
       trace.add("caller-acknowledgement", {
         acknowledged,
-        reason: "SIGKILL after commit notification, before resolve",
+        reason: "SIGKILL after commit notification",
+        callerSettlement: "pending-by-code-order",
+        callerSettlementObserved: false,
       });
       await killAndRelaunch();
       trace.add("browser-killed-and-relaunched", {});
@@ -2138,9 +2183,28 @@ async function runFaultSuite(environment: {
   if (selected.length === 0) {
     throw new Error("KOIDB_FAULT_SEED selected no fault scenarios");
   }
-  if (!faultOnly) {
-    await rm(FAULT_TRACE_DIRECTORY, { recursive: true, force: true });
-  }
+  await rm(FAULT_TRACE_DIRECTORY, { recursive: true, force: true });
+  await mkdir(FAULT_TRACE_DIRECTORY, { recursive: true });
+  await writeFile(
+    join(FAULT_TRACE_DIRECTORY, "manifest.json"),
+    `${JSON.stringify(
+      {
+        label: environment.label,
+        channel: environment.channel,
+        node: process.version,
+        platform: process.platform,
+        arch: process.arch,
+        osRelease: osRelease(),
+        startedAt: new Date().toISOString(),
+        selected: selected.map((scenario) => ({
+          seed: scenario.seed,
+          id: scenario.id,
+        })),
+      },
+      null,
+      2,
+    )}\n`,
+  );
   console.log(
     `offline fault: ${selected.length} seed(s): ${selected
       .map((scenario) => `${scenario.seed} ${scenario.id}`)

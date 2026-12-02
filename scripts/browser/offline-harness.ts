@@ -361,6 +361,7 @@ export interface OfflineTestApi {
     operations: readonly OfflineBatchOperation[],
   ): Promise<OfflineCallResult<number>>;
   awaitBatch(pending: number): Promise<OfflineCallResult<OfflineBatchResult>>;
+  batchSettled(pending: number): Promise<OfflineCallResult<boolean>>;
   batchThenable(handle: number): Promise<OfflineCallResult<null>>;
   installCompletionProbe(): Promise<OfflineCallResult<null>>;
   removeCompletionProbe(): Promise<OfflineCallResult<null>>;
@@ -1114,11 +1115,15 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
           typeof commit === "object" && commit !== null && "version" in commit
             ? commit.version
             : null;
-        console.log(`__koidb_fault_notified__:${String(version)}`);
+        const settled =
+          latestPending !== null && settledBatches.has(latestPending);
+        console.log(
+          `__koidb_fault_notified__:${String(version)}:settled=${String(settled)}`,
+        );
         const until = performance.now() + waitMs;
         while (performance.now() < until) {
-          // Harness-only: the commit is published but resolve() has not run
-          // yet, so the caller-visible promise is still pending.
+          // Harness-only: hold the page after publishing the commit. The
+          // caller promise cannot settle while this task is still running.
         }
       },
     ]);
@@ -1432,6 +1437,8 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
   }
 
   const pendingBatches = new Map<number, Promise<OfflineBatchResult>>();
+  const settledBatches = new Set<number>();
+  let latestPending: number | null = null;
   const retainedCollections = new Map<number, OfflineCollection<TestRecord>>();
   let nextPending = 1;
   let nextRetained = 1;
@@ -1445,7 +1452,19 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
     const promise = executeBatch(db, operations);
     promise.catch(() => {});
     pendingBatches.set(pending, promise);
+    latestPending = pending;
+    void promise.then(
+      () => settledBatches.add(pending),
+      () => settledBatches.add(pending),
+    );
     return pending;
+  }
+
+  function batchSettled(pending: number): boolean {
+    if (!pendingBatches.has(pending) && !settledBatches.has(pending)) {
+      throw new Error(`Unknown pending batch ${pending}`);
+    }
+    return settledBatches.has(pending);
   }
 
   async function finishBatch(pending: number): Promise<OfflineBatchResult> {
@@ -1728,6 +1747,10 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
 
     awaitBatch(pending) {
       return capture(() => finishBatch(pending));
+    },
+
+    batchSettled(pending) {
+      return capture(() => batchSettled(pending));
     },
 
     batchThenable(handle) {
