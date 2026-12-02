@@ -36,7 +36,7 @@ interface OfflineStoreApi {
   readCommittedRecords(
     db: IDBDatabase,
     collections: readonly string[],
-    sequences?: Readonly<Record<string, number>>,
+    sequences: Readonly<Record<string, number>>,
   ): Promise<readonly CommittedRecord[]>;
 }
 
@@ -95,6 +95,7 @@ export interface OfflineTestApi {
     readonly name: string;
     readonly meta: unknown;
     readonly omitMeta?: boolean;
+    readonly omitMetaStore?: boolean;
     readonly omitRecordsStore?: boolean;
     readonly version?: number;
   }): Promise<OfflineCallResult<null>>;
@@ -110,7 +111,7 @@ export interface OfflineTestApi {
   loadRecords(request: {
     readonly name: string;
     readonly collections: readonly string[];
-    readonly sequences?: Readonly<Record<string, number>>;
+    readonly sequences: Readonly<Record<string, number>>;
   }): Promise<OfflineCallResult<readonly OfflineLoadedRecord[]>>;
   readMeta(name: string): Promise<OfflineCallResult<unknown>>;
   listDbs(): Promise<readonly string[]>;
@@ -185,13 +186,16 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
     name: string,
     version: number,
     createRecordsStore: boolean,
+    createMetaStore: boolean,
   ): Promise<IDBDatabase> {
     const dbName = `koidb:${name}`;
     return new Promise((resolve, reject) => {
       const request = indexedDB.open(dbName, version);
       request.onupgradeneeded = () => {
         const db = request.result;
-        if (!db.objectStoreNames.contains("meta")) db.createObjectStore("meta");
+        if (createMetaStore && !db.objectStoreNames.contains("meta")) {
+          db.createObjectStore("meta");
+        }
         if (createRecordsStore && !db.objectStoreNames.contains("records")) {
           db.createObjectStore("records");
         }
@@ -252,6 +256,7 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
     readonly name: string;
     readonly meta: unknown;
     readonly omitMeta?: boolean;
+    readonly omitMetaStore?: boolean;
     readonly omitRecordsStore?: boolean;
     readonly version?: number;
   }): Promise<void> {
@@ -259,6 +264,7 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
       request.name,
       request.version ?? 1,
       request.omitRecordsStore !== true,
+      request.omitMetaStore !== true,
     );
     try {
       if (request.omitMeta === true) return;
@@ -310,7 +316,7 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
   async function loadRecords(request: {
     readonly name: string;
     readonly collections: readonly string[];
-    readonly sequences?: Readonly<Record<string, number>>;
+    readonly sequences: Readonly<Record<string, number>>;
   }): Promise<readonly OfflineLoadedRecord[]> {
     const db = await openExistingRaw(request.name);
     if (db === null) throw new Error(`Fixture database "${request.name}" is missing`);

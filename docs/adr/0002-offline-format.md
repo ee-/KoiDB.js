@@ -43,15 +43,18 @@ collection:
 `sequences[collection]` is the next sequence to assign. Collections without
 records start at `0`.
 
-`readCommittedRecords(db, meta.collections)` returns records grouped by
-`meta.collections` order and ascending `sequence` within each collection. Every
-record has the shape `{ collection, sequence, id, value }`, where `value` is the
-validated row.
+`readCommittedRecords(db, meta.collections, meta.sequences)` returns records
+grouped by `meta.collections` order and ascending `sequence` within each
+collection. The sequence counters are required; there is no uncounted load
+path. Every record has the shape `{ collection, sequence, id, value }`, where
+`value` is the validated row.
 
 ## Validation
 
-Loading rejects the following as `corruption`:
+Opening or loading rejects the following as `corruption`:
 
+- a missing `meta` object store (a missing meta key in an existing store is
+  `not_found` instead);
 - a collection that is not listed in `meta.collections`;
 - a key that is not a `[collection, sequence, id]` triplet;
 - a sequence that is not a non-negative safe integer, is duplicated within a
@@ -60,7 +63,9 @@ Loading rejects the following as `corruption`:
   a collection;
 - a row that is not a plain object of scalar fields with a valid id;
 - a row id that does not equal the key id;
-- missing, extra, or invalid per-collection sequence counters.
+- missing, extra, or invalid per-collection sequence counters;
+- a `sequences` value whose prototype is not `Object.prototype` or `null`,
+  including when the collection list is empty.
 
 The v1 metadata is written in a strict `readwrite` transaction after the
 versionchange transaction that creates the stores. `createOfflineDb` waits for

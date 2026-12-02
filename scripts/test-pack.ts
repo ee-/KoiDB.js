@@ -365,10 +365,13 @@ export {};
       "--label",
       "packed koidb/offline",
     ],
-    { cwd: root, encoding: "utf8" },
+    { cwd: root, encoding: "utf8", timeout: 10 * 60 * 1000 },
   );
   if (offlineRun.stdout !== undefined) process.stdout.write(offlineRun.stdout);
   if (offlineRun.stderr !== undefined) process.stderr.write(offlineRun.stderr);
+  if (offlineRun.error !== undefined) {
+    throw new Error(`Packed offline suite failed: ${offlineRun.error.message}`);
+  }
   if (offlineRun.status !== 0) {
     throw new Error(
       `Packed offline suite failed with status ${String(offlineRun.status)}`,

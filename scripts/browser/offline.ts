@@ -567,7 +567,10 @@ async function main(): Promise<void> {
         `offline: seeded profile persisted-after-request=${String(grantedSupport.persisted)}`,
       );
       console.log(
-        "offline: persist-denial and capability checks are simulated with addInitScript",
+        "offline: fresh profile persist denial is real: create returns permission and leaves no database",
+      );
+      console.log(
+        "offline: injected persist denial, missing-API, ignored-durability, quota, and read-failure checks are simulated with addInitScript",
       );
 
       assert.equal(freshSupport.indexedDB, true);
@@ -742,6 +745,10 @@ async function main(): Promise<void> {
           ["meta-sequence-extra", fixtureMeta("meta-sequence-extra", ["orders"], {
             sequences: { orders: 0, extra: 0 },
           })],
+          [
+            "meta-nonplain-sequences",
+            fixtureMeta("meta-nonplain-sequences", [], { sequences: new Date() }),
+          ],
         ];
         const missingSequences = fixtureMeta("meta-no-sequences", ["orders"]);
         delete missingSequences.sequences;
@@ -851,6 +858,15 @@ async function main(): Promise<void> {
           }),
         );
         expectError(
+          await call(page, "loadRecords", {
+            name: beyondCounter,
+            collections: ["orders"],
+            sequences: { orders: 1 },
+          }),
+          "corruption",
+          "OfflineCorruptionError",
+        );
+        expectError(
           await call(page, "open", { name: beyondCounter }),
           "corruption",
           "OfflineCorruptionError",
@@ -919,6 +935,20 @@ async function main(): Promise<void> {
           "OfflineNotFoundError",
         );
         assert.equal(expectOk(await call(page, "readMeta", "no-meta")), null);
+
+        expectNull(
+          await call(page, "seedMeta", {
+            name: "no-meta-store",
+            meta: null,
+            omitMeta: true,
+            omitMetaStore: true,
+          }),
+        );
+        expectError(
+          await call(page, "open", { name: "no-meta-store" }),
+          "corruption",
+          "OfflineCorruptionError",
+        );
       });
 
       await check("second page is busy, then opens after the owner closes", async () => {
@@ -1048,6 +1078,23 @@ async function main(): Promise<void> {
           "OfflineCapabilityError",
         );
         await noLocks.close();
+
+        const partialLocks = await openPage(
+          activeContext,
+          server.url,
+          `Object.defineProperty(Navigator.prototype, "locks", {
+            value: {},
+            configurable: true,
+          });`,
+        );
+        const support = parseSupport(await call(partialLocks, "probe"));
+        assert.equal(support.locks, false);
+        expectError(
+          await call(partialLocks, "create", { name: "partial-locks" }),
+          "capability",
+          "OfflineCapabilityError",
+        );
+        await partialLocks.close();
       });
 
       await check("simulated missing IndexedDB maps to capability", async () => {

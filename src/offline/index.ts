@@ -1,6 +1,7 @@
 import {
   OfflineAlreadyExistsError,
   OfflineCapabilityError,
+  OfflineCorruptionError,
   OfflineFormatTooNewError,
   OfflineNotFoundError,
   toOfflineError,
@@ -68,10 +69,12 @@ export interface OfflineDatabase {
 export async function probeOfflineSupport(): Promise<OfflineSupport> {
   const hasIndexedDb =
     typeof indexedDB !== "undefined" && indexedDB !== null;
+  const locks =
+    typeof navigator !== "undefined" ? navigator.locks : undefined;
   const hasLocks =
-    typeof navigator !== "undefined" &&
-    navigator.locks !== undefined &&
-    navigator.locks !== null;
+    locks !== undefined &&
+    locks !== null &&
+    typeof locks.request === "function";
   const storage =
     typeof navigator !== "undefined" ? navigator.storage : undefined;
   const persistApi =
@@ -236,7 +239,7 @@ export async function openOfflineDb(options: {
     }
     const opened = db;
     if (!opened.objectStoreNames.contains(META_STORE)) {
-      throw new OfflineNotFoundError(`Database "${name}" has no metadata`);
+      throw new OfflineCorruptionError(`Database "${name}" has no metadata store`);
     }
     const rawMeta = await readMeta(opened);
     if (rawMeta === undefined) {

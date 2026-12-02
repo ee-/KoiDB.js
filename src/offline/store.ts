@@ -117,6 +117,13 @@ export function parseMeta(value: unknown, expectedName: string): StoredMeta {
   ) {
     throw new OfflineCorruptionError("Database sequence counters are missing");
   }
+  const sequencePrototype = Object.getPrototypeOf(sequenceValue);
+  if (
+    sequencePrototype !== Object.prototype &&
+    sequencePrototype !== null
+  ) {
+    throw new OfflineCorruptionError("Database sequence counters are not a plain object");
+  }
   const sequenceMap = new Map<string, unknown>(Object.entries(sequenceValue));
   if (sequenceMap.size !== seenCollections.size) {
     throw new OfflineCorruptionError("Database sequence counters do not match collections");
@@ -341,7 +348,7 @@ export function deleteDatabase(name: string): Promise<void> {
 export async function readCommittedRecords(
   db: IDBDatabase,
   collections: readonly string[],
-  sequences?: Readonly<Record<string, number>>,
+  sequences: Readonly<Record<string, number>>,
 ): Promise<readonly CommittedRecord[]> {
   if (!db.objectStoreNames.contains(RECORD_STORE)) {
     throw new OfflineCorruptionError("Database record store is missing");
@@ -359,18 +366,16 @@ export async function readCommittedRecords(
   }
 
   const nextSequences = new Map<string, number>();
-  if (sequences !== undefined) {
-    for (const collection of allowedCollections) {
-      const next = sequences[collection];
-      if (
-        typeof next !== "number" ||
-        !Number.isSafeInteger(next) ||
-        next < 0
-      ) {
-        throw new OfflineCorruptionError("Database sequence counter is invalid");
-      }
-      nextSequences.set(collection, next);
+  for (const collection of allowedCollections) {
+    const next = sequences[collection];
+    if (
+      typeof next !== "number" ||
+      !Number.isSafeInteger(next) ||
+      next < 0
+    ) {
+      throw new OfflineCorruptionError("Database sequence counter is invalid");
     }
+    nextSequences.set(collection, next);
   }
 
   const transaction = db.transaction(RECORD_STORE, "readonly");
@@ -409,13 +414,11 @@ export async function readCommittedRecords(
           "Database record key is not a [collection, sequence, id] triplet",
         );
       }
-      if (sequences !== undefined) {
-        const next = nextSequences.get(collection);
-        if (next === undefined || sequence >= next) {
-          throw new OfflineCorruptionError(
-            "Database record sequence is outside its collection counter",
-          );
-        }
+      const next = nextSequences.get(collection);
+      if (next === undefined || sequence >= next) {
+        throw new OfflineCorruptionError(
+          "Database record sequence is outside its collection counter",
+        );
       }
 
       let row: Row & { id: Key };
@@ -615,7 +618,12 @@ export function acquireLock(name: string): Promise<HeldLock> {
 }
 
 export function requireLockSupport(): void {
-  if (typeof navigator === "undefined" || navigator.locks === undefined) {
+  if (
+    typeof navigator === "undefined" ||
+    navigator.locks === undefined ||
+    navigator.locks === null ||
+    typeof navigator.locks.request !== "function"
+  ) {
     throw new OfflineCapabilityError("Web Locks are not available");
   }
 }
