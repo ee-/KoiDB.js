@@ -17,6 +17,10 @@ export class OfflineCommitBus {
     };
   }
 
+  clear(): void {
+    this.#listeners.clear();
+  }
+
   notify(commit: OfflineCommit): void {
     for (const listener of [...this.#listeners]) {
       try {

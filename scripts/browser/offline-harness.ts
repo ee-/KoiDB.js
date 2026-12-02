@@ -13,6 +13,7 @@ import type {
   OfflinePermissionError,
   OfflineQuotaError,
   OfflineSupport,
+  OfflineTransaction,
 } from "../../src/offline/index.js";
 import type { CommittedRecord } from "../../src/offline/store.js";
 import type { Key, Row, Scalar } from "../../src/types.js";
@@ -123,6 +124,65 @@ export interface OfflineCommitNotifications {
   readonly lastVersion: number | null;
 }
 
+export interface OfflineSubscriptionRequest {
+  readonly collection: string;
+  readonly conditions?: Record<string, Scalar>;
+  readonly orderBy?: string;
+  readonly direction?: "asc" | "desc";
+  readonly limit?: number;
+  readonly throwListener?: boolean;
+  readonly throwOnError?: boolean;
+  readonly mutateDelivery?: boolean;
+  readonly closeOnDelivery?: boolean;
+  readonly onDeliveryWrite?: {
+    readonly whenRows: number;
+    readonly operations: readonly OfflineBatchOperation[];
+  };
+}
+
+export interface OfflineSubscriptionDelivery {
+  readonly rows: readonly Row[];
+  readonly at: number;
+  readonly completeAt: number | null;
+}
+
+export interface OfflineSubscriptionFacts {
+  readonly deliveries: readonly OfflineSubscriptionDelivery[];
+  readonly errors: readonly string[];
+  readonly writes: number;
+  readonly writeErrors: readonly string[];
+}
+
+export interface OfflineSubscriptionCreated {
+  readonly id: number;
+  readonly initial: readonly Row[];
+}
+
+export interface OfflineSubscriptionEvent {
+  readonly id: number;
+  readonly rows: readonly Row[];
+  readonly at: number;
+  readonly completeAt: number | null;
+  readonly initial: boolean;
+}
+
+export interface OfflineBatchSubscribeResult {
+  readonly probe: number;
+  readonly outcome: "resolved" | "rejected";
+  readonly caught: boolean;
+}
+
+export interface OfflineBatchSubscribeProbeFacts {
+  readonly calls: number;
+  readonly subscribed: boolean;
+}
+
+export interface OfflineCommitLatency {
+  readonly startedAt: number;
+  readonly completeAt: number;
+  readonly resolvedAt: number;
+}
+
 export interface OfflineStartedBatch {
   readonly pending: number;
   readonly before: unknown;
@@ -155,6 +215,32 @@ export interface OfflineTestApi {
     readonly name: string;
   }): Promise<OfflineCallResult<{ readonly handle: number; readonly info: OfflineInfo }>>;
   close(handle: number): Promise<OfflineCallResult<null>>;
+  startClose(handle: number): Promise<OfflineCallResult<null>>;
+  awaitClose(handle: number): Promise<OfflineCallResult<null>>;
+  subscribe(
+    handle: number,
+    request: OfflineSubscriptionRequest,
+  ): Promise<OfflineCallResult<OfflineSubscriptionCreated>>;
+  unsubscribe(
+    subscription: number,
+  ): Promise<OfflineCallResult<null>>;
+  subscriptionFacts(
+    subscription: number,
+  ): Promise<OfflineCallResult<OfflineSubscriptionFacts>>;
+  subscriptionEvents(): Promise<OfflineCallResult<readonly OfflineSubscriptionEvent[]>>;
+  clearSubscriptionEvents(): Promise<OfflineCallResult<null>>;
+  awaitListenerWrites(): Promise<OfflineCallResult<null>>;
+  lastCommitLatency(): Promise<OfflineCallResult<OfflineCommitLatency | null>>;
+  subscribeInsideBatch(
+    handle: number,
+    operations: readonly OfflineBatchOperation[],
+    request: OfflineSubscriptionRequest,
+  ): Promise<OfflineCallResult<OfflineBatchSubscribeResult>>;
+  batchSubscribeProbe(
+    probe: number,
+  ): Promise<OfflineCallResult<OfflineBatchSubscribeProbeFacts>>;
+  clearCommitOrderEvents(): Promise<OfflineCallResult<null>>;
+  commitOrderEvents(): Promise<OfflineCallResult<readonly string[]>>;
   seedMeta(request: {
     readonly name: string;
     readonly meta: unknown;
@@ -575,6 +661,8 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
               if (blockNextComplete) {
                 blockNextComplete = false;
                 blockedComplete = () => {
+                  lastCompleteAt = performance.now();
+                  commitOrderEvents.push("complete");
                   Reflect.set(target, "__offlineCompleteFired", true);
                   Reflect.set(target, "__offlineCompleteBlocked", false);
                   Reflect.apply(value, proxyTarget, [event]);
@@ -582,6 +670,8 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
                 Reflect.set(target, "__offlineCompleteBlocked", true);
                 return;
               }
+              lastCompleteAt = performance.now();
+              commitOrderEvents.push("complete");
               Reflect.set(target, "__offlineCompleteFired", true);
               return Reflect.apply(value, proxyTarget, [event]);
             };
@@ -613,6 +703,8 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
     durabilityOverride = null;
     Reflect.set(target, "__offlineCompleteFired", false);
     Reflect.set(target, "__offlineCompleteBlocked", false);
+    lastCompleteAt = null;
+    lastCommitLatency = null;
   }
 
   function armCompleteBlock(): void {
@@ -862,6 +954,52 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
     };
   }
 
+  function applyOperations(
+    transaction: OfflineTransaction,
+    operations: readonly OfflineBatchOperation[],
+    reads: unknown[],
+  ): void {
+    for (const operation of operations) {
+      switch (operation.kind) {
+        case "insert":
+          transaction
+            .collection<TestRecord>(operation.collection)
+            .insert(operation.record);
+          break;
+        case "update":
+          transaction
+            .collection<TestRecord>(operation.collection)
+            .update(operation.id, operation.patch);
+          break;
+        case "delete":
+          transaction
+            .collection<TestRecord>(operation.collection)
+            .delete(operation.id);
+          break;
+        case "get":
+          reads.push(
+            transaction
+              .collection<TestRecord>(operation.collection)
+              .get(operation.id),
+          );
+          break;
+        case "query":
+          reads.push(
+            transaction
+              .collection<TestRecord>(operation.collection)
+              .where(operation.conditions)
+              .exec(),
+          );
+          break;
+        case "throw":
+          throw new Error("Harness-injected batch failure");
+      }
+    }
+  }
+
+  let lastCompleteAt: number | null = null;
+  let lastCommitLatency: OfflineCommitLatency | null = null;
+
   async function executeBatch(
     db: OfflineDatabase,
     operations: readonly OfflineBatchOperation[],
@@ -869,52 +1007,196 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
     const reads: unknown[] = [];
     if (completionInstalled) {
       completionTransactions = [];
+      lastCompleteAt = null;
+      lastCommitLatency = null;
       Reflect.set(target, "__offlineCompleteFired", false);
     }
+    const startedAt = performance.now();
     const result = await db.batch((transaction) => {
-      for (const operation of operations) {
-        switch (operation.kind) {
-          case "insert":
-            transaction
-              .collection<TestRecord>(operation.collection)
-              .insert(operation.record);
-            break;
-          case "update":
-            transaction
-              .collection<TestRecord>(operation.collection)
-              .update(operation.id, operation.patch);
-            break;
-          case "delete":
-            transaction
-              .collection<TestRecord>(operation.collection)
-              .delete(operation.id);
-            break;
-          case "get":
-            reads.push(
-              transaction
-                .collection<TestRecord>(operation.collection)
-                .get(operation.id),
-            );
-            break;
-          case "query":
-            reads.push(
-              transaction
-                .collection<TestRecord>(operation.collection)
-                .where(operation.conditions)
-                .exec(),
-            );
-            break;
-          case "throw":
-            throw new Error("Harness-injected batch failure");
-        }
-      }
+      applyOperations(transaction, operations, reads);
     });
+    const resolvedAt = performance.now();
+    commitOrderEvents.push("resolve");
+    lastCommitLatency =
+      lastCompleteAt === null
+        ? null
+        : { startedAt, completeAt: lastCompleteAt, resolvedAt };
     return {
       version: result.version,
       reads,
       completeFired: Reflect.get(target, "__offlineCompleteFired") === true,
       transactions: [...completionTransactions],
     };
+  }
+
+  interface MutableSubscriptionFacts {
+    deliveries: OfflineSubscriptionDelivery[];
+    errors: string[];
+    writes: number;
+    writeErrors: string[];
+  }
+
+  const subscriptions = new Map<
+    number,
+    { readonly facts: MutableSubscriptionFacts; readonly unsubscribe: () => void }
+  >();
+  const listenerWritePromises: Promise<unknown>[] = [];
+  const subscriptionEvents: OfflineSubscriptionEvent[] = [];
+  const commitOrderEvents: string[] = [];
+  const closePromises = new Map<number, Promise<OfflineCallResult<null>>>();
+  let nextSubscription = 1;
+
+  function subscriptionQuery(
+    db: OfflineDatabase,
+    request: OfflineSubscriptionRequest,
+  ) {
+    let query = db
+      .collection<TestRecord>(request.collection)
+      .where(request.conditions ?? {});
+    if (request.orderBy !== undefined) {
+      query = query.orderBy(request.orderBy, request.direction ?? "asc");
+    }
+    if (request.limit !== undefined) {
+      query = query.limit(request.limit);
+    }
+    return query;
+  }
+
+  function subscribe(
+    handle: number,
+    request: OfflineSubscriptionRequest,
+  ): OfflineSubscriptionCreated {
+    const db = getDb(handle);
+    const id = nextSubscription;
+    nextSubscription += 1;
+    const facts: MutableSubscriptionFacts = {
+      deliveries: [],
+      errors: [],
+      writes: 0,
+      writeErrors: [],
+    };
+    let delivered = false;
+    let wrote = false;
+
+    const listener = (rows: TestRecord[]): void => {
+      const initial = !delivered;
+      delivered = true;
+      const at = performance.now();
+      const completeAt = initial ? null : lastCompleteAt;
+      if (!initial) commitOrderEvents.push("notify");
+      facts.deliveries.push({ rows, at, completeAt });
+      subscriptionEvents.push({ id, rows, at, completeAt, initial });
+
+      if (request.closeOnDelivery === true && !initial) {
+        startClose(handle);
+      }
+      if (request.mutateDelivery === true) {
+        if (rows.length > 0) rows[0]!["status"] = "mutated";
+        rows.pop();
+      }
+      if (request.throwListener === true) {
+        throw new Error(`subscription ${id} listener failed`);
+      }
+
+      const reentrant = request.onDeliveryWrite;
+      if (
+        reentrant !== undefined &&
+        !wrote &&
+        rows.length === reentrant.whenRows
+      ) {
+        wrote = true;
+        facts.writes += 1;
+        const write = db.batch((transaction) => {
+          applyOperations(transaction, reentrant.operations, []);
+        });
+        listenerWritePromises.push(
+          write.then(
+            () => undefined,
+            (error: unknown) => {
+              facts.writeErrors.push(
+                error instanceof Error ? error.message : String(error),
+              );
+            },
+          ),
+        );
+      }
+    };
+
+    const onError = request.throwOnError === true
+      ? (error: unknown): void => {
+          facts.errors.push(error instanceof Error ? error.message : String(error));
+          throw new Error(`subscription ${id} onError failed`);
+        }
+      : undefined;
+
+    const unsubscribe = subscriptionQuery(db, request).subscribe(listener, onError);
+    subscriptions.set(id, { facts, unsubscribe });
+    const initial = facts.deliveries[0]?.rows ?? [];
+    return { id, initial };
+  }
+
+  async function awaitListenerWrites(): Promise<void> {
+    while (listenerWritePromises.length > 0) {
+      const active = listenerWritePromises.splice(0);
+      await Promise.all(active.map((promise) => promise.catch(() => {})));
+    }
+  }
+
+  function startClose(handle: number): void {
+    if (closePromises.has(handle)) return;
+    const db = handles.get(handle);
+    if (db === undefined) throw new Error(`Unknown offline handle ${handle}`);
+    const promise = capture(async () => {
+      await db.close();
+      handles.delete(handle);
+      closedHandles.set(handle, db);
+      return null;
+    });
+    closePromises.set(handle, promise);
+  }
+
+  async function awaitClose(handle: number): Promise<OfflineCallResult<null>> {
+    const promise = closePromises.get(handle);
+    if (promise === undefined) {
+      throw new Error(`Close was not started for handle ${handle}`);
+    }
+    return await promise;
+  }
+
+  interface BatchSubscribeProbe {
+    calls: number;
+    unsubscribe: (() => void) | undefined;
+  }
+
+  const batchSubscribeProbes = new Map<number, BatchSubscribeProbe>();
+  let nextBatchProbe = 1;
+
+  async function subscribeInsideBatch(
+    handle: number,
+    operations: readonly OfflineBatchOperation[],
+    request: OfflineSubscriptionRequest,
+  ): Promise<OfflineBatchSubscribeResult> {
+    const db = getDb(handle);
+    const probeId = nextBatchProbe;
+    nextBatchProbe += 1;
+    const probe: BatchSubscribeProbe = { calls: 0, unsubscribe: undefined };
+    batchSubscribeProbes.set(probeId, probe);
+    let caught = false;
+    try {
+      await db.batch((transaction) => {
+        applyOperations(transaction, operations, []);
+        try {
+          probe.unsubscribe = subscriptionQuery(db, request).subscribe(() => {
+            probe.calls += 1;
+          });
+        } catch {
+          caught = true;
+        }
+      });
+      return { probe: probeId, outcome: "resolved", caught };
+    } catch {
+      return { probe: probeId, outcome: "rejected", caught };
+    }
   }
 
   const pendingBatches = new Map<number, Promise<OfflineBatchResult>>();
@@ -993,6 +1275,89 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
         closedHandles.set(handle, db);
         return null;
       });
+    },
+
+    startClose(handle) {
+      return capture(() => {
+        startClose(handle);
+        return null;
+      });
+    },
+
+    awaitClose(handle) {
+      return awaitClose(handle);
+    },
+
+    subscribe(handle, request) {
+      return capture(() => subscribe(handle, request));
+    },
+
+    unsubscribe(subscription) {
+      return capture(() => {
+        const entry = subscriptions.get(subscription);
+        if (entry === undefined) {
+          throw new Error(`Unknown subscription ${subscription}`);
+        }
+        entry.unsubscribe();
+        return null;
+      });
+    },
+
+    subscriptionFacts(subscription) {
+      return capture(() => {
+        const entry = subscriptions.get(subscription);
+        if (entry === undefined) {
+          throw new Error(`Unknown subscription ${subscription}`);
+        }
+        return entry.facts;
+      });
+    },
+
+    subscriptionEvents() {
+      return capture(() => [...subscriptionEvents]);
+    },
+
+    clearSubscriptionEvents() {
+      return capture(() => {
+        subscriptionEvents.length = 0;
+        return null;
+      });
+    },
+
+    awaitListenerWrites() {
+      return capture(async () => {
+        await awaitListenerWrites();
+        return null;
+      });
+    },
+
+    lastCommitLatency() {
+      return capture(() => lastCommitLatency);
+    },
+
+    subscribeInsideBatch(handle, operations, request) {
+      return capture(() => subscribeInsideBatch(handle, operations, request));
+    },
+
+    batchSubscribeProbe(probe) {
+      return capture(() => {
+        const entry = batchSubscribeProbes.get(probe);
+        if (entry === undefined) {
+          throw new Error(`Unknown batch subscribe probe ${probe}`);
+        }
+        return { calls: entry.calls, subscribed: entry.unsubscribe !== undefined };
+      });
+    },
+
+    clearCommitOrderEvents() {
+      return capture(() => {
+        commitOrderEvents.length = 0;
+        return null;
+      });
+    },
+
+    commitOrderEvents() {
+      return capture(() => [...commitOrderEvents]);
     },
 
     seedMeta(request) {
