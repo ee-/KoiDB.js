@@ -2,26 +2,34 @@ import { spawn } from "node:child_process";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { summarizeRelease, type ReleaseRound } from "./release-aggregate.js";
+import {
+  assertBaselineRounds,
+  formatReleaseMarkdown,
+  summarizeRelease,
+  type ReleaseRound,
+} from "./release-aggregate.js";
 import type { BenchSuiteResult, ScaleConfig, SizeInfo } from "./core/types.js";
+import type { RetainedScale } from "./core/retained.js";
 import { SCALES } from "./core/dataset.js";
 
 // Usage: npm run bench:release
 // Env:
-//   KOIDB_RELEASE_ROUNDS   rounds per runtime (default 5, spec-compliant)
-//   KOIDB_RELEASE_SMOKE=1  reduced mode: 1 round and tiny scales; not a baseline
-// Each round is a separate OS process (fresh JIT and heap). Browser rounds
-// run strictly one after another.
-
+//   KOIDB_RELEASE_ROUNDS            rounds per runtime (default 5, spec-compliant; baseline needs >= 5)
+//   KOIDB_RELEASE_SMOKE=1           reduced mode: 1 round, tiny scales; writes smoke.json, never a baseline
+//   KOIDB_RELEASE_BROWSER_CHANNEL   browser channel (default "chrome" = Google Chrome Stable; "chromium" for bundled)
+// Each round is a separate OS process (fresh JIT and heap). Rounds run strictly one after another,
+// including browser rounds, so no two benchmarks overlap.
 const root = fileURLToPath(new URL("..", import.meta.url));
 const outDirectory = join(root, "bench/results/release");
 const scratch = join(root, "bench/.tmp-release");
 const smoke = process.env.KOIDB_RELEASE_SMOKE === "1";
 const rounds = Number(process.env.KOIDB_RELEASE_ROUNDS ?? (smoke ? 1 : 5));
 if (!Number.isInteger(rounds) || rounds < 1) throw new Error("KOIDB_RELEASE_ROUNDS must be a positive integer");
+assertBaselineRounds(rounds, smoke);
 const smokeScales: ScaleConfig[] = [
-  { rows: 1_000, opCount: 500, warmupOps: 50, repetitions: 1 },
-  { rows: 2_000, opCount: 500, warmupOps: 50, repetitions: 1 },
+  // Large enough op counts that browser timer resolution does not yield zero elapsed time.
+  { rows: 10_000, opCount: 50_000, warmupOps: 500, repetitions: 1 },
+  { rows: 20_000, opCount: 50_000, warmupOps: 500, repetitions: 1 },
 ];
 
 function run(command: string, args: string[], env: NodeJS.ProcessEnv): Promise<void> {
@@ -32,13 +40,18 @@ function run(command: string, args: string[], env: NodeJS.ProcessEnv): Promise<v
   });
 }
 
+interface RoundFile extends BenchSuiteResult {
+  readonly retained: RetainedScale[];
+}
+
 async function oneRound(runtime: "node" | "browser", round: number): Promise<ReleaseRound> {
   const file = join(scratch, `${runtime}-${round}.json`);
   const env: NodeJS.ProcessEnv = { ...process.env, KOIDB_RELEASE_OUT: file };
+  if (runtime === "node") env.NODE_OPTIONS = `${process.env.NODE_OPTIONS ?? ""} --expose-gc`.trim();
   if (smoke) env.KOIDB_RELEASE_SCALES = JSON.stringify(smokeScales);
   await run("npx", ["tsx", "bench/release-round.ts", runtime], env);
-  const result = JSON.parse(await readFile(file, "utf8")) as BenchSuiteResult;
-  return { round, result };
+  const { retained, ...result } = JSON.parse(await readFile(file, "utf8")) as RoundFile;
+  return { round, result, retained };
 }
 
 await rm(scratch, { recursive: true, force: true });
@@ -54,18 +67,23 @@ const sizeFile = join(scratch, "size.json");
 await run("npx", ["tsx", "bench/release-size.ts"], { ...process.env, KOIDB_RELEASE_OUT: sizeFile });
 const sizes = JSON.parse(await readFile(sizeFile, "utf8")) as { core: SizeInfo; optional: SizeInfo[] };
 
+const scales = smoke ? smokeScales : SCALES;
 const summary = {
   generatedAt: new Date().toISOString(),
+  label: smoke ? "smoke" : "baseline",
   smoke,
   roundsRequested: rounds,
-  scales: smoke ? smokeScales : SCALES,
+  scales,
   node: summarizeRelease("node", nodeRounds, sizes),
   browser: summarizeRelease("browser", browserRounds, sizes),
 };
-const file = join(outDirectory, smoke ? "smoke.json" : "baseline.json");
+const stem = smoke ? "smoke" : "baseline";
+const file = join(outDirectory, `${stem}.json`);
 await writeFile(file, `${JSON.stringify(summary, null, 2)}\n`);
+const markdown = `# ${stem}\n\n${formatReleaseMarkdown(summary.node)}\n\n${formatReleaseMarkdown(summary.browser)}\n`;
+await writeFile(join(outDirectory, `${stem}.md`), markdown);
 await rm(scratch, { recursive: true, force: true });
-console.log(`bench release: wrote ${file}`);
+console.log(`bench release: wrote ${file} and ${stem}.md`);
 if (summary.node.coreWithinBudget === false || summary.browser.coreWithinBudget === false) {
   throw new Error("core gzip size exceeds the 10,240-byte budget");
 }

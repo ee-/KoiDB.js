@@ -7,7 +7,7 @@ Pre-registered before any five-round baseline is measured.
 - Machine: Apple M5 Max, 18 physical / 18 logical cores, about 36 GiB RAM (38,654,705,664 bytes)
 - OS: macOS 26.5.2 (build 25F84), arm64
 - Node: v26.14.0, npm 10.9.8
-- Browser: Google Chrome 158.0.8127.89 is installed locally, but **release browser rounds use Playwright's bundled Chromium 1.65.2** (`chromium-1223` build family in `~/Library/Caches/ms-playwright`), not Chrome Stable. CI uses the same bundled Chromium.
+- Browser: release browser rounds default to **real Google Chrome Stable 158.0.8127.89** via Playwright `channel: "chrome"` (`/Applications/Google Chrome.app`). The recorded version is `meta.environment.browser` (`chrome 158.0.8127.89`). Override with `KOIDB_RELEASE_BROWSER_CHANNEL=chromium` to use the bundled Chromium 1.65.2 (`chromium-1223`); CI uses that bundled path because it has no Chrome Stable.
 - Date pre-registered: 2026-12-03
 - Seed: 20261202 (`BENCH_SEED` in `bench/core/dataset.ts`)
 - Benchmarks run alone on the machine: no other builds, tests, or browsers during a round.

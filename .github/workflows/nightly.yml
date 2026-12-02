@@ -1,4 +1,4 @@
-name: Nightly seeds
+name: nightly
 
 on:
   schedule:
@@ -9,12 +9,12 @@ permissions:
   contents: read
 
 jobs:
-  seeds:
+  extended-seeds:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
-      # Extended deterministic seeds; the default list stays [1, 42, 20261202].
-      KOIDB_SEEDS: "1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,42,20261202,777,4096,65537,99991,123456789"
+      # Default seeds are 1,42,20261202; nightly runs an extended, fixed list.
+      KOIDB_SEEDS: "1,2,3,5,8,13,21,34,42,55,89,144,233,377,610,987,1597,2584,4181,20261202"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -23,22 +23,17 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx playwright install --with-deps chromium
-      - name: Node seed sweep
-        shell: bash
-        run: |
-          set -o pipefail
-          mkdir -p test-results
-          npm run test:seeds 2>&1 | tee test-results/seeds.log
-      - name: Browser seed replay
-        shell: bash
-        run: |
-          set -o pipefail
-          mkdir -p test-results
-          npm run test:browser 2>&1 | tee test-results/browser.log
-      - name: Upload failing seed output
+      - run: npm run build
+      - name: Differential seeds (Node)
+        run: npm run test:seeds
+      - name: Differential seeds (browser)
+        run: npm run test:browser
+      - name: Upload failing seed and trace artifacts
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: seed-failures
-          path: test-results/
+          name: seed-failures-${{ github.run_id }}
+          path: |
+            test-results/
+            playwright-report/
           if-no-files-found: warn

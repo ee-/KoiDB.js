@@ -32,3 +32,4 @@ Thumbs.db
 
 # Release smoke output (not a baseline)
 /bench/results/release/smoke.json
+/bench/results/release/smoke.md
