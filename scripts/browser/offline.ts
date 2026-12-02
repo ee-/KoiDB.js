@@ -3907,6 +3907,7 @@ async function main(): Promise<void> {
           await callArgs(page, "subscribe", [handle, { collection: "orders" }]),
         );
         expectNull(await callArgs(page, "clearSubscriptionEvents", []));
+        expectNull(await callArgs(page, "armCompleteBlock", []));
 
         const first = expectStarted(
           await callArgs(page, "startBatch", [
@@ -3920,6 +3921,16 @@ async function main(): Promise<void> {
             ],
           ]),
         );
+        let blocked = false;
+        const deadline = Date.now() + 5_000;
+        while (Date.now() < deadline) {
+          if (expectBooleanValue(await callArgs(page, "isCompleteBlocked", []))) {
+            blocked = true;
+            break;
+          }
+          await delay(20);
+        }
+        assert.ok(blocked, "transaction complete was not blocked for delivery close");
         const second = expectStarted(
           await callArgs(page, "startBatch", [
             handle,
@@ -3932,6 +3943,7 @@ async function main(): Promise<void> {
             ],
           ]),
         );
+        expectNull(await callArgs(page, "releaseCompleteBlock", []));
         assert.equal(
           expectBatch(await callArgs(page, "awaitBatch", [first.pending])).version,
           1,
