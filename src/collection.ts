@@ -1,5 +1,5 @@
 import type { Collection, Key, Scalar } from "./types.js";
-import { copyRecord, validateKey, validateRecord } from "./validate.js";
+import { copyRecord, validateKey, validatePatch, validateRecord } from "./validate.js";
 
 export class CollectionImpl<T extends { readonly id: Key }> implements Collection<T> {
   readonly #name: string;
@@ -27,5 +27,25 @@ export class CollectionImpl<T extends { readonly id: Key }> implements Collectio
     if (stored === undefined) return undefined;
     // Stored records were validated against the public type before write.
     return copyRecord(stored) as T;
+  }
+
+  update(id: T["id"], patch: Partial<Omit<T, "id">>): boolean {
+    validateKey(id);
+    validatePatch(patch);
+    const stored = this.#records.get(id);
+    if (stored === undefined) return false;
+    const entries = Object.entries(patch);
+    if (entries.length === 0) return true;
+    const updated = Object.fromEntries([
+      ...Object.entries(stored),
+      ...entries,
+    ]);
+    this.#records.set(id, updated);
+    return true;
+  }
+
+  delete(id: T["id"]): boolean {
+    validateKey(id);
+    return this.#records.delete(id);
   }
 }

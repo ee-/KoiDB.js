@@ -32,31 +32,48 @@ function isScalar(value: unknown): value is Scalar {
   );
 }
 
-export function validateRecord(record: unknown): asserts record is Record<string, Scalar> {
-  if (!isPlainRecord(record)) {
-    throw new Error("Record must be a plain object with string keys");
-  }
+function validateFlatProperties(
+  record: Record<string, unknown>,
+  label: "Record" | "Patch",
+): void {
   if (Object.getOwnPropertySymbols(record).length > 0) {
-    throw new Error("Record must not contain symbol keys");
+    throw new Error(`${label} must not contain symbol keys`);
   }
   for (const name of Object.getOwnPropertyNames(record)) {
     const descriptor = Object.getOwnPropertyDescriptor(record, name)!;
     if (!descriptor.enumerable) {
-      throw new Error(`Record property "${name}" must be enumerable`);
+      throw new Error(`${label} property "${name}" must be enumerable`);
     }
     if (descriptor.get !== undefined || descriptor.set !== undefined) {
-      throw new Error(`Record property "${name}" must not be an accessor`);
+      throw new Error(`${label} property "${name}" must not be an accessor`);
     }
     if (!isScalar(descriptor.value)) {
       throw new Error(
-        `Record property "${name}" must be a string, finite number, boolean, or null`,
+        `${label} property "${name}" must be a string, finite number, boolean, or null`,
       );
     }
   }
+}
+
+export function validateRecord(record: unknown): asserts record is Record<string, Scalar> {
+  if (!isPlainRecord(record)) {
+    throw new Error("Record must be a plain object with string keys");
+  }
+  validateFlatProperties(record, "Record");
   if (!hasOwn.call(record, "id")) {
     throw new Error('Record must have an "id" property');
   }
-  validateKey(record["id"]);
+  validateKey(record.id);
+}
+
+export function validatePatch(patch: unknown): asserts patch is Record<string, Scalar> {
+  if (!isPlainRecord(patch)) {
+    throw new Error("Patch must be a plain object with string keys");
+  }
+  if (hasOwn.call(patch, "id")) {
+    throw new Error('Patch must not include an "id" property');
+  }
+  validateFlatProperties(patch, "Patch");
 }
 
 export function copyRecord(
