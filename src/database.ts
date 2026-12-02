@@ -6,11 +6,16 @@ import {
   type CommitDelta,
   type RowMap,
 } from "./internal.js";
+import {
+  SubscriptionStore,
+  type QuerySubscriptionHost,
+} from "./subscription.js";
 import { TransactionImpl } from "./transaction.js";
 import type {
   Collection,
   CollectionRecord,
   Database,
+  Row,
   Transaction,
   TransactionCollection,
 } from "./types.js";
@@ -51,14 +56,23 @@ function neutraliseThenable(value: unknown): void {
   }
 }
 
-export class DatabaseImpl implements Database {
+export class DatabaseImpl implements Database, QuerySubscriptionHost {
   #collections = new Map<string, RowMap>();
   #version = 0;
   #batchActive = false;
   #activeTransaction: TransactionImpl | undefined;
+  readonly #subscriptions = new SubscriptionStore();
 
   get version(): number {
     return this.#version;
+  }
+
+  subscribe(
+    evaluate: () => Row[],
+    listener: (rows: Row[]) => void,
+    onError?: (error: unknown) => void,
+  ): () => void {
+    return this.#subscriptions.subscribe(evaluate, listener, onError);
   }
 
   createCollection<T extends CollectionRecord<T>>(name: string): Collection<T> {
@@ -209,6 +223,7 @@ export class DatabaseImpl implements Database {
       }
     }
     this.#version += 1;
+    this.#subscriptions.publish();
     return { version: this.#version, changes };
   }
 

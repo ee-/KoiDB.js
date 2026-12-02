@@ -1,3 +1,4 @@
+import type { QuerySubscriptionHost } from "./subscription.js";
 import type { Key, Query, Row, Scalar } from "./types.js";
 import { copyRecord, snapshotConditions } from "./validate.js";
 
@@ -60,17 +61,20 @@ function compareField(a: Row, b: Row, field: string): number {
 
 export class QueryImpl<T extends { readonly id: Key }> implements Query<T> {
   readonly #source: RecordSource;
+  readonly #host: QuerySubscriptionHost | undefined;
   readonly #conditions: ReadonlyArray<readonly [string, Scalar]>;
   readonly #order: QueryOrder | undefined;
   readonly #limit: number | undefined;
 
   constructor(
     source: RecordSource,
+    host?: QuerySubscriptionHost,
     conditions: ReadonlyArray<readonly [string, Scalar]> = [],
     order?: QueryOrder,
     limit?: number,
   ) {
     this.#source = source;
+    this.#host = host;
     this.#conditions = conditions;
     this.#order = order;
     this.#limit = limit;
@@ -80,6 +84,7 @@ export class QueryImpl<T extends { readonly id: Key }> implements Query<T> {
     const snapshot = snapshotConditions(conditions);
     return new QueryImpl<T>(
       this.#source,
+      this.#host,
       [...this.#conditions, ...Object.entries(snapshot)],
       this.#order,
       this.#limit,
@@ -92,6 +97,7 @@ export class QueryImpl<T extends { readonly id: Key }> implements Query<T> {
     }
     return new QueryImpl<T>(
       this.#source,
+      this.#host,
       this.#conditions,
       { field: String(field), direction },
       this.#limit,
@@ -102,7 +108,22 @@ export class QueryImpl<T extends { readonly id: Key }> implements Query<T> {
     if (!Number.isSafeInteger(n) || n < 0) {
       throw new Error("Query limit must be a non-negative safe integer");
     }
-    return new QueryImpl<T>(this.#source, this.#conditions, this.#order, n);
+    return new QueryImpl<T>(this.#source, this.#host, this.#conditions, this.#order, n);
+  }
+
+  subscribe(
+    listener: (rows: T[]) => void,
+    onError?: (error: unknown) => void,
+  ): () => void {
+    const host = this.#host;
+    if (host === undefined) {
+      throw new Error("This query cannot be subscribed to");
+    }
+    return host.subscribe(
+      () => this.exec() as unknown as Row[],
+      (rows) => listener(rows as unknown as T[]),
+      onError,
+    );
   }
 
   exec(): T[] {
