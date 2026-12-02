@@ -67,8 +67,8 @@ export class QueryImpl<T extends { readonly id: Key }> implements Query<T> {
   constructor(
     source: RecordSource,
     conditions: ReadonlyArray<readonly [string, Scalar]> = [],
-    order: QueryOrder | undefined = undefined,
-    limit: number | undefined = undefined,
+    order?: QueryOrder,
+    limit?: number,
   ) {
     this.#source = source;
     this.#conditions = conditions;
