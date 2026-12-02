@@ -363,17 +363,24 @@ export function summarizeRelease(
   };
 }
 
+function formatMetric(value: number): string {
+  if (value === 0) return "0";
+  const magnitude = Math.abs(value);
+  if (magnitude < 0.001) return value.toPrecision(3);
+  if (magnitude < 1) return value.toPrecision(4);
+  return value.toFixed(3);
+}
+
+function formatRelative(relative: number | null): string {
+  if (relative === null) return "n/a";
+  if (relative === 0) return "0%";
+  return `${(relative * 100).toPrecision(4)}%`;
+}
+
 // Markdown table from a summary: medians with min..max, absolute range, and relative spread.
 export function formatReleaseMarkdown(summary: ReleaseSummary): string {
-  const fmt = (s: Spread) => {
-    const relative = s.relative === null ? "n/a" : `${(s.relative * 100).toFixed(1)}%`;
-    return `${s.median.toFixed(3)} [${s.min.toFixed(3)}..${s.max.toFixed(3)}] range ${s.range.toFixed(3)} relative ${relative}`;
-  };
-  const fmtClock = (s: Spread) => {
-    const value = (number: number) => (number === 0 ? "0" : number.toPrecision(4));
-    const relative = s.relative === null ? "n/a" : `${(s.relative * 100).toFixed(1)}%`;
-    return `${value(s.median)} [${value(s.min)}..${value(s.max)}] range ${value(s.range)} relative ${relative}`;
-  };
+  const fmt = (s: Spread) =>
+    `${formatMetric(s.median)} [${formatMetric(s.min)}..${formatMetric(s.max)}] range ${formatMetric(s.range)} relative ${formatRelative(s.relative)}`;
   const browser = summary.browserVersions.length === 0
     ? "n/a"
     : [...new Set(summary.browserVersions)].join(", ");
@@ -386,7 +393,7 @@ export function formatReleaseMarkdown(summary: ReleaseSummary): string {
     `browser: ${browser}`,
     `core gzip: ${core}`,
     `timer-pair overhead ms: ${fmt(summary.aggregate.timerOverheadMs)}`,
-    `clock resolution ms: ${fmtClock(summary.aggregate.clockResolutionMs)}`,
+    `clock resolution ms: ${fmt(summary.aggregate.clockResolutionMs)}`,
     "",
   ];
   const section = (title: string, cases: AggregateCase[]) => {

@@ -86,7 +86,7 @@ const summary = {
 const stem = smoke ? "smoke" : "baseline";
 const file = join(outDirectory, `${stem}.json`);
 await writeFile(file, `${JSON.stringify(summary, null, 2)}\n`);
-const markdown = `# ${stem}\n\n${formatReleaseMarkdown(summary.node)}\n\n${formatReleaseMarkdown(summary.browser)}\n`;
+const markdown = `# ${stem}\n\n${formatReleaseMarkdown(summary.node)}\n\n${formatReleaseMarkdown(summary.browser)}`;
 await writeFile(join(outDirectory, `${stem}.md`), markdown);
 await rm(scratch, { recursive: true, force: true });
 console.log(`bench release: wrote ${file} and ${stem}.md`);
