@@ -47,10 +47,9 @@ function randomId(): string {
 }
 
 export function createMeta(name: string, collections: readonly string[]): StoredMeta {
-  const sequences: Record<string, number> = {};
-  for (const collection of collections) {
-    sequences[collection] = 0;
-  }
+  const sequences: Record<string, number> = Object.fromEntries(
+    collections.map((collection) => [collection, 0] as const),
+  );
   return {
     formatVersion: FORMAT_VERSION,
     dbId: randomId(),
@@ -122,18 +121,19 @@ export function parseMeta(value: unknown, expectedName: string): StoredMeta {
   if (sequenceMap.size !== seenCollections.size) {
     throw new OfflineCorruptionError("Database sequence counters do not match collections");
   }
-  const sequences: Record<string, number> = {};
-  for (const collection of seenCollections) {
-    const sequence = sequenceMap.get(collection);
-    if (
-      typeof sequence !== "number" ||
-      !Number.isSafeInteger(sequence) ||
-      sequence < 0
-    ) {
-      throw new OfflineCorruptionError("Database sequence counter is invalid");
-    }
-    sequences[collection] = sequence;
-  }
+  const sequences: Record<string, number> = Object.fromEntries(
+    [...seenCollections].map((collection) => {
+      const sequence = sequenceMap.get(collection);
+      if (
+        typeof sequence !== "number" ||
+        !Number.isSafeInteger(sequence) ||
+        sequence < 0
+      ) {
+        throw new OfflineCorruptionError("Database sequence counter is invalid");
+      }
+      return [collection, sequence] as const;
+    }),
+  );
 
   const version = meta.get("version");
   if (typeof version !== "number" || !Number.isSafeInteger(version) || version < 0) {

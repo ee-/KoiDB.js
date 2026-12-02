@@ -615,6 +615,22 @@ async function main(): Promise<void> {
         expectNull(await call(page, "close", opened.handle));
       });
 
+      await check("sequence counters handle prototype-like collection names", async () => {
+        const name = "prototype-collections";
+        const created = expectCreated(
+          await call(page, "create", {
+            name,
+            collections: ["__proto__", "constructor"],
+          }),
+        );
+        // Reopening re-parses both counters; Playwright's serialization may drop
+        // an own "__proto__" key, so storage is verified through the open path.
+        expectNull(await call(page, "close", created.handle));
+        const opened = expectCreated(await call(page, "open", { name }));
+        assert.deepEqual(opened.info.collections, ["__proto__", "constructor"]);
+        expectNull(await call(page, "close", opened.handle));
+      });
+
       await check("create rejects an existing database without overwriting it", async () => {
         const before = expectMeta(await call(page, "readMeta", "main"));
         expectError(
