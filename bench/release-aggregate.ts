@@ -37,6 +37,7 @@ export interface ReleaseAggregate {
   readonly orderBackfill: AggregateCase[];
   readonly retained: AggregateCase[];
   readonly timerOverheadMs: Spread;
+  readonly clockResolutionMs: Spread;
 }
 
 export interface ReleaseSummary {
@@ -47,6 +48,7 @@ export interface ReleaseSummary {
   readonly coreBudgetBytes: number;
   readonly coreWithinBudget: boolean | undefined;
   readonly timerOverheadMs: number[];
+  readonly clockResolutionMs: number[];
   readonly aggregate: ReleaseAggregate;
   readonly raw: ReleaseRound[];
 }
@@ -163,7 +165,13 @@ export function validateRound(
     implementationKeys,
   );
   if (!result.meta.validation.ok) throw new Error(`${where}: validation failed`);
+  if (!Number.isInteger(result.meta.validation.checks) || result.meta.validation.checks <= 0) {
+    throw new Error(`${where}: validation checks must be a positive integer`);
+  }
   if (!Number.isFinite(result.meta.timerOverheadMs)) throw new Error(`${where}: timerOverheadMs is not finite`);
+  if (!Number.isFinite(result.meta.clockResolutionMs) || result.meta.clockResolutionMs < 0) {
+    throw new Error(`${where}: clockResolutionMs must be a finite non-negative number`);
+  }
   assertExactCases(
     where,
     "retained",
@@ -305,6 +313,7 @@ export function aggregateRelease(rounds: ReleaseRound[]): ReleaseAggregate {
     orderBackfill,
     retained,
     timerOverheadMs: spread(rounds.map((round) => round.result.meta.timerOverheadMs)),
+    clockResolutionMs: spread(rounds.map((round) => round.result.meta.clockResolutionMs)),
   };
 }
 
@@ -348,6 +357,7 @@ export function summarizeRelease(
     coreBudgetBytes: CORE_GZIP_BUDGET_BYTES,
     coreWithinBudget,
     timerOverheadMs: rounds.map((round) => round.result.meta.timerOverheadMs),
+    clockResolutionMs: rounds.map((round) => round.result.meta.clockResolutionMs),
     aggregate: aggregateRelease(rounds),
     raw: rounds,
   };
@@ -358,6 +368,11 @@ export function formatReleaseMarkdown(summary: ReleaseSummary): string {
   const fmt = (s: Spread) => {
     const relative = s.relative === null ? "n/a" : `${(s.relative * 100).toFixed(1)}%`;
     return `${s.median.toFixed(3)} [${s.min.toFixed(3)}..${s.max.toFixed(3)}] range ${s.range.toFixed(3)} relative ${relative}`;
+  };
+  const fmtClock = (s: Spread) => {
+    const value = (number: number) => (number === 0 ? "0" : number.toPrecision(4));
+    const relative = s.relative === null ? "n/a" : `${(s.relative * 100).toFixed(1)}%`;
+    return `${value(s.median)} [${value(s.min)}..${value(s.max)}] range ${value(s.range)} relative ${relative}`;
   };
   const browser = summary.browserVersions.length === 0
     ? "n/a"
@@ -371,6 +386,7 @@ export function formatReleaseMarkdown(summary: ReleaseSummary): string {
     `browser: ${browser}`,
     `core gzip: ${core}`,
     `timer-pair overhead ms: ${fmt(summary.aggregate.timerOverheadMs)}`,
+    `clock resolution ms: ${fmtClock(summary.aggregate.clockResolutionMs)}`,
     "",
   ];
   const section = (title: string, cases: AggregateCase[]) => {

@@ -35,6 +35,7 @@ if (runtime === "node") {
   const channel = process.env.KOIDB_RELEASE_BROWSER_CHANNEL ?? "chrome";
   const retainedRows = (scales ?? SCALES).map((config) => config.rows);
   const result = await runBrowserRound(scales, { channel, retainedRows, environment });
+  assertRetainedScales(result.retained);
   await writeFile(out, JSON.stringify(result));
 } else {
   throw new Error(`unknown runtime ${runtime}`);

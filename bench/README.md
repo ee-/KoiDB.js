@@ -59,6 +59,9 @@ and the report; it is not a failure. Commands are run from the repository root.
   throughput prebuilds 8 dataset-loaded fresh stores outside the timer and
   times one loop that inserts all 2,500 serial records into each (20,000
   inserts); the latency pass is one 2,500-insert store.
+- Clock resolution is the smallest positive delta across 10,000 consecutive
+  `performance.now()` pairs and is recorded as `clockResolutionMs`; 0 means the
+  runtime quantized every observed pair to 0 ms.
 - Timer-pair overhead is calibrated before timing (warmup plus empty
   `performance.now()` pairs, median) and recorded as `timerOverheadMs` in the
   JSON metadata.

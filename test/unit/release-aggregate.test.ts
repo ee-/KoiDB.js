@@ -44,6 +44,7 @@ function fakeRound(
       seed: BENCH_SEED,
       validation: { ok: true, checks: 1, method: "x" },
       timerOverheadMs: v / 10_000,
+      clockResolutionMs: v / 100_000,
       scales: CANONICAL_SCALES.map((config) => ({ ...config })),
     },
     pointWorkloads: CANONICAL_SCALES.flatMap((config) =>
@@ -146,6 +147,18 @@ test("release aggregator pins seed and canonical scales", () => {
   assert.throws(() => validateRound(wrongScale), /scales do not match/);
 });
 
+test("release aggregator rejects a round with zero validation checks", () => {
+  const round = fakeRound(1);
+  const result = {
+    ...round.result,
+    meta: {
+      ...round.result.meta,
+      validation: { ...round.result.meta.validation, checks: 0 },
+    },
+  };
+  assert.throws(() => validateRound({ ...round, result }), /validation checks must be a positive integer/);
+});
+
 test("missing retained scale is rejected", () => {
   assert.throws(
     () => validateRound(fakeRound(1, { retainedScales: [10_000] })),
@@ -173,6 +186,7 @@ test("aggregate medians, ranges, and spreads come from the per-round aggregates"
   assert.ok(retained);
   assert.equal(retained.metrics.retainedBytes?.median, 150);
   assert.equal(summary.aggregate.timerOverheadMs.median, 0.015);
+  assert.equal(summary.aggregate.clockResolutionMs.median, 0.0015);
   assert.deepEqual(summary.browserVersions, []);
 });
 
@@ -210,6 +224,7 @@ test("summary keeps raw rounds and flags the core budget", () => {
   assert.equal(summary.raw.length, 2);
   assert.equal(summary.coreWithinBudget, false);
   assert.deepEqual(summary.timerOverheadMs, [0.01, 0.02]);
+  assert.deepEqual(summary.clockResolutionMs, [0.001, 0.002]);
   assert.equal(median([3, 1, 2]), 2);
   assert.equal(median([4, 1, 2, 3]), 2.5);
 });
@@ -229,4 +244,5 @@ test("markdown emits core size, browser version, timer-pair overhead, point and 
   assert.match(markdown, /core gzip: 1000 B of 10240 B/);
   assert.match(markdown, /browser: n\/a/);
   assert.match(markdown, /timer-pair overhead ms:/);
+  assert.match(markdown, /clock resolution ms:/);
 });

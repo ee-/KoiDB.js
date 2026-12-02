@@ -29,7 +29,7 @@ KOIDB_RELEASE_SMOKE=1 npm run bench:release
 
 Overrides: `KOIDB_RELEASE_ROUNDS=<n>` sets rounds per runtime. Output is `bench/results/release/baseline.json`.
 
-Estimated full-run duration: not yet measured. Expect on the order of one to two hours (the committed 100k suite was a single run with three repetitions per point case; five rounds of Node plus five browser rounds multiply that). Measure during the quiet window and record it here.
+Estimated full-run duration: not yet measured. The reduced smoke (one round per runtime at 10k/20k rows) takes about 30 s on this host. The baseline uses 10k/100k rows, three repetitions, 8 prebuilt serial-insert stores, and five rounds per runtime; extrapolating from the smoke plus the suite's under-~10-minutes-per-runtime target, expect roughly one to two hours. Measure during the quiet window and record it here.
 
 ## Measurement definitions
 
@@ -39,8 +39,9 @@ Estimated full-run duration: not yet measured. Expect on the order of one to two
 - Throughput comes from separately timed operation loops.
 - Retained memory is measured per round after forced GC: Node `heapUsed` after `global.gc()`, browser `Runtime.getHeapUsage().usedSize` after CDP `HeapProfiler.collectGarbage`. The loaded Koi store stays reachable through a global across the GC read, then is released.
 - Gzip core size: the `koi` entry from `src/index.ts`, minified with esbuild and gzipped at level 9. Budget: 10,240 bytes, enforced by `bench/release.ts`. Optional comparison entries (LokiJS) are reported separately and are not budgeted.
+- Clock resolution: `clockResolutionMs` per round, the smallest positive delta observed across 10,000 consecutive `performance.now()` pairs. A value of 0 means every observed pair was quantized to 0 ms in that runtime.
 - Timer-pair overhead: `timerOverheadMs` per round, the calibrated empty `performance.now()` pair overhead (not a clock resolution measurement).
-- Between-round spread: min, max, and relative spread around the median across the five rounds.
+- Between-round spread: min, max, absolute range, and relative spread around the median across the five rounds.
 - Raw per-round results are kept in the summary JSON.
 
 ## Status
