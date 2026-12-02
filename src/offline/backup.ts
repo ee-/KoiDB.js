@@ -1,12 +1,18 @@
 import type { Key, Row } from "../types.js";
-import { isValidKey, snapshotRecord } from "../validate.js";
+import { isValidKey } from "../validate.js";
 import {
-  OfflineCapabilityError,
+  canonicalJson,
+  recordChecksum,
+  sha256Hex,
+} from "./checksum.js";
+import {
   OfflineCorruptionError,
   OfflineFormatTooNewError,
   toOfflineError,
 } from "./errors.js";
 import {
+  FORMAT_VERSION,
+  LEGACY_FORMAT_VERSION,
   META_KEY,
   META_STORE,
   RECORD_STORE,
@@ -18,11 +24,15 @@ import {
   type StoredMeta,
 } from "./store.js";
 
+export { canonicalJson } from "./checksum.js";
+
 export const BACKUP_FORMAT = "koidb-backup";
-export const BACKUP_FORMAT_VERSION = 1;
+export const BACKUP_FORMAT_VERSION = 2;
 export const BACKUP_CHECKSUM_ALGORITHM = "SHA-256";
 
 export interface BackupDatabase {
+  /** Present in v2 backups; absent in accepted legacy v1 backups. */
+  readonly formatVersion?: number;
   readonly dbId: string;
   readonly name: string;
   readonly collections: readonly string[];
@@ -36,6 +46,8 @@ export interface BackupRecord {
   readonly sequence: number;
   readonly id: Key;
   readonly value: Row;
+  /** Present in v2 backups; absent in accepted legacy v1 backups. */
+  readonly checksum?: string;
 }
 
 export interface BackupChecksum {
@@ -63,14 +75,6 @@ export interface RestoreBackupOptions {
   readonly name: string;
 }
 
-interface BackupContent {
-  readonly format: typeof BACKUP_FORMAT;
-  readonly formatVersion: typeof BACKUP_FORMAT_VERSION;
-  readonly exportedAt: string;
-  readonly database: BackupDatabase;
-  readonly records: readonly BackupRecord[];
-}
-
 export interface DatabaseSnapshot {
   readonly meta: StoredMeta;
   readonly records: readonly CommittedRecord[];
@@ -78,6 +82,8 @@ export interface DatabaseSnapshot {
 
 export interface ValidatedBackup extends DatabaseSnapshot {
   readonly exportedAt: string;
+  /** Source backup format. Restore always writes the current v2 format. */
+  readonly formatVersion: number;
 }
 
 const TOP_LEVEL_KEYS = [
@@ -88,7 +94,7 @@ const TOP_LEVEL_KEYS = [
   "records",
   "checksum",
 ] as const;
-const DATABASE_KEYS = [
+const LEGACY_DATABASE_KEYS = [
   "dbId",
   "name",
   "collections",
@@ -96,7 +102,9 @@ const DATABASE_KEYS = [
   "version",
   "createdAt",
 ] as const;
-const RECORD_KEYS = ["collection", "sequence", "id", "value"] as const;
+const DATABASE_KEYS = ["formatVersion", ...LEGACY_DATABASE_KEYS] as const;
+const LEGACY_RECORD_KEYS = ["collection", "sequence", "id", "value"] as const;
+const RECORD_KEYS = [...LEGACY_RECORD_KEYS, "checksum"] as const;
 const CHECKSUM_KEYS = ["algorithm", "value"] as const;
 const CHECKSUM_PATTERN = /^[0-9a-f]{64}$/;
 const ISO_TIMESTAMP_PATTERN =
@@ -166,58 +174,21 @@ function assertExactKeys(
   }
 }
 
-/**
- * Deterministic JSON with lexicographically sorted object keys. The backup
- * format never contains arrays with holes or non-JSON values.
- */
-export function canonicalJson(value: unknown): string {
-  if (value === null) return "null";
-  if (typeof value === "string") return JSON.stringify(value);
-  if (typeof value === "number") {
-    if (!Number.isFinite(value)) {
-      throw corruption("Backup contains a non-finite number");
-    }
-    // JSON cannot distinguish -0 from 0; checksum the serialized form so a
-    // backup stored as JSON text keeps verifying.
-    return JSON.stringify(value) as string;
-  }
-  if (typeof value === "boolean") return value ? "true" : "false";
-  if (Array.isArray(value)) {
-    return `[${value.map((entry) => canonicalJson(entry)).join(",")}]`;
-  }
-  if (typeof value === "object") {
-    const record = value as Record<string, unknown>;
-    const keys = Object.keys(record).sort();
-    return `{${keys
-      .map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`)
-      .join(",")}}`;
-  }
-  throw corruption("Backup contains a value that is not JSON");
-}
-
-async function sha256Hex(text: string): Promise<string> {
-  const cryptoValue: Crypto | undefined = globalThis.crypto;
-  const subtle = cryptoValue?.subtle;
-  if (subtle === undefined || typeof subtle.digest !== "function") {
-    throw new OfflineCapabilityError(
-      "SHA-256 backup checksums require Web Crypto (crypto.subtle)",
-    );
-  }
-  let digest: ArrayBuffer;
-  try {
-    digest = await subtle.digest("SHA-256", new TextEncoder().encode(text));
-  } catch (error) {
-    throw new OfflineCapabilityError(
-      "The browser could not compute the SHA-256 backup checksum",
-      { cause: error },
-    );
-  }
-  return [...new Uint8Array(digest)]
-    .map((byte) => byte.toString(16).padStart(2, "0"))
-    .join("");
-}
-
 function databaseContent(meta: StoredMeta): BackupDatabase {
+  return {
+    formatVersion: meta.formatVersion,
+    dbId: meta.dbId,
+    name: meta.name,
+    collections: [...meta.collections],
+    sequences: Object.fromEntries(
+      meta.collections.map((collection) => [collection, meta.sequences[collection]]),
+    ),
+    version: meta.version,
+    createdAt: meta.createdAt,
+  };
+}
+
+function legacyDatabaseContent(meta: StoredMeta): BackupDatabase {
   return {
     dbId: meta.dbId,
     name: meta.name,
@@ -239,16 +210,53 @@ function recordContent(record: CommittedRecord): BackupRecord {
   };
 }
 
-function backupContent(
+async function backupContent(
   meta: StoredMeta,
   records: readonly CommittedRecord[],
   exportedAt: string,
-): BackupContent {
+): Promise<{
+  format: typeof BACKUP_FORMAT;
+  formatVersion: typeof BACKUP_FORMAT_VERSION;
+  exportedAt: string;
+  database: BackupDatabase;
+  records: BackupRecord[];
+}> {
+  const values = await Promise.all(
+    records.map(async (record) => ({
+      ...recordContent(record),
+      checksum: await recordChecksum(
+        record.collection,
+        record.sequence,
+        record.id,
+        record.value,
+      ),
+    })),
+  );
   return {
     format: BACKUP_FORMAT,
     formatVersion: BACKUP_FORMAT_VERSION,
     exportedAt,
     database: databaseContent(meta),
+    records: values,
+  };
+}
+
+function legacyBackupContent(
+  meta: StoredMeta,
+  records: readonly CommittedRecord[],
+  exportedAt: string,
+): {
+  format: typeof BACKUP_FORMAT;
+  formatVersion: typeof LEGACY_FORMAT_VERSION;
+  exportedAt: string;
+  database: BackupDatabase;
+  records: BackupRecord[];
+} {
+  return {
+    format: BACKUP_FORMAT,
+    formatVersion: LEGACY_FORMAT_VERSION,
+    exportedAt,
+    database: legacyDatabaseContent(meta),
     records: records.map(recordContent),
   };
 }
@@ -271,23 +279,41 @@ export async function createBackup(
   meta: StoredMeta,
   records: readonly CommittedRecord[],
 ): Promise<OfflineBackup> {
+  if (meta.formatVersion !== FORMAT_VERSION) {
+    throw corruption("Only the current database format can be exported directly");
+  }
   assertVersionConsistency(meta, records);
   const exportedAt = new Date().toISOString();
-  const value = await sha256Hex(canonicalJson(backupContent(meta, records, exportedAt)));
+  const content = await backupContent(meta, records, exportedAt);
+  const value = await sha256Hex(canonicalJson(content));
   return {
-    ...backupContent(meta, records, exportedAt),
+    ...content,
     checksum: { algorithm: BACKUP_CHECKSUM_ALGORITHM, value },
   };
 }
 
-/**
- * Read metadata and records from one readonly IndexedDB transaction over both
- * stores. A commit writes both stores in one strict transaction, so this is one
- * committed point even while another commit is in flight.
- */
-export async function readDatabaseSnapshot(
+/** Serialize a legacy v1 database as a standard v1 backup for migration recovery. */
+export async function createLegacyBackup(
+  meta: StoredMeta,
+  records: readonly CommittedRecord[],
+): Promise<OfflineBackup> {
+  if (meta.formatVersion !== LEGACY_FORMAT_VERSION) {
+    throw corruption("Legacy backup requires a v1 database");
+  }
+  assertVersionConsistency(meta, records);
+  const exportedAt = new Date().toISOString();
+  const content = legacyBackupContent(meta, records, exportedAt);
+  const value = await sha256Hex(canonicalJson(content));
+  return {
+    ...content,
+    checksum: { algorithm: BACKUP_CHECKSUM_ALGORITHM, value },
+  };
+}
+
+async function readSnapshotVersion(
   db: IDBDatabase,
   expectedName: string,
+  formatVersion: number,
 ): Promise<DatabaseSnapshot> {
   if (!db.objectStoreNames.contains(META_STORE)) {
     throw corruption("Database metadata store is missing");
@@ -309,18 +335,39 @@ export async function readDatabaseSnapshot(
     if (rawMeta === undefined) {
       throw corruption("Database metadata is missing");
     }
-    const meta = parseMeta(rawMeta, expectedName);
-    const records = parseCommittedRecords(
+    const meta = parseMeta(rawMeta, expectedName, formatVersion);
+    const records = await parseCommittedRecords(
       keys,
       values,
       meta.collections,
       meta.sequences,
+      formatVersion,
     );
     return { meta, records };
   } catch (error) {
     done.catch(() => {});
     throw error;
   }
+}
+
+/**
+ * Read metadata and records from one readonly IndexedDB transaction over both
+ * stores. A commit writes both stores in one strict transaction, so this is one
+ * committed point even while another commit is in flight.
+ */
+export async function readDatabaseSnapshot(
+  db: IDBDatabase,
+  expectedName: string,
+): Promise<DatabaseSnapshot> {
+  return await readSnapshotVersion(db, expectedName, FORMAT_VERSION);
+}
+
+/** Read a validated legacy snapshot without modifying it. */
+export async function readLegacyDatabaseSnapshot(
+  db: IDBDatabase,
+  expectedName: string,
+): Promise<DatabaseSnapshot> {
+  return await readSnapshotVersion(db, expectedName, LEGACY_FORMAT_VERSION);
 }
 
 function parseBackupJson(value: string): unknown {
@@ -333,6 +380,7 @@ function parseBackupJson(value: string): unknown {
 
 /**
  * Validate and authenticate a complete backup before any database is created.
+ * Legacy v1 backups are accepted and are always restored as v2.
  * The checksum is checked last, after the whole structure is known to be sound.
  */
 export async function validateBackup(input: unknown): Promise<ValidatedBackup> {
@@ -356,9 +404,13 @@ export async function validateBackup(input: unknown): Promise<ValidatedBackup> {
       `Backup format version ${formatVersion} is newer than supported version ${BACKUP_FORMAT_VERSION}`,
     );
   }
-  if (formatVersion !== BACKUP_FORMAT_VERSION) {
+  if (
+    formatVersion !== LEGACY_FORMAT_VERSION &&
+    formatVersion !== BACKUP_FORMAT_VERSION
+  ) {
     throw corruption("Backup format version is not supported");
   }
+  const legacy = formatVersion === LEGACY_FORMAT_VERSION;
 
   const exportedAt = top.exportedAt;
   if (!isIsoTimestamp(exportedAt)) {
@@ -366,16 +418,23 @@ export async function validateBackup(input: unknown): Promise<ValidatedBackup> {
   }
 
   const databaseValue = plainObject(top.database, "Backup database");
-  assertExactKeys(databaseValue, DATABASE_KEYS, "Backup database");
+  assertExactKeys(
+    databaseValue,
+    legacy ? LEGACY_DATABASE_KEYS : DATABASE_KEYS,
+    "Backup database",
+  );
   if (typeof databaseValue.name !== "string" || databaseValue.name.length === 0) {
     throw corruption("Backup database name is missing");
   }
   if (!isIsoTimestamp(databaseValue.createdAt)) {
     throw corruption("Backup creation time is not a valid ISO-8601 timestamp");
   }
+  if (!legacy && databaseValue.formatVersion !== FORMAT_VERSION) {
+    throw corruption("Backup database format version is invalid");
+  }
   const meta = parseMeta(
     {
-      formatVersion,
+      formatVersion: legacy ? LEGACY_FORMAT_VERSION : FORMAT_VERSION,
       dbId: databaseValue.dbId,
       name: databaseValue.name,
       collections: databaseValue.collections,
@@ -384,6 +443,7 @@ export async function validateBackup(input: unknown): Promise<ValidatedBackup> {
       createdAt: databaseValue.createdAt,
     },
     databaseValue.name,
+    legacy ? LEGACY_FORMAT_VERSION : FORMAT_VERSION,
   );
 
   const recordValues = top.records;
@@ -397,11 +457,12 @@ export async function validateBackup(input: unknown): Promise<ValidatedBackup> {
 
   const keys: unknown[] = [];
   const values: unknown[] = [];
+  const normalizedRecords: BackupRecord[] = [];
   let group = -1;
   let previousSequence = -1;
   for (const entry of recordValues) {
     const record = plainObject(entry, "Backup record");
-    assertExactKeys(record, RECORD_KEYS, "Backup record");
+    assertExactKeys(record, legacy ? LEGACY_RECORD_KEYS : RECORD_KEYS, "Backup record");
     const collection = record.collection;
     if (typeof collection !== "string" || !collectionOrder.has(collection)) {
       throw corruption("Backup record collection is not listed in the database");
@@ -433,14 +494,36 @@ export async function validateBackup(input: unknown): Promise<ValidatedBackup> {
     previousSequence = sequence;
 
     keys.push([collection, sequence, id]);
-    values.push(record.value);
+    if (legacy) {
+      values.push(record.value);
+      normalizedRecords.push({
+        collection,
+        sequence,
+        id,
+        value: record.value as Row,
+      });
+    } else {
+      const checksum = record.checksum;
+      if (typeof checksum !== "string" || !CHECKSUM_PATTERN.test(checksum)) {
+        throw corruption("Backup record checksum is invalid");
+      }
+      values.push({ row: record.value, checksum });
+      normalizedRecords.push({
+        collection,
+        sequence,
+        id,
+        value: record.value as Row,
+        checksum,
+      });
+    }
   }
 
-  const records = parseCommittedRecords(
+  const records = await parseCommittedRecords(
     keys,
     values,
     meta.collections,
     meta.sequences,
+    formatVersion,
   );
   assertVersionConsistency(meta, records);
 
@@ -453,13 +536,27 @@ export async function validateBackup(input: unknown): Promise<ValidatedBackup> {
   if (typeof checksumValue !== "string" || !CHECKSUM_PATTERN.test(checksumValue)) {
     throw corruption("Backup checksum value is invalid");
   }
-  const content = backupContent(meta, records, exportedAt);
+  const content = legacy
+    ? {
+        format: BACKUP_FORMAT,
+        formatVersion: LEGACY_FORMAT_VERSION,
+        exportedAt,
+        database: legacyDatabaseContent(meta),
+        records: normalizedRecords,
+      }
+    : {
+        format: BACKUP_FORMAT,
+        formatVersion: BACKUP_FORMAT_VERSION,
+        exportedAt,
+        database: databaseContent(meta),
+        records: normalizedRecords,
+      };
   const actual = await sha256Hex(canonicalJson(content));
   if (actual !== checksumValue.toLowerCase()) {
     throw corruption("Backup checksum does not match its content");
   }
 
-  return { meta, records, exportedAt };
+  return { meta, records, exportedAt, formatVersion };
 }
 
 /**
@@ -472,6 +569,20 @@ export async function writeDatabaseSnapshot(
   meta: StoredMeta,
   records: readonly CommittedRecord[],
 ): Promise<void> {
+  if (meta.formatVersion !== FORMAT_VERSION) {
+    throw corruption("Only the current database format can be written");
+  }
+  const values = await Promise.all(
+    records.map(async (record) => ({
+      row: record.value,
+      checksum: await recordChecksum(
+        record.collection,
+        record.sequence,
+        record.id,
+        record.value,
+      ),
+    })),
+  );
   const transaction = db.transaction(
     [RECORD_STORE, META_STORE],
     "readwrite",
@@ -481,14 +592,15 @@ export async function writeDatabaseSnapshot(
   try {
     const recordStore = transaction.objectStore(RECORD_STORE);
     const metaStore = transaction.objectStore(META_STORE);
-    metaStore.put(meta, META_KEY);
-    for (const record of records) {
-      recordStore.put(record.value, [
+    for (let index = 0; index < records.length; index += 1) {
+      const record = records[index]!;
+      recordStore.put(values[index]!, [
         record.collection,
         record.sequence,
         record.id,
       ]);
     }
+    metaStore.put(meta, META_KEY);
     await done;
   } catch (error) {
     try {

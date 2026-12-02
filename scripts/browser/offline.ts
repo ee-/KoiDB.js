@@ -50,6 +50,7 @@ interface BackupView {
   readonly database: {
     readonly dbId: string;
     readonly name: string;
+    readonly formatVersion?: number;
     readonly collections: string[];
     readonly sequences: Record<string, number>;
     readonly version: number;
@@ -65,9 +66,29 @@ interface RunnerOptions {
   readonly label: string;
   readonly requireChrome: boolean;
   readonly faultOnly: boolean;
+  readonly upgradeOnly: boolean;
 }
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
+const fixtureDirectory = join(root, "test/fixtures/offline-v1");
+
+interface V1FixtureRecord {
+  readonly key: readonly [string, number, string | number];
+  readonly value: Record<string, unknown>;
+}
+
+interface V1Fixture {
+  readonly idbVersion: number;
+  readonly meta: Record<string, unknown>;
+  readonly records: readonly V1FixtureRecord[];
+}
+
+const v1Fixture = JSON.parse(
+  await readFile(join(fixtureDirectory, "rc1-db.json"), "utf8"),
+) as V1Fixture;
+const v1BackupFixture = JSON.parse(
+  await readFile(join(fixtureDirectory, "rc1-backup.json"), "utf8"),
+) as unknown;
 
 function parseChannelName(value: string): Channel {
   if (value === "chromium" || value === "chrome") return value;
@@ -88,6 +109,7 @@ function parseOptions(args: readonly string[]): RunnerOptions {
   let label: string | undefined;
   let requireChrome = process.env.KOIDB_REQUIRE_CHROME === "1";
   let faultOnly = false;
+  let upgradeOnly = false;
 
   for (let index = 0; index < args.length; index += 1) {
     const argument = args[index];
@@ -110,6 +132,8 @@ function parseOptions(args: readonly string[]): RunnerOptions {
       requireChrome = true;
     } else if (argument === "--fault-only") {
       faultOnly = true;
+    } else if (argument === "--upgrade-only") {
+      upgradeOnly = true;
     }
   }
 
@@ -119,6 +143,7 @@ function parseOptions(args: readonly string[]): RunnerOptions {
     label: label ?? (channel === "chrome" ? "Chrome Stable" : "Chromium"),
     requireChrome,
     faultOnly,
+    upgradeOnly,
   };
 }
 
@@ -148,6 +173,10 @@ async function buildHarness(output: string, entryPoint: string): Promise<void> {
   await writeFile(
     join(output, "index.html"),
     '<!doctype html><html><body><script type="module" src="/bundle.js"></script></body></html>',
+  );
+  await writeFile(
+    join(output, "v1-client.js"),
+    await readFile(join(root, "test/fixtures/offline-v1/v1-client.iife.js")),
   );
 }
 
@@ -469,6 +498,7 @@ function parseSupport(value: unknown): {
   persistApi: boolean;
   persisted: boolean | null;
   strictDurability: boolean;
+  checksum: boolean;
 } {
   if (!isRecord(value)) throw new Error("Malformed support probe");
   const indexedDB = value.indexedDB;
@@ -476,16 +506,18 @@ function parseSupport(value: unknown): {
   const persistApi = value.persistApi;
   const persisted = value.persisted;
   const strictDurability = value.strictDurability;
+  const checksum = value.checksum;
   if (
     typeof indexedDB !== "boolean" ||
     typeof locks !== "boolean" ||
     typeof persistApi !== "boolean" ||
     !(persisted === null || typeof persisted === "boolean") ||
-    typeof strictDurability !== "boolean"
+    typeof strictDurability !== "boolean" ||
+    typeof checksum !== "boolean"
   ) {
     throw new Error("Malformed support probe");
   }
-  return { indexedDB, locks, persistApi, persisted, strictDurability };
+  return { indexedDB, locks, persistApi, persisted, strictDurability, checksum };
 }
 
 function expectMeta(result: unknown): Record<string, unknown> {
@@ -767,7 +799,7 @@ function parseBackup(value: unknown): BackupView {
   if (
     format !== "koidb-backup" ||
     typeof formatVersion !== "number" ||
-    formatVersion !== 1 ||
+    (formatVersion !== 1 && formatVersion !== 2) ||
     typeof exportedAt !== "string" ||
     exportedAt.length === 0 ||
     !isRecord(database) ||
@@ -781,6 +813,7 @@ function parseBackup(value: unknown): BackupView {
   const sequences = database.sequences;
   const version = database.version;
   const createdAt = database.createdAt;
+  const databaseFormatVersion = database.formatVersion;
   if (
     typeof dbId !== "string" ||
     dbId.length === 0 ||
@@ -791,7 +824,8 @@ function parseBackup(value: unknown): BackupView {
     typeof version !== "number" ||
     !Number.isSafeInteger(version) ||
     version < 0 ||
-    typeof createdAt !== "string"
+    typeof createdAt !== "string" ||
+    (formatVersion === 2 && databaseFormatVersion !== 2)
   ) {
     throw new Error("Malformed backup database");
   }
@@ -822,6 +856,9 @@ function parseBackup(value: unknown): BackupView {
     database: {
       dbId,
       name,
+      ...(typeof databaseFormatVersion === "number"
+        ? { formatVersion: databaseFormatVersion }
+        : {}),
       collections: collections.filter(
         (collection): collection is string => typeof collection === "string",
       ),
@@ -898,9 +935,11 @@ const failures: string[] = [];
 let checks = 0;
 let faultSelection: FaultSelection | null = null;
 let faultOnly = false;
+let upgradeOnly = false;
 
 async function check(name: string, run: () => Promise<void>): Promise<void> {
   if (faultOnly && !name.startsWith("[fault]")) return;
+  if (upgradeOnly && !name.startsWith("upgrade:")) return;
   checks += 1;
   if (process.env.KOIDB_DEBUG_OFFLINE === "1") {
     console.log(`offline-debug: start ${name}`);
@@ -1469,7 +1508,7 @@ async function inspectFaultPersistence(
 ): Promise<"old" | "new"> {
   const meta = expectMeta(await call(page, "readMeta", name));
   trace.add("persisted-meta", traceMeta(meta, dbId));
-  assert.equal(meta.formatVersion, 1, "persisted format version changed");
+  assert.equal(meta.formatVersion, 2, "persisted format version changed");
   assert.equal(meta.dbId, dbId, "persisted database identity changed");
   assert.equal(meta.name, name, "persisted database name changed");
   assert.deepEqual(
@@ -2105,7 +2144,7 @@ async function runFaultScenario(
         expectedErrorClass = "OfflineFormatTooNewError";
         const meta = fixtureMeta(name, [...FAULT_COLLECTIONS]);
         expectedMeta = meta;
-        expectNull(await call(page, "seedMeta", { name, meta, version: 2 }));
+        expectNull(await call(page, "seedMeta", { name, meta, version: 3 }));
       }
       trace.add("corrupt-fixture-seeded", { fixture: scenario.fixture });
       expectError(
@@ -2217,8 +2256,127 @@ async function runFaultSuite(environment: {
   }
 }
 
+async function seedV1Fixture(
+  page: Page,
+  name: string,
+  fixture: V1Fixture,
+): Promise<void> {
+  const meta = { ...fixture.meta, name };
+  expectNull(await call(page, "seedMeta", { name, meta }));
+  expectNull(
+    await call(page, "seedRecords", {
+      name,
+      records: fixture.records.map((record) => ({
+        collection: record.key[0],
+        sequence: record.key[1],
+        id: record.key[2],
+        value: record.value,
+      })),
+    }),
+  );
+}
+
+function fixtureRows(fixture: V1Fixture): Array<{ id: unknown; value: Record<string, unknown> }> {
+  return fixture.records.map((record) => ({
+    id: record.key[2],
+    value: record.value,
+  }));
+}
+
+function expectedFixtureRecords(): unknown[] {
+  return v1Fixture.records.map((record) => [
+    record.key[0],
+    record.key[1],
+    record.key[2],
+    record.value,
+  ]);
+}
+
+function actualFixtureRecords(records: readonly OfflineLoadedRecord[]): unknown[] {
+  return records.map((record) => [
+    record.collection,
+    record.sequence,
+    record.id,
+    record.value,
+  ]);
+}
+
+async function assertV1FixtureState(page: Page, name: string): Promise<void> {
+  const meta = expectMeta(await call(page, "readMeta", name));
+  assert.equal(meta.formatVersion, 1, "failed migration changed the source format");
+  assert.equal(meta.version, 2, "failed migration changed the source version");
+  assert.equal(meta.dbId, v1Fixture.meta.dbId, "failed migration changed the source dbId");
+  assert.equal(
+    meta.createdAt,
+    v1Fixture.meta.createdAt,
+    "failed migration changed the source createdAt",
+  );
+  assert.deepEqual(meta.collections, v1Fixture.meta.collections);
+  assert.deepEqual(meta.sequences, v1Fixture.meta.sequences);
+  const loaded = parseLoadedRecords(
+    expectOk(
+      await call(page, "loadRecords", {
+        name,
+        collections: parseStringArray(meta.collections),
+        sequences: parseSequences(meta.sequences),
+        formatVersion: 1,
+      }),
+    ),
+  );
+  assert.deepEqual(actualFixtureRecords(loaded), expectedFixtureRecords());
+}
+
+async function recoverFixtureAndCompare(page: Page, name: string): Promise<void> {
+  const recovery = expectOk(await call(page, "recovery", name));
+  assert.ok(isRecord(recovery), "migration recovery backup is missing");
+  assert.equal(recovery.formatVersion, 1);
+  const target = `${name}-recovered`;
+  const restored = expectCreated(
+    await call(page, "restore", { backup: recovery, name: target }),
+  );
+  assert.equal(restored.info.formatVersion, 2);
+  assert.equal(restored.info.version, 2);
+  assert.equal(restored.info.dbId, v1Fixture.meta.dbId);
+  assert.deepEqual(restored.info.collections, ["orders", "stock"]);
+  const targetMeta = expectMeta(await call(page, "readMeta", target));
+  assert.equal(targetMeta.formatVersion, 2);
+  assert.equal(targetMeta.version, 2);
+  assert.equal(targetMeta.dbId, v1Fixture.meta.dbId);
+  assert.equal(targetMeta.createdAt, v1Fixture.meta.createdAt);
+  assert.deepEqual(targetMeta.collections, v1Fixture.meta.collections);
+  assert.deepEqual(targetMeta.sequences, v1Fixture.meta.sequences);
+  const loaded = parseLoadedRecords(
+    expectOk(
+      await call(page, "loadRecords", {
+        name: target,
+        collections: parseStringArray(targetMeta.collections),
+        sequences: parseSequences(targetMeta.sequences),
+        formatVersion: 2,
+      }),
+    ),
+  );
+  assert.deepEqual(actualFixtureRecords(loaded), expectedFixtureRecords());
+  const targetBackup = parseBackup(
+    expectOk(await call(page, "exportBackup", restored.handle)),
+  );
+  assert.equal(targetBackup.formatVersion, 2);
+  assert.equal(targetBackup.database.formatVersion, 2);
+  assert.equal(targetBackup.database.dbId, v1Fixture.meta.dbId);
+  assert.equal(targetBackup.database.createdAt, v1Fixture.meta.createdAt);
+  assert.equal(targetBackup.database.version, 2);
+  assert.deepEqual(targetBackup.database.sequences, v1Fixture.meta.sequences);
+  assert.deepEqual(
+    targetBackup.records.map((record) => [record.collection, record.sequence, record.id, record.value]),
+    expectedFixtureRecords(),
+  );
+  expectNull(await call(page, "close", restored.handle));
+  expectNull(await call(page, "clearRecovery", name));
+  assert.equal(expectOk(await call(page, "recovery", name)), null);
+}
+
 async function main(): Promise<void> {
   const options = parseOptions(process.argv.slice(2));
+  upgradeOnly = options.upgradeOnly;
   faultSelection = parseFaultSelection(process.env.KOIDB_FAULT_SEED);
   faultOnly = options.faultOnly || faultSelection !== null;
   if (
@@ -2314,6 +2472,7 @@ async function main(): Promise<void> {
       assert.equal(freshSupport.locks, true);
       assert.equal(freshSupport.persistApi, true);
       assert.equal(freshSupport.strictDurability, true);
+      assert.equal(freshSupport.checksum, true);
       assert.equal(typeof freshSupport.persisted, "boolean");
       assert.equal(seededSupport.strictDurability, true);
       assert.equal(grant.granted, true, "seeded profile did not grant persistent storage");
@@ -2321,6 +2480,7 @@ async function main(): Promise<void> {
       assert.equal(grantedSupport.persisted, true);
 
       let mainDbId = "";
+      let v2BackupForDowngrade: unknown;
       let backupSourceHandle = 0;
       let backupJson = "";
       let backupView: BackupView | undefined;
@@ -2334,13 +2494,13 @@ async function main(): Promise<void> {
         );
         mainDbId = created.info.dbId;
         assert.equal(created.info.name, "main");
-        assert.equal(created.info.formatVersion, 1);
+        assert.equal(created.info.formatVersion, 2);
         assert.equal(created.info.version, 0);
         assert.deepEqual(created.info.collections, ["orders", "inventory"]);
         assert.ok(created.info.dbId.length > 0);
 
         const meta = expectMeta(await call(page, "readMeta", "main"));
-        assert.equal(meta.formatVersion, 1);
+        assert.equal(meta.formatVersion, 2);
         assert.equal(meta.dbId, mainDbId);
         assert.equal(meta.name, "main");
         assert.equal(meta.version, 0);
@@ -2352,7 +2512,7 @@ async function main(): Promise<void> {
 
         const opened = expectCreated(await call(page, "open", { name: "main" }));
         assert.equal(opened.info.dbId, mainDbId);
-        assert.equal(opened.info.formatVersion, 1);
+        assert.equal(opened.info.formatVersion, 2);
         assert.deepEqual(opened.info.collections, ["orders", "inventory"]);
         assert.equal(opened.info.version, 0);
         expectNull(await call(page, "close", opened.handle));
@@ -2383,7 +2543,7 @@ async function main(): Promise<void> {
         );
         const after = expectMeta(await call(page, "readMeta", "main"));
         assert.equal(after.dbId, before.dbId);
-        assert.equal(after.formatVersion, 1);
+        assert.equal(after.formatVersion, 2);
       });
 
       await check("open reports a missing database without creating it", async () => {
@@ -2424,6 +2584,7 @@ async function main(): Promise<void> {
               name,
               collections: ["orders", "inventory"],
               sequences: { orders: 10, inventory: 10 },
+              formatVersion: 1,
             }),
           ),
         );
@@ -2507,7 +2668,7 @@ async function main(): Promise<void> {
           await call(page, "seedMeta", {
             name: schemaName,
             meta: fixtureMeta(schemaName, ["orders"]),
-            version: 2,
+            version: 3,
           }),
         );
         expectError(
@@ -2602,6 +2763,7 @@ async function main(): Promise<void> {
             name: beyondCounter,
             collections: ["orders"],
             sequences: { orders: 1 },
+            formatVersion: 1,
           }),
           "corruption",
           "OfflineCorruptionError",
@@ -4697,9 +4859,8 @@ async function main(): Promise<void> {
         assert.equal(finalMeta.version, 8);
         expectNull(await call(page, "removeCompletionProbe"));
 
-        const finalBackup = parseBackup(
-          expectOk(await call(page, "exportBackup", handle)),
-        );
+        const rawFinalBackup = expectOk(await call(page, "exportBackup", handle));
+        const finalBackup = parseBackup(rawFinalBackup);
         assert.equal(finalBackup.database.version, 8);
         assert.deepEqual(finalBackup.records, finalRecords);
         assert.deepEqual(
@@ -4707,7 +4868,7 @@ async function main(): Promise<void> {
           ["o1", "o2", "o3", 7, "7", "o-block", "o-late", "s2", "s3", "s1", "s-block", "s-late"],
         );
         backupView = finalBackup;
-        backupJson = JSON.stringify(finalBackup);
+        backupJson = JSON.stringify(rawFinalBackup);
       });
 
       await check("fresh-profile restore matches the source under a different and original name", async () => {
@@ -4782,7 +4943,7 @@ async function main(): Promise<void> {
           expectNull(await call(restoredPage, "removeCompletionProbe"));
 
           assert.equal(restored.info.name, restoredName);
-          assert.equal(restored.info.formatVersion, 1);
+          assert.equal(restored.info.formatVersion, 2);
           assert.equal(restored.info.dbId, backupView.database.dbId);
           assert.equal(restored.info.version, backupView.database.version);
           assert.deepEqual(restored.info.collections, backupView.database.collections);
@@ -4884,7 +5045,7 @@ async function main(): Promise<void> {
           );
           restoredHandle = sameName.handle;
           assert.equal(sameName.info.name, "backup-source");
-          assert.equal(sameName.info.formatVersion, 1);
+          assert.equal(sameName.info.formatVersion, 2);
           assert.equal(sameName.info.dbId, sourceMeta.dbId);
           assert.equal(sameName.info.version, sourceMeta.version);
           assert.deepEqual(sameName.info.collections, sourceMeta.collections);
@@ -5071,7 +5232,7 @@ async function main(): Promise<void> {
 
         const tooNew = JSON.parse(backupJson) as unknown;
         if (!isRecord(tooNew)) throw new Error("backup is malformed");
-        tooNew.formatVersion = 2;
+        tooNew.formatVersion = 3;
         await expectRestoreFailure(
           tooNew,
           "restore-version-new",
@@ -5170,7 +5331,7 @@ async function main(): Promise<void> {
 
           const tooNew = JSON.parse(backupJson) as unknown;
           if (!isRecord(tooNew)) throw new Error("backup is malformed");
-          tooNew.formatVersion = 2;
+          tooNew.formatVersion = 3;
 
           const badTimestamp = JSON.parse(backupJson) as unknown;
           if (!isRecord(badTimestamp)) throw new Error("backup is malformed");
@@ -6556,6 +6717,627 @@ async function main(): Promise<void> {
         expectNull(await call(page, "close", handle));
       });
 
+      await check("upgrade: opens, verifies, and migrates the real rc.1 v1 fixture", async () => {
+        const name = "rc1-upgrade";
+        await seedV1Fixture(page, name, v1Fixture);
+        const opened = expectCreated(await call(page, "open", { name }));
+        assert.equal(opened.info.formatVersion, 2);
+        assert.equal(opened.info.version, 2);
+        assert.equal(opened.info.dbId, v1Fixture.meta.dbId);
+        assert.deepEqual(opened.info.collections, ["orders", "stock"]);
+
+        const orders = expectArray(
+          expectOk(
+            await callArgs(page, "query", [
+              opened.handle,
+              { collection: "orders", orderBy: "amount", direction: "asc" },
+            ]),
+          ),
+        );
+        assert.deepEqual(idsOf(orders), ["o-2", "o-3", "o-1"]);
+        const ordersById = new Map(
+          v1Fixture.records
+            .filter((record) => record.key[0] === "orders")
+            .map((record) => [record.key[2], record.value]),
+        );
+        assert.deepEqual(
+          orders,
+          ["o-2", "o-3", "o-1"].map((id) => ordersById.get(id)),
+        );
+        const stock = expectArray(
+          expectOk(
+            await callArgs(page, "query", [opened.handle, { collection: "stock" }]),
+          ),
+        );
+        assert.deepEqual(stock, v1Fixture.records
+          .filter((record) => record.key[0] === "stock")
+          .map((record) => record.value));
+
+        const subscription = expectSubscriptionCreated(
+          await callArgs(page, "subscribe", [
+            opened.handle,
+            { collection: "orders", orderBy: "amount", direction: "asc" },
+          ]),
+        );
+        assert.deepEqual(idsOf(subscription.initial), ["o-2", "o-3", "o-1"]);
+        expectNull(await call(page, "unsubscribe", subscription.id));
+
+        const backup = parseBackup(
+          expectOk(await call(page, "exportBackup", opened.handle)),
+        );
+        assert.equal(backup.formatVersion, 2);
+        assert.equal(backup.database.formatVersion, 2);
+        assert.equal(backup.database.version, 2);
+        assert.equal(backup.database.dbId, v1Fixture.meta.dbId);
+        assert.deepEqual(backup.database.sequences, { orders: 3, stock: 1 });
+        assert.deepEqual(
+          backup.records.map((record) => [record.collection, record.sequence, record.id, record.value]),
+          v1Fixture.records.map((record) => [record.key[0], record.key[1], record.key[2], record.value]),
+        );
+
+        const loaded = parseLoadedRecords(
+          expectOk(
+            await call(page, "loadRecords", {
+              name,
+              collections: ["orders", "stock"],
+              sequences: { orders: 3, stock: 1 },
+              formatVersion: 2,
+            }),
+          ),
+        );
+        assert.deepEqual(
+          loaded.map((record) => [record.collection, record.sequence, record.id, record.value]),
+          v1Fixture.records.map((record) => [record.key[0], record.key[1], record.key[2], record.value]),
+        );
+        const firstKey = v1Fixture.records[0]!.key;
+        const raw = expectOk(
+          await call(page, "readRawRecord", {
+            name,
+            key: [firstKey[0], firstKey[1], firstKey[2]],
+          }),
+        );
+        assert.ok(isRecord(raw), "v2 record is not an envelope");
+        assert.deepEqual(raw.row, v1Fixture.records[0]!.value);
+        assert.equal(typeof raw.checksum, "string");
+        assert.match(String(raw.checksum), /^[0-9a-f]{64}$/);
+        assert.equal(expectOk(await call(page, "recovery", name)), null);
+        v2BackupForDowngrade = expectOk(await call(page, "exportBackup", opened.handle));
+        expectNull(await call(page, "close", opened.handle));
+
+        const reopened = expectCreated(await call(page, "open", { name }));
+        assert.equal(reopened.info.formatVersion, 2);
+        assert.equal(reopened.info.version, 2);
+        assert.deepEqual(
+          idsOf(
+            expectArray(
+              expectOk(
+                await callArgs(page, "query", [
+                  reopened.handle,
+                  { collection: "orders", orderBy: "amount", direction: "asc" },
+                ]),
+              ),
+            ),
+          ),
+          ["o-2", "o-3", "o-1"],
+        );
+        const reopenedSubscription = expectSubscriptionCreated(
+          await callArgs(page, "subscribe", [
+            reopened.handle,
+            { collection: "orders" },
+          ]),
+        );
+        assert.deepEqual(
+          idsOf(reopenedSubscription.initial),
+          ["o-1", "o-2", "o-3"],
+        );
+        expectNull(await call(page, "unsubscribe", reopenedSubscription.id));
+        expectNull(await call(page, "close", reopened.handle));
+      });
+
+      await check("upgrade: restores the rc.1 v1 backup as a verified v2 database", async () => {
+        const restored = expectCreated(
+          await call(page, "restore", {
+            backup: v1BackupFixture,
+            name: "rc1-backup-restored",
+          }),
+        );
+        assert.equal(restored.info.formatVersion, 2);
+        assert.equal(restored.info.version, 2);
+        assert.equal(restored.info.dbId, v1Fixture.meta.dbId);
+        const loaded = parseLoadedRecords(
+          expectOk(
+            await call(page, "loadRecords", {
+              name: "rc1-backup-restored",
+              collections: ["orders", "stock"],
+              sequences: { orders: 3, stock: 1 },
+              formatVersion: 2,
+            }),
+          ),
+        );
+        assert.deepEqual(
+          loaded.map((record) => [record.collection, record.sequence, record.id, record.value]),
+          v1Fixture.records.map((record) => [record.key[0], record.key[1], record.key[2], record.value]),
+        );
+        const backup = parseBackup(
+          expectOk(await call(page, "exportBackup", restored.handle)),
+        );
+        assert.equal(backup.formatVersion, 2);
+        assert.deepEqual(backup.database.sequences, { orders: 3, stock: 1 });
+        assert.equal(backup.database.version, 2);
+        expectNull(await call(page, "close", restored.handle));
+      });
+
+      await check("upgrade: real v1 client refuses v2 formats without overwriting", async () => {
+        const v2Name = "rc1-v2-create";
+        const created = expectCreated(
+          await call(page, "create", {
+            name: v2Name,
+            collections: ["orders", "stock"],
+          }),
+        );
+        expectStrictBatch(
+          await callArgs(page, "batch", [
+            created.handle,
+            [
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "v2-order", status: "open", amount: 1 },
+              },
+              {
+                kind: "insert",
+                collection: "stock",
+                record: { id: "v2-stock", quantity: 9 },
+              },
+            ],
+          ]),
+        );
+        expectNull(await call(page, "close", created.handle));
+
+        const oldPage = await openPage(activeContext, server.url);
+        try {
+          await oldPage.addScriptTag({ url: `${new URL("v1-client.js", server.url).href}` });
+          await oldPage.waitForFunction(() => Reflect.get(window, "KoidbV1") !== undefined);
+          const oldResult = await oldPage.evaluate(async (databaseName) => {
+            const api = Reflect.get(window, "KoidbV1") as {
+              openOfflineDb(options: { name: string }): Promise<unknown>;
+            };
+            try {
+              await api.openOfflineDb({ name: databaseName });
+              return { opened: true, name: "", code: "", message: "" };
+            } catch (error) {
+              const value = error as { name?: unknown; code?: unknown; message?: unknown };
+              return {
+                opened: false,
+                name: typeof value.name === "string" ? value.name : "",
+                code: typeof value.code === "string" ? value.code : "",
+                message: typeof value.message === "string" ? value.message : "",
+              };
+            }
+          }, v2Name);
+          assert.equal(oldResult.opened, false);
+          assert.equal(oldResult.code, "format_too_new");
+          assert.equal(oldResult.name, "OfflineFormatTooNewError");
+
+          assert.ok(v2BackupForDowngrade !== undefined, "v2 backup was not captured");
+          const oldBackupResult = await oldPage.evaluate(async (backup) => {
+            const api = Reflect.get(window, "KoidbV1") as {
+              restoreBackup(
+                input: unknown,
+                options: { name: string },
+              ): Promise<unknown>;
+            };
+            try {
+              await api.restoreBackup(backup, { name: "old-client-v2-backup" });
+              return { restored: true, name: "", code: "" };
+            } catch (error) {
+              const value = error as { name?: unknown; code?: unknown };
+              return {
+                restored: false,
+                name: typeof value.name === "string" ? value.name : "",
+                code: typeof value.code === "string" ? value.code : "",
+              };
+            }
+          }, v2BackupForDowngrade);
+          assert.equal(oldBackupResult.restored, false);
+          assert.equal(oldBackupResult.code, "format_too_new");
+          assert.equal(oldBackupResult.name, "OfflineFormatTooNewError");
+        } finally {
+          await oldPage.close().catch(() => {});
+        }
+
+        const reopened = expectCreated(await call(page, "open", { name: v2Name }));
+        assert.equal(reopened.info.formatVersion, 2);
+        assert.equal(reopened.info.version, 1);
+        assert.deepEqual(
+          expectOk(await callArgs(page, "read", [reopened.handle, "orders", "v2-order"])),
+          { id: "v2-order", status: "open", amount: 1 },
+        );
+        expectNull(await call(page, "close", reopened.handle));
+
+        const oldPage2 = await openPage(activeContext, server.url);
+        try {
+          await oldPage2.addScriptTag({ url: `${new URL("v1-client.js", server.url).href}` });
+          await oldPage2.waitForFunction(() => Reflect.get(window, "KoidbV1") !== undefined);
+          const oldResult = await oldPage2.evaluate(async (databaseName) => {
+            const api = Reflect.get(window, "KoidbV1") as {
+              openOfflineDb(options: { name: string }): Promise<unknown>;
+            };
+            try {
+              await api.openOfflineDb({ name: databaseName });
+              return { opened: true, name: "", code: "" };
+            } catch (error) {
+              const value = error as { name?: unknown; code?: unknown };
+              return {
+                opened: false,
+                name: typeof value.name === "string" ? value.name : "",
+                code: typeof value.code === "string" ? value.code : "",
+              };
+            }
+          }, "rc1-upgrade");
+          assert.equal(oldResult.opened, false);
+          assert.equal(oldResult.code, "format_too_new");
+          assert.equal(oldResult.name, "OfflineFormatTooNewError");
+        } finally {
+          await oldPage2.close().catch(() => {});
+        }
+      });
+
+      await check("upgrade: recovery-open failure keeps v1 and retries cleanly", async () => {
+        const name = "rc1-before-copy";
+        await seedV1Fixture(page, name, v1Fixture);
+        expectNull(await callArgs(page, "setRecoveryFailure", ["open"]));
+        expectError(
+          await call(page, "open", { name }),
+          "quota",
+          "OfflineQuotaError",
+        );
+        await assertV1FixtureState(page, name);
+        assert.equal(expectOk(await call(page, "recovery", name)), null);
+        expectNull(await callArgs(page, "setRecoveryFailure", ["none"]));
+        const migrated = expectCreated(await call(page, "open", { name }));
+        assert.equal(migrated.info.formatVersion, 2);
+        assert.equal(migrated.info.version, 2);
+        assert.equal(expectOk(await call(page, "recovery", name)), null);
+        expectNull(await call(page, "close", migrated.handle));
+      });
+
+      await check("upgrade: recovery-write failure keeps v1 and retries cleanly", async () => {
+        const name = "rc1-during-copy";
+        await seedV1Fixture(page, name, v1Fixture);
+        expectNull(await callArgs(page, "setRecoveryFailure", ["write"]));
+        expectError(
+          await call(page, "open", { name }),
+          "quota",
+          "OfflineQuotaError",
+        );
+        await assertV1FixtureState(page, name);
+        assert.equal(expectOk(await call(page, "recovery", name)), null);
+        expectNull(await callArgs(page, "setRecoveryFailure", ["none"]));
+        const migrated = expectCreated(await call(page, "open", { name }));
+        assert.equal(migrated.info.formatVersion, 2);
+        assert.equal(expectOk(await call(page, "recovery", name)), null);
+        expectNull(await call(page, "close", migrated.handle));
+      });
+
+      await check("upgrade: quota before meta write leaves a restorable copy", async () => {
+        const name = "rc1-quota";
+        await seedV1Fixture(page, name, v1Fixture);
+        expectNull(await callArgs(page, "installCommitFailureInjection", []));
+        expectNull(await callArgs(page, "setCommitFailureMode", ["quota"]));
+        expectError(
+          await call(page, "open", { name }),
+          "quota",
+          "OfflineQuotaError",
+        );
+        expectNull(await callArgs(page, "setCommitFailureMode", ["none"]));
+        expectNull(await callArgs(page, "removeCommitFailureInjection", []));
+        await assertV1FixtureState(page, name);
+        await recoverFixtureAndCompare(page, name);
+        const migrated = expectCreated(await call(page, "open", { name }));
+        assert.equal(migrated.info.formatVersion, 2);
+        assert.equal(expectOk(await call(page, "recovery", name)), null);
+        expectNull(await call(page, "close", migrated.handle));
+      });
+
+      await check("upgrade: abort after meta write keeps a restorable copy", async () => {
+        const name = "rc1-after-meta";
+        await seedV1Fixture(page, name, v1Fixture);
+        expectNull(await callArgs(page, "installCommitFailureInjection", []));
+        expectNull(
+          await callArgs(page, "setCommitFailureMode", ["abort-after-meta"]),
+        );
+        expectError(
+          await call(page, "open", { name }),
+          "corruption",
+          "OfflineCorruptionError",
+        );
+        expectNull(await callArgs(page, "setCommitFailureMode", ["none"]));
+        expectNull(await callArgs(page, "removeCommitFailureInjection", []));
+        await assertV1FixtureState(page, name);
+        await recoverFixtureAndCompare(page, name);
+        const migrated = expectCreated(await call(page, "open", { name }));
+        assert.equal(migrated.info.formatVersion, 2);
+        expectNull(await call(page, "close", migrated.handle));
+      });
+
+      await check("upgrade: cleanup failure leaves v2 committed and recovery removable", async () => {
+        const name = "rc1-before-cleanup";
+        await seedV1Fixture(page, name, v1Fixture);
+        expectNull(await callArgs(page, "setRecoveryFailure", ["cleanup"]));
+        const migrated = expectCreated(await call(page, "open", { name }));
+        assert.equal(migrated.info.formatVersion, 2);
+        assert.equal(migrated.info.version, 2);
+        const recovery = expectOk(await call(page, "recovery", name));
+        assert.ok(isRecord(recovery), "cleanup failure discarded the recovery copy");
+        expectNull(await call(page, "close", migrated.handle));
+        expectNull(await callArgs(page, "setRecoveryFailure", ["none"]));
+        const reopened = expectCreated(await call(page, "open", { name }));
+        assert.equal(reopened.info.formatVersion, 2);
+        assert.equal(expectOk(await call(page, "recovery", name)), null);
+        expectNull(await call(page, "close", reopened.handle));
+      });
+
+      await check("upgrade: page interruption before meta write retains recovery", async () => {
+        const name = "rc1-interrupt-before-meta";
+        await seedV1Fixture(page, name, v1Fixture);
+        const migrationPage = await openPage(activeContext, server.url);
+        try {
+          expectNull(
+            await callArgs(migrationPage, "installFaultBoundary", [
+              "before-meta-put",
+              30_000,
+            ]),
+          );
+          const boundary = waitForConsole(
+            migrationPage,
+            "__koidb_fault_boundary__:before-meta-put",
+          );
+          const pending = call(migrationPage, "open", { name });
+          await Promise.race([
+            boundary,
+            delay(5_000).then(() => {
+              throw new Error("migration did not reach the meta boundary");
+            }),
+          ]);
+          await migrationPage.close();
+          await pending.catch(() => {});
+        } finally {
+          await migrationPage.close().catch(() => {});
+        }
+        await assertV1FixtureState(page, name);
+        await recoverFixtureAndCompare(page, name);
+        const migrated = expectCreated(await call(page, "open", { name }));
+        assert.equal(migrated.info.formatVersion, 2);
+        assert.equal(migrated.info.version, 2);
+        expectNull(await call(page, "close", migrated.handle));
+      });
+
+      await check("upgrade: real page interruptions at copy and cleanup boundaries", async () => {
+        const cases: Array<{
+          readonly name: string;
+          readonly expected: "v1" | "v2";
+          readonly signal: string;
+          readonly arm: (target: Page) => Promise<void>;
+        }> = [
+          {
+            name: "rc1-int-before-copy",
+            expected: "v1",
+            signal: "__koidb_recovery_block__:before-copy",
+            arm: async (target) => {
+              await callArgs(target, "setRecoveryFailure", ["open-block"]);
+            },
+          },
+          {
+            name: "rc1-int-during-copy",
+            expected: "v1",
+            signal: "__koidb_recovery_block__:during-copy",
+            arm: async (target) => {
+              await callArgs(target, "setRecoveryFailure", ["write-block"]);
+            },
+          },
+          {
+            name: "rc1-int-after-meta",
+            expected: "v1",
+            signal: "__koidb_fault_boundary__:after-meta-put",
+            arm: async (target) => {
+              await callArgs(target, "installFaultBoundary", [
+                "after-meta-put",
+                30_000,
+              ]);
+            },
+          },
+          {
+            name: "rc1-int-before-cleanup",
+            expected: "v2",
+            signal: "__koidb_recovery_block__:before-cleanup",
+            arm: async (target) => {
+              await callArgs(target, "setRecoveryFailure", ["cleanup-block"]);
+            },
+          },
+        ];
+        for (const boundary of cases) {
+          await seedV1Fixture(page, boundary.name, v1Fixture);
+          const migrationPage = await openPage(activeContext, server.url);
+          try {
+            await boundary.arm(migrationPage);
+            const signal = waitForConsole(migrationPage, boundary.signal);
+            const pending = call(migrationPage, "open", { name: boundary.name });
+            await Promise.race([
+              signal,
+              delay(5_000).then(() => {
+                throw new Error(`migration did not reach ${boundary.signal}`);
+              }),
+            ]);
+            await migrationPage.close();
+            await pending.catch(() => {});
+          } finally {
+            await migrationPage.close().catch(() => {});
+          }
+
+          if (boundary.expected === "v1") {
+            await assertV1FixtureState(page, boundary.name);
+            if (boundary.name === "rc1-int-after-meta") {
+              await recoverFixtureAndCompare(page, boundary.name);
+            } else {
+              assert.equal(
+                expectOk(await call(page, "recovery", boundary.name)),
+                null,
+              );
+            }
+            const migrated = expectCreated(
+              await call(page, "open", { name: boundary.name }),
+            );
+            assert.equal(migrated.info.formatVersion, 2);
+            assert.equal(migrated.info.version, 2);
+            expectNull(await call(page, "close", migrated.handle));
+          } else {
+            assert.ok(
+              isRecord(expectOk(await call(page, "recovery", boundary.name))),
+              "cleanup interruption lost the recovery copy",
+            );
+            const migrated = expectCreated(
+              await call(page, "open", { name: boundary.name }),
+            );
+            assert.equal(migrated.info.formatVersion, 2);
+            assert.equal(migrated.info.version, 2);
+            assert.equal(expectOk(await call(page, "recovery", boundary.name)), null);
+            const loaded = parseLoadedRecords(
+              expectOk(
+                await call(page, "loadRecords", {
+                  name: boundary.name,
+                  collections: ["orders", "stock"],
+                  sequences: { orders: 3, stock: 1 },
+                  formatVersion: 2,
+                }),
+              ),
+            );
+            assert.deepEqual(actualFixtureRecords(loaded), expectedFixtureRecords());
+            expectNull(await call(page, "close", migrated.handle));
+          }
+        }
+      });
+
+      await check("upgrade: recovery namespace cannot delete a user database", async () => {
+        const user = expectCreated(
+          await call(page, "create", {
+            name: "recovery:orders",
+            collections: ["orders"],
+          }),
+        );
+        expectStrictBatch(
+          await callArgs(page, "batch", [
+            user.handle,
+            [
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "user-row", status: "keep" },
+              },
+            ],
+          ]),
+        );
+        expectNull(await call(page, "close", user.handle));
+
+        await seedV1Fixture(page, "orders", v1Fixture);
+        expectNull(await call(page, "clearRecovery", "orders"));
+        const migrated = expectCreated(await call(page, "open", { name: "orders" }));
+        assert.equal(migrated.info.formatVersion, 2);
+        assert.equal(expectOk(await call(page, "recovery", "orders")), null);
+        expectNull(await call(page, "close", migrated.handle));
+
+        const userAgain = expectCreated(
+          await call(page, "open", { name: "recovery:orders" }),
+        );
+        assert.equal(userAgain.info.version, 1);
+        assert.deepEqual(
+          expectOk(await callArgs(page, "read", [userAgain.handle, "orders", "user-row"])),
+          { id: "user-row", status: "keep" },
+        );
+        expectNull(await call(page, "close", userAgain.handle));
+      });
+
+      await check("upgrade: missing Web Crypto reports capability, not corruption", async () => {
+        const v2 = expectCreated(
+          await call(page, "create", {
+            name: "no-crypto-v2",
+            collections: ["orders"],
+          }),
+        );
+        expectStrictBatch(
+          await callArgs(page, "batch", [
+            v2.handle,
+            [
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "v2", status: "open" },
+              },
+            ],
+          ]),
+        );
+        expectNull(await call(page, "close", v2.handle));
+        await seedV1Fixture(page, "no-crypto-v1", v1Fixture);
+
+        const noCrypto = await openPage(
+          activeContext,
+          server.url,
+          `(() => {
+            try {
+              Object.defineProperty(Crypto.prototype, "subtle", {
+                get: () => undefined,
+                configurable: true,
+              });
+            } catch {
+              Object.defineProperty(crypto, "subtle", {
+                value: undefined,
+                configurable: true,
+              });
+            }
+          })();`,
+        );
+        try {
+          const support = parseSupport(await call(noCrypto, "probe"));
+          assert.equal(support.checksum, false);
+          expectError(
+            await call(noCrypto, "create", {
+              name: "no-crypto-create",
+              collections: ["orders"],
+            }),
+            "capability",
+            "OfflineCapabilityError",
+          );
+          expectError(
+            await call(noCrypto, "open", { name: "no-crypto-v2" }),
+            "capability",
+            "OfflineCapabilityError",
+          );
+          expectError(
+            await call(noCrypto, "open", { name: "no-crypto-v1" }),
+            "capability",
+            "OfflineCapabilityError",
+          );
+          expectError(
+            await call(noCrypto, "restore", {
+              backup: v1BackupFixture,
+              name: "no-crypto-restore",
+            }),
+            "capability",
+            "OfflineCapabilityError",
+          );
+        } finally {
+          await noCrypto.close().catch(() => {});
+        }
+        await assertV1FixtureState(page, "no-crypto-v1");
+        const v2Again = expectCreated(await call(page, "open", { name: "no-crypto-v2" }));
+        assert.equal(v2Again.info.version, 1);
+        assert.deepEqual(
+          expectOk(await callArgs(page, "read", [v2Again.handle, "orders", "v2"])),
+          { id: "v2", status: "open" },
+        );
+        expectNull(await call(page, "close", v2Again.handle));
+      });
+
       await check("browser SIGKILL preserves acknowledged batches and never exposes partial writes", async () => {
         const owner = await openPage(activeContext, server.url);
         const created = expectCreated(
@@ -6763,17 +7545,20 @@ async function main(): Promise<void> {
       });
 
       // The fault suite owns the browser process for each seed, so release the
-      // suite's shared context before it starts.
-      if (context !== undefined) {
-        await context.close().catch(() => {});
-        context = undefined;
+      // suite's shared context before it starts. Upgrade-only runs must not
+      // touch fault traces, manifests, or seeds.
+      if (!upgradeOnly) {
+        if (context !== undefined) {
+          await context.close().catch(() => {});
+          context = undefined;
+        }
+        await runFaultSuite({
+          profile,
+          url: server.url,
+          channel: options.channel,
+          label: options.label,
+        });
       }
-      await runFaultSuite({
-        profile,
-        url: server.url,
-        channel: options.channel,
-        label: options.label,
-      });
 
       if (pageErrors.length > 0) {
         failures.push(`page errors:\n${pageErrors.join("\n")}`);

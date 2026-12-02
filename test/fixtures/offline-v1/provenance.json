@@ -1,0 +1,68 @@
+{
+  "generatedAt": "2026-12-02T22:50:29.064Z",
+  "candidate": {
+    "sourceCommit": "08d451960fa2cbb4f1ddb0bc0f25d71aa1f30b76",
+    "sourceRef": "origin/main before v2 upgrade changes",
+    "packageName": "koidb",
+    "packageVersion": "1.0.0-rc.1",
+    "tarball": "/tmp/rc1-pack/koidb-1.0.0-rc.1.tgz",
+    "tarballSha256": "5a0c4cd5eb1e2ee75fc4bb7ea8f78b156aaabbddd6e9b9e71517d3d151c09761"
+  },
+  "browser": {
+    "product": "Chrome/158.0.8127.89",
+    "channel": "chrome",
+    "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36"
+  },
+  "os": {
+    "platform": "darwin",
+    "arch": "arm64",
+    "macosProductVersion": "26.5.2"
+  },
+  "database": {
+    "name": "rc1-orders",
+    "dbId": "a206a136-6d6f-40c4-923d-d0b2de5bc299",
+    "formatVersion": 1,
+    "version": 2,
+    "idbVersion": 1,
+    "collections": [
+      "orders",
+      "stock"
+    ],
+    "recordCount": 4
+  },
+  "steps": [
+    "Created a detached worktree at 08d4519 and set package version to 1.0.0-rc.1.",
+    "Ran npm ci and npm pack in the old candidate; installed the tarball in a throwaway consumer.",
+    "Bundled the installed package's dist/offline/index.js for a real Chrome browser.",
+    "Created rc1-orders with collections orders and stock in a persistent Chrome profile.",
+    "Commit 1 inserted orders o-1, o-2 and stock s-1; commit 2 updated o-1 and s-1 and inserted o-3.",
+    "Exported the old candidate backup and read meta/records directly from IndexedDB using getAll/getAllKeys."
+  ],
+  "fixtures": {
+    "rc1-db.json": "f33f8da4511916c21a610b8c5d7d203f758bc9209a8b188bd69040f0b2ea0b31",
+    "rc1-backup.json": "9b168da3ddfee2506be24084aea3c4a609940fec25d4507c2abed4dc387a2989",
+    "v1-client.iife.js": "e009ca0d28a1161964efd0e72086b0dd72a70151468253f4deaa2e238802c541"
+  },
+  "reproduction": {
+    "command": "npm run fixture:v1",
+    "uses": "v1-client.iife.js (frozen rc.1 client) in Chrome Stable",
+    "checks": [
+      "IDB schema version 1",
+      "v1 metadata format",
+      "collection order",
+      "sequence counters",
+      "committed version",
+      "record keys/order/values",
+      "v1 backup validation and checksum",
+      "backup records/order/sequences/version",
+      "record content hash",
+      "backup content hash",
+      "frozen client bundle hash"
+    ],
+    "volatileFields": [
+      "dbId",
+      "createdAt",
+      "exportedAt"
+    ]
+  }
+}
