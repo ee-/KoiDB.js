@@ -1,0 +1,52 @@
+{
+  "name": "koidb",
+  "version": "0.1.0",
+  "description": "Zero-dependency in-memory database with typed collections and primary-key reads.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "build": "node scripts/clean.mjs && tsc -p tsconfig.build.json",
+    "check": "tsc -p tsconfig.json",
+    "test:unit": "tsx --test test/unit/*.test.ts",
+    "test:acceptance": "tsx --test test/acceptance/*.test.ts",
+    "test:browser": "tsx scripts/browser/run.ts",
+    "test:pack": "tsx scripts/test-pack.ts",
+    "test": "npm run build && npm run check && npm run test:unit && npm run test:acceptance && npm run test:browser && npm run test:pack",
+    "prepack": "npm run build",
+    "bench:node": "tsx bench/run-node.ts",
+    "bench:browser": "tsx bench/run-browser.ts",
+    "bench:report": "tsx bench/report.ts",
+    "bench": "npm run bench:node && npm run bench:browser && npm run bench:report"
+  },
+  "keywords": [
+    "database",
+    "in-memory",
+    "typescript",
+    "esm"
+  ],
+  "license": "MIT",
+  "dependencies": {},
+  "devDependencies": {
+    "@types/lokijs": "1.5.14",
+    "@types/node": "^26.6.11",
+    "esbuild": "^0.28.2",
+    "lokijs": "1.5.12",
+    "playwright": "^1.65.2",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  }
+}
