@@ -57,13 +57,15 @@ prints the table rendered here; numbers are not hand-picked.
 | Core gzip | **4,592 B of 10,240 B** (within budget; v0.1 baseline was 2,939 B) |
 
 Across repeated full benchmark invocations on this host the read speedup was
-12–18x (the full-scan baseline moved between about 1.0 and 1.5 ms), indexed-field
-updates 19.7–26.2x, unrelated updates 0.96–1.5x, inserts 19–27.9x, deletes
-39–63x, and memory stayed at 64.9 B/row/field. These ranges include the
-reviewer's ~26.2x update, ~27.9x insert, and up-to-1.5x unrelated-update runs.
-Treat the write ratios as order-of-magnitude: the plain-store baselines move
-more between runs than the indexed costs, and the unrelated-update ratio has no
-stable fixed overhead.
+6–18x; the committed run is 12.72x. Concurrent browser/build load (load average
+around 9) slowed both paths and reduced the ratio to 6–7x, so treat every ratio
+as host-dependent. The full-scan baseline moved between about 1.0 and 1.5 ms.
+Indexed-field updates ranged 19.7–26.2x, unrelated updates 0.96–1.5x, inserts
+19–27.9x, deletes 39–63x, and memory stayed at 64.9 B/row/field. These ranges
+include the reviewer's ~26.2x update, ~27.9x insert, and up-to-1.5x
+unrelated-update runs. Treat the write ratios as order-of-magnitude too: the
+plain-store baselines move more between runs than the indexed costs, and the
+unrelated-update ratio has no stable fixed overhead.
 The core bundle also carries the subscription and offline code merged from
 `main` before this branch; the range work itself remains within the shared
 10 KiB budget.
