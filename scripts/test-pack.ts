@@ -71,6 +71,7 @@ import {
   OfflineCapabilityError,
   createOfflineDb,
   probeOfflineSupport,
+  restoreBackup,
 } from "koidb/offline";
 
 const db = createDb();
@@ -218,6 +219,9 @@ if (
 if (typeof OfflineCapabilityError !== "function") {
   throw new Error("offline error class was not exported");
 }
+if (typeof restoreBackup !== "function") {
+  throw new Error("offline restoreBackup was not exported");
+}
 if (typeof indexedDB === "undefined") {
   let capability = false;
   try {
@@ -247,7 +251,12 @@ console.log("pack-consumer-node: ok");
   type Range,
   type Transaction,
 } from "koidb";
-import type { OfflineDatabase, OfflineSupport } from "koidb/offline";
+import { restoreBackup } from "koidb/offline";
+import type {
+  OfflineBackup,
+  OfflineDatabase,
+  OfflineSupport,
+} from "koidb/offline";
 
 interface Order {
   readonly id: string;
@@ -310,6 +319,16 @@ export function checkOfflineTypes(
   void offlineRows;
   void staged;
   return support.indexedDB && database.formatVersion >= 1;
+}
+export function checkBackupTypes(
+  backup: OfflineBackup,
+  database: OfflineDatabase,
+): boolean {
+  return (
+    typeof restoreBackup === "function" &&
+    backup.format === "koidb-backup" &&
+    backup.database.version === database.version
+  );
 }
 export {};
 `,

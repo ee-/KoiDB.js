@@ -41,6 +41,22 @@ interface CreatedHandle {
   readonly info: OfflineInfo;
 }
 
+interface BackupView {
+  readonly format: string;
+  readonly formatVersion: number;
+  readonly exportedAt: string;
+  readonly database: {
+    readonly dbId: string;
+    readonly name: string;
+    readonly collections: string[];
+    readonly sequences: Record<string, number>;
+    readonly version: number;
+    readonly createdAt: string;
+  };
+  readonly records: OfflineLoadedRecord[];
+  readonly checksum: { readonly algorithm: string; readonly value: string };
+}
+
 interface RunnerOptions {
   readonly channel: Channel;
   readonly entry: string;
@@ -134,6 +150,22 @@ function launchContext(profile: string, channel: Channel): Promise<BrowserContex
     channel,
     viewport: { width: 900, height: 700 },
   });
+}
+
+async function launchSeededProfile(
+  channel: Channel,
+  origin: string,
+): Promise<{ readonly profile: string; readonly context: BrowserContext }> {
+  const profile = await mkdtemp(join(tmpdir(), "koidb-profile-restore-"));
+  try {
+    const first = await launchContext(profile, channel);
+    await first.close();
+    await seedSiteEngagement(profile, origin);
+    return { profile, context: await launchContext(profile, channel) };
+  } catch (error) {
+    await rm(profile, { recursive: true, force: true });
+    throw error;
+  }
 }
 
 async function launchWithRetry(
@@ -345,27 +377,12 @@ function expectBatch(result: unknown): OfflineBatchResult {
   ) {
     throw new Error("Malformed batch result");
   }
-  const transactions: OfflineTransactionFact[] = [];
-  for (const entry of transactionValues) {
-    if (!isRecord(entry)) throw new Error("Malformed transaction fact");
-    const stores = entry.stores;
-    const mode = entry.mode;
-    const durability = entry.durability;
-    if (
-      !Array.isArray(stores) ||
-      !stores.every((store) => typeof store === "string") ||
-      typeof mode !== "string" ||
-      !(durability === null || typeof durability === "string")
-    ) {
-      throw new Error("Malformed transaction fact");
-    }
-    transactions.push({
-      stores: stores.filter((store): store is string => typeof store === "string"),
-      mode,
-      durability,
-    });
-  }
-  return { version, reads, completeFired, transactions };
+  return {
+    version,
+    reads,
+    completeFired,
+    transactions: parseTransactionFacts(transactionValues),
+  };
 }
 
 function expectStrictCommit(result: OfflineBatchResult): void {
@@ -708,6 +725,108 @@ function parseFacts(value: unknown): OfflineErrorClassFact[] {
   return facts;
 }
 
+function parseTransactionFacts(value: unknown): OfflineTransactionFact[] {
+  if (!Array.isArray(value)) throw new Error("Expected transaction facts");
+  const transactions: OfflineTransactionFact[] = [];
+  for (const entry of value) {
+    if (!isRecord(entry)) throw new Error("Malformed transaction fact");
+    const stores = entry.stores;
+    const mode = entry.mode;
+    const durability = entry.durability;
+    if (
+      !Array.isArray(stores) ||
+      !stores.every((store) => typeof store === "string") ||
+      typeof mode !== "string" ||
+      !(durability === null || typeof durability === "string")
+    ) {
+      throw new Error("Malformed transaction fact");
+    }
+    transactions.push({
+      stores: stores.filter((store): store is string => typeof store === "string"),
+      mode,
+      durability,
+    });
+  }
+  return transactions;
+}
+
+function parseBackup(value: unknown): BackupView {
+  if (!isRecord(value)) throw new Error("Malformed backup");
+  const format = value.format;
+  const formatVersion = value.formatVersion;
+  const exportedAt = value.exportedAt;
+  const database = value.database;
+  const checksum = value.checksum;
+  if (
+    format !== "koidb-backup" ||
+    typeof formatVersion !== "number" ||
+    formatVersion !== 1 ||
+    typeof exportedAt !== "string" ||
+    exportedAt.length === 0 ||
+    !isRecord(database) ||
+    !isRecord(checksum)
+  ) {
+    throw new Error("Malformed backup");
+  }
+  const dbId = database.dbId;
+  const name = database.name;
+  const collections = database.collections;
+  const sequences = database.sequences;
+  const version = database.version;
+  const createdAt = database.createdAt;
+  if (
+    typeof dbId !== "string" ||
+    dbId.length === 0 ||
+    typeof name !== "string" ||
+    !Array.isArray(collections) ||
+    !collections.every((collection) => typeof collection === "string") ||
+    !isRecord(sequences) ||
+    typeof version !== "number" ||
+    !Number.isSafeInteger(version) ||
+    version < 0 ||
+    typeof createdAt !== "string"
+  ) {
+    throw new Error("Malformed backup database");
+  }
+  const parsedSequences: Record<string, number> = {};
+  for (const [collection, sequence] of Object.entries(sequences)) {
+    if (
+      typeof sequence !== "number" ||
+      !Number.isSafeInteger(sequence) ||
+      sequence < 0
+    ) {
+      throw new Error("Malformed backup sequence counter");
+    }
+    parsedSequences[collection] = sequence;
+  }
+  const algorithm = checksum.algorithm;
+  const checksumValue = checksum.value;
+  if (
+    algorithm !== "SHA-256" ||
+    typeof checksumValue !== "string" ||
+    !/^[0-9a-f]{64}$/.test(checksumValue)
+  ) {
+    throw new Error("Malformed backup checksum");
+  }
+  return {
+    format,
+    formatVersion,
+    exportedAt,
+    database: {
+      dbId,
+      name,
+      collections: collections.filter(
+        (collection): collection is string => typeof collection === "string",
+      ),
+      sequences: parsedSequences,
+      version,
+      createdAt,
+    },
+    records: parseLoadedRecords(value.records),
+    checksum: { algorithm, value: checksumValue },
+  };
+}
+
 async function openPage(
   context: BrowserContext,
   url: string,
@@ -902,6 +1021,9 @@ async function main(): Promise<void> {
       assert.equal(grantedSupport.persisted, true);
 
       let mainDbId = "";
+      let backupSourceHandle = 0;
+      let backupJson = "";
+      let backupView: BackupView | undefined;
 
       await check("create, inspect, close, and reopen", async () => {
         const created = expectCreated(
@@ -3007,6 +3129,933 @@ async function main(): Promise<void> {
           "corruption",
           "OfflineCorruptionError",
         );
+      });
+
+      await check("exportBackup returns one committed point with a checksum", async () => {
+        const created = expectCreated(
+          await call(page, "create", {
+            name: "backup-source",
+            collections: ["orders", "stock", "audit"],
+          }),
+        );
+        backupSourceHandle = created.handle;
+        const handle = created.handle;
+        expectNull(await call(page, "installCompletionProbe"));
+
+        const first = expectStrictBatch(
+          await callArgs(page, "batch", [
+            handle,
+            [
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "o1", status: "open", amount: 10 },
+              },
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "o2", status: "open", amount: 20 },
+              },
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "o3", status: "paid", amount: 30 },
+              },
+              {
+                kind: "insert",
+                collection: "stock",
+                record: { id: "s1", quantity: 5 },
+              },
+              {
+                kind: "insert",
+                collection: "stock",
+                record: { id: "s2", quantity: 9 },
+              },
+            ],
+          ]),
+        );
+        assert.equal(first.version, 1);
+        expectStrictBatch(
+          await callArgs(page, "batch", [
+            handle,
+            [
+              {
+                kind: "update",
+                collection: "orders",
+                id: "o2",
+                patch: { amount: 25 },
+              },
+            ],
+          ]),
+        );
+        expectStrictBatch(
+          await callArgs(page, "batch", [
+            handle,
+            [
+              { kind: "delete", collection: "orders", id: "o3" },
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "o3", status: "paid", amount: 35 },
+              },
+            ],
+          ]),
+        );
+        expectStrictBatch(
+          await callArgs(page, "batch", [
+            handle,
+            [
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: 7, status: "open", amount: 7 },
+              },
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "7", status: "open", amount: 70 },
+              },
+              {
+                kind: "insert",
+                collection: "stock",
+                record: { id: "s3", quantity: 3 },
+              },
+            ],
+          ]),
+        );
+        expectStrictBatch(
+          await callArgs(page, "batch", [
+            handle,
+            [{ kind: "delete", collection: "stock", id: "s1" }],
+          ]),
+        );
+        expectStrictBatch(
+          await callArgs(page, "batch", [
+            handle,
+            [
+              {
+                kind: "insert",
+                collection: "stock",
+                record: { id: "s1", quantity: 11 },
+              },
+            ],
+          ]),
+        );
+
+        const sourceMeta = expectMeta(await call(page, "readMeta", "backup-source"));
+        assert.equal(sourceMeta.version, 6);
+        assert.deepEqual(sourceMeta.collections, ["orders", "stock", "audit"]);
+        assert.deepEqual(sourceMeta.sequences, { orders: 6, stock: 4, audit: 0 });
+        const sourceCollections = parseStringArray(sourceMeta.collections);
+        const sourceSequences = sourceMeta.sequences as Record<string, number>;
+        const sourceRecords = parseLoadedRecords(
+          expectOk(
+            await callArgs(page, "loadRecords", [
+              {
+                name: "backup-source",
+                collections: sourceCollections,
+                sequences: sourceSequences,
+              },
+            ]),
+          ),
+        );
+        assert.deepEqual(
+          sourceRecords.map((record) => record.id),
+          ["o1", "o2", "o3", 7, "7", "s2", "s3", "s1"],
+        );
+        assert.deepEqual(
+          sourceRecords.map((record) => record.sequence),
+          [0, 1, 3, 4, 5, 1, 2, 3],
+        );
+
+        expectNull(await call(page, "resetTransactions"));
+        expectNull(await call(page, "armCompleteBlock"));
+        const pending = expectStarted(
+          await callArgs(page, "startBatch", [
+            handle,
+            [
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "o-block", status: "open", amount: 1 },
+              },
+              { kind: "insert", collection: "stock", record: { id: "s-block", quantity: 1 } },
+            ],
+          ]),
+        ).pending;
+        let blocked = false;
+        for (let attempt = 0; attempt < 100; attempt += 1) {
+          if (expectBooleanValue(await call(page, "isCompleteBlocked"))) {
+            blocked = true;
+            break;
+          }
+          await delay(25);
+        }
+        assert.ok(blocked, "commit complete event was not blocked");
+        assert.equal(
+          expectNumberValue(await callArgs(page, "version", [handle])),
+          6,
+          "memory version published before the blocked complete event",
+        );
+        expectNull(await call(page, "resetTransactions"));
+        const during = parseBackup(expectOk(await call(page, "exportBackup", handle)));
+        const exportTransactions = parseTransactionFacts(
+          expectOk(await call(page, "transactions")),
+        );
+        assert.equal(exportTransactions.length, 1);
+        assert.deepEqual(exportTransactions[0].stores, ["meta", "records"]);
+        assert.equal(exportTransactions[0].mode, "readonly");
+        assert.equal(exportTransactions[0].durability, null);
+        assert.equal(during.database.version, 7);
+        assert.deepEqual(during.database.sequences, {
+          orders: 7,
+          stock: 5,
+          audit: 0,
+        });
+        assert.equal(during.database.dbId, created.info.dbId);
+        assert.equal(during.database.name, "backup-source");
+        assert.equal(during.database.createdAt, sourceMeta.createdAt);
+        assert.ok(
+          !Number.isNaN(Date.parse(during.exportedAt)),
+          "backup export timestamp is not a date",
+        );
+        const persistedMeta = expectMeta(
+          await call(page, "readMeta", "backup-source"),
+        );
+        assert.equal(persistedMeta.version, 7);
+        const persistedRecords = parseLoadedRecords(
+          expectOk(
+            await callArgs(page, "loadRecords", [
+              {
+                name: "backup-source",
+                collections: parseStringArray(persistedMeta.collections),
+                sequences: persistedMeta.sequences as Record<string, number>,
+              },
+            ]),
+          ),
+        );
+        assert.deepEqual(during.records, persistedRecords);
+        assert.deepEqual(
+          during.records.map((record) => record.id),
+          ["o1", "o2", "o3", 7, "7", "o-block", "s2", "s3", "s1", "s-block"],
+        );
+
+        expectNull(await call(page, "releaseCompleteBlock"));
+        const committed = expectBatch(
+          await callArgs(page, "awaitBatch", [pending]),
+        );
+        assert.equal(committed.version, 7);
+        assert.equal(expectNumberValue(await callArgs(page, "version", [handle])), 7);
+
+        const started = expectStarted(
+          await callArgs(page, "startBatch", [
+            handle,
+            [
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "o-late", status: "open", amount: 2 },
+              },
+              { kind: "insert", collection: "stock", record: { id: "s-late", quantity: 2 } },
+            ],
+          ]),
+        );
+        expectNull(await call(page, "resetTransactions"));
+        const concurrent = parseBackup(
+          expectOk(await call(page, "exportBackup", handle)),
+        );
+        const concurrentTransactions = parseTransactionFacts(
+          expectOk(await call(page, "transactions")),
+        );
+        assert.equal(concurrentTransactions.length, 1);
+        assert.equal(concurrentTransactions[0].mode, "readonly");
+        assert.ok(
+          concurrent.database.version === 7 || concurrent.database.version === 8,
+          `export during a batch saw version ${concurrent.database.version}`,
+        );
+        const finished = expectBatch(
+          await callArgs(page, "awaitBatch", [started.pending]),
+        );
+        assert.equal(finished.version, 8);
+        const finalMeta = expectMeta(await call(page, "readMeta", "backup-source"));
+        const finalRecords = parseLoadedRecords(
+          expectOk(
+            await callArgs(page, "loadRecords", [
+              {
+                name: "backup-source",
+                collections: parseStringArray(finalMeta.collections),
+                sequences: finalMeta.sequences as Record<string, number>,
+              },
+            ]),
+          ),
+        );
+        if (concurrent.database.version === 7) {
+          assert.deepEqual(concurrent.records, persistedRecords);
+        } else {
+          assert.deepEqual(concurrent.records, finalRecords);
+        }
+        assert.equal(finalMeta.version, 8);
+        expectNull(await call(page, "removeCompletionProbe"));
+
+        const finalBackup = parseBackup(
+          expectOk(await call(page, "exportBackup", handle)),
+        );
+        assert.equal(finalBackup.database.version, 8);
+        assert.deepEqual(finalBackup.records, finalRecords);
+        assert.deepEqual(
+          finalBackup.records.map((record) => record.id),
+          ["o1", "o2", "o3", 7, "7", "o-block", "o-late", "s2", "s3", "s1", "s-block", "s-late"],
+        );
+        backupView = finalBackup;
+        backupJson = JSON.stringify(finalBackup);
+      });
+
+      await check("fresh-profile restore matches the source under a different and original name", async () => {
+        assert.ok(backupView !== undefined, "backup export did not run");
+        assert.ok(backupJson.length > 0, "backup JSON is empty");
+        assert.ok(backupSourceHandle !== 0, "backup source handle is missing");
+        const source = backupSourceHandle;
+        const restoredName = "backup-restored";
+        const sourceMeta = expectMeta(
+          await call(page, "readMeta", "backup-source"),
+        );
+        assert.equal(sourceMeta.version, backupView.database.version);
+        const sourceCollections = parseStringArray(sourceMeta.collections);
+        const sourceSequences = sourceMeta.sequences as Record<string, number>;
+        const sourceRecords = parseLoadedRecords(
+          expectOk(
+            await callArgs(page, "loadRecords", [
+              {
+                name: "backup-source",
+                collections: sourceCollections,
+                sequences: sourceSequences,
+              },
+            ]),
+          ),
+        );
+
+        const fresh = await launchSeededProfile(
+          options.channel,
+          new URL(server.url).origin,
+        );
+        let restoredPage: Page | undefined;
+        let restoredHandle: number | undefined;
+        try {
+          restoredPage = await openPage(fresh.context, server.url);
+          const grant: unknown = await restoredPage.evaluate(async () => ({
+            granted: await navigator.storage.persist(),
+            persisted: await navigator.storage.persisted(),
+          }));
+          if (
+            !isRecord(grant) ||
+            grant.granted !== true ||
+            grant.persisted !== true
+          ) {
+            throw new Error("fresh restore profile did not grant persistent storage");
+          }
+          expectNull(await call(restoredPage, "installCompletionProbe"));
+          expectNull(await call(restoredPage, "resetTransactions"));
+          const restored = expectCreated(
+            await call(restoredPage, "restore", {
+              backup: backupJson,
+              name: restoredName,
+            }),
+          );
+          restoredHandle = restored.handle;
+          const restoreTransactions = parseTransactionFacts(
+            expectOk(await call(restoredPage, "transactions")),
+          );
+          const writes = restoreTransactions.filter(
+            (transaction) =>
+              transaction.mode === "readwrite" &&
+              transaction.stores.includes("meta") &&
+              transaction.stores.includes("records"),
+          );
+          assert.equal(writes.length, 1, "restore did not use one write transaction");
+          assert.deepEqual([...writes[0].stores].sort(), ["meta", "records"]);
+          assert.equal(writes[0].durability, "strict");
+          const reads = restoreTransactions.filter(
+            (transaction) => transaction.mode === "readonly",
+          );
+          assert.ok(reads.length >= 1, "restore did not verify the new database");
+          assert.deepEqual([...reads[0].stores].sort(), ["meta", "records"]);
+          expectNull(await call(restoredPage, "removeCompletionProbe"));
+
+          assert.equal(restored.info.name, restoredName);
+          assert.equal(restored.info.formatVersion, 1);
+          assert.equal(restored.info.dbId, backupView.database.dbId);
+          assert.equal(restored.info.version, backupView.database.version);
+          assert.deepEqual(restored.info.collections, backupView.database.collections);
+
+          const restoredMeta = expectMeta(
+            await call(restoredPage, "readMeta", restoredName),
+          );
+          assert.equal(restoredMeta.name, restoredName);
+          assert.deepEqual({ ...restoredMeta, name: sourceMeta.name }, sourceMeta);
+          assert.deepEqual(restoredMeta.sequences, sourceMeta.sequences);
+          assert.equal(restoredMeta.dbId, sourceMeta.dbId);
+          assert.equal(restoredMeta.version, sourceMeta.version);
+          assert.equal(restoredMeta.createdAt, sourceMeta.createdAt);
+          const restoredRecords = parseLoadedRecords(
+            expectOk(
+              await callArgs(restoredPage, "loadRecords", [
+                {
+                  name: restoredName,
+                  collections: sourceCollections,
+                  sequences: sourceSequences,
+                },
+              ]),
+            ),
+          );
+          assert.deepEqual(restoredRecords, sourceRecords);
+          assert.deepEqual(restoredRecords, backupView.records);
+
+          for (const id of ["o1", "o2", "o3", 7, "7", "missing"]) {
+            assert.deepEqual(
+              expectOk(
+                await callArgs(restoredPage, "read", [restored.handle, "orders", id]),
+              ),
+              expectOk(await callArgs(page, "read", [source, "orders", id])),
+            );
+          }
+
+          const queries = [
+            {
+              collection: "orders",
+              conditions: { status: "open" },
+              orderBy: "amount",
+              direction: "desc" as const,
+            },
+            {
+              collection: "orders",
+              conditions: {},
+              orderBy: "id",
+              direction: "asc" as const,
+              limit: 4,
+            },
+            {
+              collection: "stock",
+              conditions: {},
+              orderBy: "quantity",
+              direction: "asc" as const,
+            },
+          ];
+          for (const query of queries) {
+            assert.deepEqual(
+              expectOk(await callArgs(restoredPage, "query", [restored.handle, query])),
+              expectOk(await callArgs(page, "query", [source, query])),
+            );
+          }
+
+          const sourceWrite = expectBatch(
+            await callArgs(page, "batch", [
+              source,
+              [
+                {
+                  kind: "insert",
+                  collection: "orders",
+                  record: { id: "o-sub", status: "open", amount: 15 },
+                },
+              ],
+            ]),
+          );
+          const restoredWrite = expectBatch(
+            await callArgs(restoredPage, "batch", [
+              restored.handle,
+              [
+                {
+                  kind: "insert",
+                  collection: "orders",
+                  record: { id: "o-sub", status: "open", amount: 15 },
+                },
+              ],
+            ]),
+          );
+          assert.equal(restoredWrite.version, sourceWrite.version);
+          assert.equal(sourceWrite.version, backupView.database.version + 1);
+
+          expectNull(await call(restoredPage, "close", restoredHandle));
+          restoredHandle = undefined;
+          const sameName = expectCreated(
+            await call(restoredPage, "restore", {
+              backup: backupJson,
+              name: "backup-source",
+            }),
+          );
+          restoredHandle = sameName.handle;
+          assert.equal(sameName.info.name, "backup-source");
+          assert.equal(sameName.info.formatVersion, 1);
+          assert.equal(sameName.info.dbId, sourceMeta.dbId);
+          assert.equal(sameName.info.version, sourceMeta.version);
+          assert.deepEqual(sameName.info.collections, sourceMeta.collections);
+          assert.deepEqual(
+            expectMeta(await call(restoredPage, "readMeta", "backup-source")),
+            sourceMeta,
+          );
+          assert.deepEqual(
+            parseLoadedRecords(
+              expectOk(
+                await callArgs(restoredPage, "loadRecords", [
+                  {
+                    name: "backup-source",
+                    collections: sourceCollections,
+                    sequences: sourceSequences,
+                  },
+                ]),
+              ),
+            ),
+            sourceRecords,
+          );
+          assert.deepEqual(
+            expectOk(
+              await callArgs(restoredPage, "read", [sameName.handle, "orders", 7]),
+            ),
+            { id: 7, status: "open", amount: 7 },
+          );
+          assert.deepEqual(
+            expectOk(
+              await callArgs(restoredPage, "read", [sameName.handle, "orders", "7"]),
+            ),
+            { id: "7", status: "open", amount: 70 },
+          );
+          assert.deepEqual(
+            expectOk(
+              await callArgs(restoredPage, "query", [
+                sameName.handle,
+                {
+                  collection: "stock",
+                  conditions: {},
+                  orderBy: "quantity",
+                  direction: "asc",
+                },
+              ]),
+            ),
+            expectOk(
+              await callArgs(page, "query", [
+                source,
+                {
+                  collection: "stock",
+                  conditions: {},
+                  orderBy: "quantity",
+                  direction: "asc",
+                },
+              ]),
+            ),
+          );
+        } finally {
+          if (restoredPage !== undefined) {
+            if (restoredHandle !== undefined) {
+              await call(restoredPage, "close", restoredHandle).catch(() => {});
+            }
+            await restoredPage.close().catch(() => {});
+          }
+          await fresh.context.close().catch(() => {});
+          await rm(fresh.profile, { recursive: true, force: true });
+        }
+      });
+
+      await check("invalid or interrupted restores leave the source intact and clean their target", async () => {
+        assert.ok(backupView !== undefined, "backup export did not run");
+        const view = backupView;
+        assert.ok(backupJson.length > 0, "backup JSON is empty");
+        const source = backupSourceHandle;
+        const sourceMeta = expectMeta(
+          await call(page, "readMeta", "backup-source"),
+        );
+        const sourceCollections = parseStringArray(sourceMeta.collections);
+        const sourceSequences = sourceMeta.sequences as Record<string, number>;
+        const sourceRecords = parseLoadedRecords(
+          expectOk(
+            await callArgs(page, "loadRecords", [
+              {
+                name: "backup-source",
+                collections: sourceCollections,
+                sequences: sourceSequences,
+              },
+            ]),
+          ),
+        );
+        const sourceVersion = expectNumberValue(
+          await callArgs(page, "version", [source]),
+        );
+
+        const targetAbsent = async (name: string): Promise<void> => {
+          const names = parseStringArray(await call(page, "listDbs"));
+          assert.ok(
+            !names.includes(`koidb:${name}`),
+            `failed restore left database "${name}"`,
+          );
+          assert.equal(expectOk(await call(page, "readMeta", name)), null);
+        };
+        const sourceReadable = async (handle: number): Promise<void> => {
+          assert.deepEqual(
+            expectOk(await callArgs(page, "read", [handle, "orders", "o1"])),
+            { id: "o1", status: "open", amount: 10 },
+          );
+          assert.deepEqual(
+            expectOk(await callArgs(page, "read", [handle, "orders", 7])),
+            { id: 7, status: "open", amount: 7 },
+          );
+        };
+        const expectRestoreFailure = async (
+          backup: unknown,
+          name: string,
+          code: string,
+          className: string,
+        ): Promise<void> => {
+          await targetAbsent(name);
+          expectError(await call(page, "restore", { backup, name }), code, className);
+          await targetAbsent(name);
+          await sourceReadable(source);
+        };
+        const expectRetry = async (name: string): Promise<void> => {
+          const restored = expectCreated(
+            await call(page, "restore", { backup: backupJson, name }),
+          );
+          assert.equal(restored.info.version, view.database.version);
+          assert.equal(restored.info.dbId, view.database.dbId);
+          assert.deepEqual(
+            expectOk(await callArgs(page, "read", [restored.handle, "orders", 7])),
+            { id: 7, status: "open", amount: 7 },
+          );
+          expectNull(await call(page, "close", restored.handle));
+        };
+
+        const truncated = backupJson.slice(0, Math.floor(backupJson.length / 2));
+        await expectRestoreFailure(
+          truncated,
+          "restore-truncated",
+          "corruption",
+          "OfflineCorruptionError",
+        );
+        await expectRetry("restore-truncated");
+
+        const checksumBackup = JSON.parse(backupJson) as unknown;
+        if (!isRecord(checksumBackup) || !isRecord(checksumBackup.checksum)) {
+          throw new Error("backup checksum is missing");
+        }
+        const checksumValue = checksumBackup.checksum.value;
+        if (typeof checksumValue !== "string") {
+          throw new Error("backup checksum is malformed");
+        }
+        checksumBackup.checksum.value = `${
+          checksumValue[0] === "0" ? "1" : "0"
+        }${checksumValue.slice(1)}`;
+        await expectRestoreFailure(
+          checksumBackup,
+          "restore-checksum",
+          "corruption",
+          "OfflineCorruptionError",
+        );
+        await expectRetry("restore-checksum");
+
+        const unknownFormat = JSON.parse(backupJson) as unknown;
+        if (!isRecord(unknownFormat)) throw new Error("backup is malformed");
+        unknownFormat.format = "other-backup";
+        await expectRestoreFailure(
+          unknownFormat,
+          "restore-format",
+          "corruption",
+          "OfflineCorruptionError",
+        );
+
+        const tooOld = JSON.parse(backupJson) as unknown;
+        if (!isRecord(tooOld)) throw new Error("backup is malformed");
+        tooOld.formatVersion = 0;
+        await expectRestoreFailure(
+          tooOld,
+          "restore-version-old",
+          "corruption",
+          "OfflineCorruptionError",
+        );
+
+        const tooNew = JSON.parse(backupJson) as unknown;
+        if (!isRecord(tooNew)) throw new Error("backup is malformed");
+        tooNew.formatVersion = 2;
+        await expectRestoreFailure(
+          tooNew,
+          "restore-version-new",
+          "format_too_new",
+          "OfflineFormatTooNewError",
+        );
+
+        expectNull(await call(page, "installCommitFailureInjection"));
+        try {
+          expectNull(await call(page, "setCommitFailureMode", "quota"));
+          await expectRestoreFailure(
+            backupJson,
+            "restore-quota",
+            "quota",
+            "OfflineQuotaError",
+          );
+        } finally {
+          expectNull(await call(page, "removeCommitFailureInjection"));
+        }
+        await expectRetry("restore-quota");
+
+        expectNull(await call(page, "installCommitFailureInjection"));
+        try {
+          expectNull(await call(page, "setCommitFailureMode", "abort"));
+          await expectRestoreFailure(
+            backupJson,
+            "restore-interrupted",
+            "corruption",
+            "OfflineCorruptionError",
+          );
+        } finally {
+          expectNull(await call(page, "removeCommitFailureInjection"));
+        }
+        await expectRetry("restore-interrupted");
+
+        const afterMeta = expectMeta(await call(page, "readMeta", "backup-source"));
+        assert.deepEqual(afterMeta, sourceMeta);
+        assert.equal(
+          expectNumberValue(await callArgs(page, "version", [source])),
+          sourceVersion,
+        );
+        const afterRecords = parseLoadedRecords(
+          expectOk(
+            await callArgs(page, "loadRecords", [
+              {
+                name: "backup-source",
+                collections: sourceCollections,
+                sequences: sourceSequences,
+              },
+            ]),
+          ),
+        );
+        assert.deepEqual(afterRecords, sourceRecords);
+
+        expectNull(await call(page, "close", source));
+        const reopened = expectCreated(
+          await call(page, "open", { name: "backup-source" }),
+        );
+        assert.equal(reopened.info.dbId, view.database.dbId);
+        assert.equal(reopened.info.version, sourceVersion);
+        await sourceReadable(reopened.handle);
+        backupSourceHandle = reopened.handle;
+      });
+
+      await check("invalid backups are rejected before IndexedDB opens", async () => {
+        assert.ok(backupJson.length > 0, "backup JSON is empty");
+        const target = "validation-no-open";
+        const noOpenPage = await openPage(
+          activeContext,
+          server.url,
+          `(() => {
+            const original = IDBFactory.prototype.open;
+            let opens = 0;
+            Object.defineProperty(window, "__offlineIdbOpens", {
+              get: () => opens,
+              configurable: true,
+            });
+            IDBFactory.prototype.open = function(...args) {
+              opens += 1;
+              return original.apply(this, args);
+            };
+          })();`,
+        );
+        try {
+          const checksumBackup = JSON.parse(backupJson) as unknown;
+          if (!isRecord(checksumBackup) || !isRecord(checksumBackup.checksum)) {
+            throw new Error("backup checksum is missing");
+          }
+          const checksumValue = checksumBackup.checksum.value;
+          if (typeof checksumValue !== "string") {
+            throw new Error("backup checksum is malformed");
+          }
+          checksumBackup.checksum.value = `${
+            checksumValue[0] === "0" ? "1" : "0"
+          }${checksumValue.slice(1)}`;
+
+          const tooNew = JSON.parse(backupJson) as unknown;
+          if (!isRecord(tooNew)) throw new Error("backup is malformed");
+          tooNew.formatVersion = 2;
+
+          const badTimestamp = JSON.parse(backupJson) as unknown;
+          if (!isRecord(badTimestamp)) throw new Error("backup is malformed");
+          badTimestamp.exportedAt = "yesterday";
+
+          const truncated = backupJson.slice(
+            0,
+            Math.floor(backupJson.length / 2),
+          );
+          const cases: Array<{
+            readonly backup: unknown;
+            readonly code: string;
+            readonly name: string;
+          }> = [
+            { backup: truncated, code: "corruption", name: "OfflineCorruptionError" },
+            { backup: checksumBackup, code: "corruption", name: "OfflineCorruptionError" },
+            { backup: tooNew, code: "format_too_new", name: "OfflineFormatTooNewError" },
+            { backup: badTimestamp, code: "corruption", name: "OfflineCorruptionError" },
+          ];
+          for (const entry of cases) {
+            expectError(
+              await call(noOpenPage, "restore", {
+                backup: entry.backup,
+                name: target,
+              }),
+              entry.code,
+              entry.name,
+            );
+            assert.equal(await idbOpens(noOpenPage), 0);
+            const names = parseStringArray(await call(noOpenPage, "listDbs"));
+            assert.ok(!names.includes(`koidb:${target}`));
+          }
+        } finally {
+          await noOpenPage.close();
+        }
+      });
+
+      await check("restore refuses an existing database without changing it", async () => {
+        assert.ok(backupJson.length > 0, "backup JSON is empty");
+        const existing = expectCreated(
+          await call(page, "create", {
+            name: "restore-existing",
+            collections: ["orders"],
+          }),
+        );
+        const existingWrite = expectBatch(
+          await callArgs(page, "batch", [
+            existing.handle,
+            [
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "keep", status: "open", amount: 1 },
+              },
+            ],
+          ]),
+        );
+        assert.equal(existingWrite.version, 1);
+        const existingMeta = expectMeta(
+          await call(page, "readMeta", "restore-existing"),
+        );
+        expectNull(await call(page, "close", existing.handle));
+
+        expectError(
+          await call(page, "restore", {
+            backup: backupJson,
+            name: "restore-existing",
+          }),
+          "already_exists",
+          "OfflineAlreadyExistsError",
+        );
+        const afterMeta = expectMeta(
+          await call(page, "readMeta", "restore-existing"),
+        );
+        assert.deepEqual(afterMeta, existingMeta);
+        const reopened = expectCreated(
+          await call(page, "open", { name: "restore-existing" }),
+        );
+        assert.deepEqual(
+          expectOk(await callArgs(page, "read", [reopened.handle, "orders", "keep"])),
+          { id: "keep", status: "open", amount: 1 },
+        );
+        expectNull(await call(page, "close", reopened.handle));
+      });
+
+      await check("a hard-killed restore leaves an empty target until removed", async () => {
+        assert.ok(backupView !== undefined, "backup export did not run");
+        assert.ok(backupJson.length > 0, "backup JSON is empty");
+        const target = "restore-hard-kill";
+        const fresh = await launchSeededProfile(
+          options.channel,
+          new URL(server.url).origin,
+        );
+        let context = fresh.context;
+        let restorePage: Page | undefined;
+        try {
+          restorePage = await openPage(context, server.url);
+          const grant: unknown = await restorePage.evaluate(async () => ({
+            granted: await navigator.storage.persist(),
+            persisted: await navigator.storage.persisted(),
+          }));
+          if (!isRecord(grant) || grant.granted !== true || grant.persisted !== true) {
+            throw new Error("hard-kill profile did not grant persistent storage");
+          }
+          expectNull(await call(restorePage, "installMidTransactionBlock"));
+          let blocked = false;
+          const blockedSignal = new Promise<void>((resolve) => {
+            const listener = (message: ConsoleMessage): void => {
+              if (message.text() === "__koidb_mid_transaction_blocked__") {
+                blocked = true;
+                restorePage?.off("console", listener);
+                resolve();
+              }
+            };
+            restorePage?.on("console", listener);
+          });
+          const pending = call(restorePage, "restore", {
+            backup: backupJson,
+            name: target,
+          });
+          await Promise.race([blockedSignal, delay(5_000)]);
+          assert.ok(blocked, "restore never wrote a record before the kill");
+          killBrowserForProfile(fresh.profile);
+          await pending.catch(() => {});
+          await Promise.race([context.close().catch(() => {}), delay(5_000)]);
+
+          context = await launchWithRetry(fresh.profile, options.channel);
+          restorePage = await openPage(context, server.url);
+          const names = parseStringArray(await call(restorePage, "listDbs"));
+          assert.ok(
+            names.includes(`koidb:${target}`),
+            "killed restore did not leave the schema-only target",
+          );
+          assert.equal(
+            expectOk(await call(restorePage, "readMeta", target)),
+            null,
+            "killed restore wrote metadata",
+          );
+          assert.equal(
+            expectNumberValue(await call(restorePage, "recordCount", target)),
+            0,
+            "killed restore left a partial record",
+          );
+          expectError(
+            await call(restorePage, "restore", {
+              backup: backupJson,
+              name: target,
+            }),
+            "already_exists",
+            "OfflineAlreadyExistsError",
+          );
+
+          await restorePage.evaluate(
+            (name) =>
+              new Promise<void>((resolve, reject) => {
+                const request = indexedDB.deleteDatabase(name);
+                request.onsuccess = () => resolve();
+                request.onerror = () => reject(request.error);
+                request.onblocked = () => reject(new Error("deletion is blocked"));
+              }),
+            `koidb:${target}`,
+          );
+          const restored = expectCreated(
+            await call(restorePage, "restore", {
+              backup: backupJson,
+              name: target,
+            }),
+          );
+          assert.equal(restored.info.name, target);
+          assert.equal(restored.info.dbId, backupView.database.dbId);
+          assert.equal(restored.info.version, backupView.database.version);
+          assert.deepEqual(
+            expectOk(
+              await callArgs(restorePage, "read", [restored.handle, "orders", 7]),
+            ),
+            { id: 7, status: "open", amount: 7 },
+          );
+          expectNull(await call(restorePage, "close", restored.handle));
+        } finally {
+          if (restorePage !== undefined) {
+            await restorePage.close().catch(() => {});
+          }
+          await context.close().catch(() => {});
+          await rm(fresh.profile, { recursive: true, force: true });
+        }
       });
 
       await check("exported error classes expose stable codes", async () => {
