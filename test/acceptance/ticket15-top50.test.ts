@@ -240,6 +240,42 @@ describe("top-K: incremental ordered results", () => {
     seen.unsubscribe();
   });
 
+  it("detects a missing sort field that arrives while the index is disabled", () => {
+    resetTopKStats();
+    setRangeIndexEnabled(true);
+    const db = createDb();
+    const orders = db.createCollection<Order>("orders");
+    orders.insert({ id: "a", status: "pending", amount: 5 });
+    orders.insert({ id: "b", status: "pending", amount: 4 });
+
+    const query = orders
+      .where({ status: "pending" })
+      .orderBy("amount", "asc")
+      .limit(2);
+    const seen = watch(query);
+    assert.equal(topKStats.plans, 1);
+    assert.deepEqual(ids(seen.rows[0]!), ["b", "a"]);
+
+    setRangeIndexEnabled(false);
+    try {
+      orders.insert({ id: "missing", status: "pending" });
+      assert.deepEqual(ids(seen.rows.at(-1)!), ["missing", "b"]);
+      latest(query, seen.rows);
+
+      orders.update("missing", { note: "still missing" });
+      latest(query, seen.rows);
+    } finally {
+      setRangeIndexEnabled(true);
+    }
+
+    orders.update("a", { amount: 0 });
+    assert.deepEqual(ids(seen.rows.at(-1)!), ["missing", "a"]);
+    latest(query, seen.rows);
+    assert.ok(topKStats.fallbacks > 0);
+
+    seen.unsubscribe();
+  });
+
   it("falls back when any row lacks the sort field", () => {
     resetTopKStats();
     const { orders } = setup();

@@ -82,12 +82,25 @@ export class TopKSubscription implements IncrementalSubscription {
       topKStats.fallbacks += 1;
       return undefined;
     }
+    const deltas = changes.get(this.#name);
+    if (deltas !== undefined) {
+      for (const [, delta] of deltas) {
+        if (
+          (delta.before !== undefined && !hasField(delta.before, this.#field)) ||
+          (delta.after !== undefined && !hasField(delta.after, this.#field))
+        ) {
+          this.#supported = false;
+          topKStats.fallbacks += 1;
+          return undefined;
+        }
+      }
+    }
+
     if (!isRangeIndexEnabled()) {
       topKStats.fallbacks += 1;
       return undefined;
     }
 
-    const deltas = changes.get(this.#name);
     if (deltas === undefined || deltas.size === 0) {
       topKStats.updates += 1;
       return this.#currentRows();
@@ -95,14 +108,6 @@ export class TopKSubscription implements IncrementalSubscription {
 
     let rebuild = false;
     for (const [id, delta] of deltas) {
-      if (
-        (delta.before !== undefined && !hasField(delta.before, this.#field)) ||
-        (delta.after !== undefined && !hasField(delta.after, this.#field))
-      ) {
-        this.#supported = false;
-        topKStats.fallbacks += 1;
-        return undefined;
-      }
       if (this.#cached.has(id)) {
         rebuild = true;
         continue;

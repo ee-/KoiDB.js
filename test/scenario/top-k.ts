@@ -528,6 +528,64 @@ export function runTopKDifferential(seed: number): TopKDifferentialSummary {
   notifications += events.length - fallbackEvents;
   setRangeIndexEnabled(true);
 
+  // Regression: a missing sort field must be detected even while the index is
+  // disabled, so a later enabled update cannot drop that row from delivery.
+  const regressionDb = createDb();
+  const regressionOrders = regressionDb.createCollection<RangeRow>(COLLECTION);
+  regressionOrders.insert({ id: "a", status: "pending", amount: 5 });
+  regressionOrders.insert({ id: "b", status: "pending", amount: 4 });
+  const regressionQuery = regressionOrders
+    .where({ status: "pending" })
+    .orderBy("amount", "asc")
+    .limit(2);
+  const regressionDeliveries: RangeRow[][] = [];
+  const stopRegression = regressionQuery.subscribe((rows) => {
+    regressionDeliveries.push(rows);
+  });
+  same(
+    seed,
+    TOP_K_STEPS + 1,
+    "missing-field regression initial",
+    regressionQuery.exec(),
+    regressionDeliveries[0],
+  );
+  const regressionFallbacks = topKStats.fallbacks;
+
+  setRangeIndexEnabled(false);
+  try {
+    regressionOrders.insert({ id: "missing", status: "pending" });
+    same(
+      seed,
+      TOP_K_STEPS + 1,
+      "missing-field regression insert",
+      regressionQuery.exec(),
+      regressionDeliveries.at(-1),
+    );
+    regressionOrders.update("missing", { note: "still missing" });
+    same(
+      seed,
+      TOP_K_STEPS + 1,
+      "missing-field regression update",
+      regressionQuery.exec(),
+      regressionDeliveries.at(-1),
+    );
+  } finally {
+    setRangeIndexEnabled(true);
+  }
+
+  regressionOrders.update("a", { amount: 0 });
+  same(
+    seed,
+    TOP_K_STEPS + 2,
+    "missing-field regression enabled update",
+    regressionQuery.exec(),
+    regressionDeliveries.at(-1),
+  );
+  if (topKStats.fallbacks <= regressionFallbacks) {
+    throw new Error("missing-field regression did not fall back");
+  }
+  stopRegression();
+
   const summary: TopKDifferentialSummary = {
     seed,
     steps: steps.length + 1,
