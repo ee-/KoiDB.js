@@ -108,6 +108,45 @@ them does not change stored state. Runtime validation rejects arrays, class
 instances, nested values, `undefined`, accessors, non-enumerable properties,
 symbol keys, and invalid ids.
 
+## Offline (browser, optional)
+
+`koidb/offline` is a separate entry point for a durable single-writer database.
+It requires a secure context and a tested desktop Chromium; other engines must
+pass the same capability matrix before they are supported. The in-memory API is
+unchanged and remains dependency-free.
+
+```ts
+import {
+  createOfflineDb,
+  openOfflineDb,
+  probeOfflineSupport,
+} from "koidb/offline";
+
+const support = await probeOfflineSupport();
+if (!support.indexedDB || !support.locks || !support.persistApi || !support.strictDurability) {
+  // Fall back to the in-memory database.
+}
+
+const db = await createOfflineDb({
+  name: "orders",
+  collections: ["orders", "inventory"],
+});
+db.dbId;
+await db.close();
+
+// Later, in another session:
+const reopened = await openOfflineDb({ name: "orders" });
+await reopened.close();
+```
+
+Creating and opening require IndexedDB, Web Locks, persistent storage
+permission, and strict IndexedDB durability. `createOfflineDb` never overwrites
+an existing database; `openOfflineDb` never creates one. Errors extend
+`OfflineError` and expose a stable `code`: `capability`, `permission`, `busy`,
+`not_found`, `already_exists`, `format_too_new`, `corruption`, `quota`, or
+`conflict`. One exclusive Web Lock is held per database until `close()`; a
+second window receives `busy` and can retry after the owner exits.
+
 ## Development
 
 Requires Node.js >= 18. Browser tests require a Playwright Chromium build
@@ -120,8 +159,10 @@ npm run check           # strict TypeScript, includes type-negative tests
 npm run test:unit       # node:test unit suite, including seeded scenarios
 npm run test:acceptance # node:test acceptance suite (tsx)
 npm run test:browser    # esbuild + Playwright Chromium run
+npm run test:offline    # build + Playwright Chromium offline suite
+npm run test:chrome     # offline suite with installed Chrome Stable (optional)
 npm run test:pack       # npm pack + temp consumer in Node and Chromium
-npm test                # build, check, and all four test suites
+npm test                # build, check, and all five test suites
 
 npx tsx --test test/unit/differential.test.ts  # differential seeds + backfill only
 npx tsx --test test/unit/batch-differential.test.ts  # atomic batch seeds only

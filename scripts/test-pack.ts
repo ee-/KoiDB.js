@@ -45,7 +45,13 @@ try {
   const manifest = packed[0];
   if (manifest === undefined) throw new Error("npm pack produced no artifact");
   const packedPaths = new Set(manifest.files.map((file) => file.path));
-  for (const required of ["package.json", "dist/index.js", "dist/index.d.ts"]) {
+  for (const required of [
+    "package.json",
+    "dist/index.js",
+    "dist/index.d.ts",
+    "dist/offline/index.js",
+    "dist/offline/index.d.ts",
+  ]) {
     if (!packedPaths.has(required)) {
       throw new Error(`Tarball is missing ${required}`);
     }
@@ -61,6 +67,11 @@ try {
   await writeFile(
     join(consumer, "consumer.mjs"),
     `import { createDb } from "koidb";
+import {
+  OfflineCapabilityError,
+  createOfflineDb,
+  probeOfflineSupport,
+} from "koidb/offline";
 
 const db = createDb();
 const orders = db.createCollection("orders");
@@ -165,6 +176,30 @@ if (!abortedBatch) throw new Error("aborting batch did not throw");
 if (orders.get("rollback-o") !== undefined) throw new Error("aborted batch leaked a record");
 if (stock.get("s1")?.quantity !== 4) throw new Error("aborted batch changed stock");
 if (db.version !== versionBeforeBatch + 1) throw new Error("aborted batch changed version");
+
+const support = await probeOfflineSupport();
+if (
+  typeof support.indexedDB !== "boolean" ||
+  typeof support.locks !== "boolean" ||
+  typeof support.persistApi !== "boolean" ||
+  typeof support.strictDurability !== "boolean"
+) {
+  throw new Error("offline support probe returned malformed flags");
+}
+if (typeof OfflineCapabilityError !== "function") {
+  throw new Error("offline error class was not exported");
+}
+if (typeof indexedDB === "undefined") {
+  let capability = false;
+  try {
+    await createOfflineDb({ name: "pack-node" });
+  } catch (error) {
+    capability = error?.code === "capability";
+  }
+  if (!capability) {
+    throw new Error("offline create outside a browser did not report capability");
+  }
+}
 globalThis.__koidbConsumer = {
   ok: true,
   stringKey: orders.get("1").status,
@@ -176,6 +211,7 @@ console.log("pack-consumer-node: ok");
   await writeFile(
     join(consumer, "consumer.ts"),
     `import { createDb, type Collection, type Key, type Query, type Transaction } from "koidb";
+import type { OfflineDatabase, OfflineSupport } from "koidb/offline";
 
 interface Order {
   readonly id: string;
@@ -207,6 +243,12 @@ if (found && found.amount < 0) throw new Error(String(key));
 if (updated && deleted) throw new Error("unexpected hit state");
 if (queried.length > 0 && queried[0].amount < 0) throw new Error("unexpected query result");
 if (version < 0 || batched !== true) throw new Error("unexpected batch declaration result");
+export function checkOfflineTypes(
+  support: OfflineSupport,
+  database: OfflineDatabase,
+): boolean {
+  return support.indexedDB && database.formatVersion >= 1;
+}
 export {};
 `,
   );
@@ -249,6 +291,9 @@ export {};
   }
   if (installedManifest.types !== "./dist/index.d.ts" || installedManifest.exports === undefined) {
     throw new Error("Published package does not expose declarations");
+  }
+  if (!("./offline" in installedManifest.exports)) {
+    throw new Error("Published package does not expose the offline entry");
   }
   console.log("pack: zero runtime dependencies");
 

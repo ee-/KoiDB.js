@@ -9,6 +9,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./offline": {
+      "types": "./dist/offline/index.d.ts",
+      "import": "./dist/offline/index.js"
     }
   },
   "files": [
@@ -24,8 +28,10 @@
     "test:unit": "tsx --test test/unit/*.test.ts",
     "test:acceptance": "tsx --test test/acceptance/*.test.ts",
     "test:browser": "tsx scripts/browser/run.ts",
+    "test:offline": "npm run build && tsx scripts/browser/offline.ts",
+    "test:chrome": "npm run build && tsx scripts/browser/offline.ts --channel chrome",
     "test:pack": "tsx scripts/test-pack.ts",
-    "test": "npm run build && npm run check && npm run test:unit && npm run test:acceptance && npm run test:browser && npm run test:pack",
+    "test": "npm run build && npm run check && npm run test:unit && npm run test:acceptance && npm run test:browser && npm run test:offline && npm run test:pack",
     "prepack": "npm run build",
     "bench:node": "tsx bench/run-node.ts",
     "bench:browser": "tsx bench/run-browser.ts",
