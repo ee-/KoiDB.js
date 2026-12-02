@@ -23,3 +23,8 @@ Atomic batches, query subscriptions, and the optional durable browser adapter mu
 - Direct writes keep the synchronous v0.1 API and are their own commits.
 - The core carries one internal commit path with a per-collection changed-key delta; later tickets hook durability and subscription delivery there without changing this contract.
 - Validation, versioning, and ordering rules are shared by memory and durable modes.
+- Direct collection writes inside a batch throw and poison the batch; writes inside a batch must go through the transaction.
+- Any failed transaction operation aborts the whole batch, even when the callback catches the error.
+- Transaction, transaction-collection, and batch-created query handles are invalid once the batch ends; using them throws.
+- Staging copies every touched collection, so a batch costs O(total rows in the touched collections), not O(changed rows). Direct writes remain O(1).
+- Async callbacks are rejected as thenables; the returned promise is neutralised so its rejection cannot surface as an unhandled rejection.

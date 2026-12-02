@@ -59,9 +59,13 @@ db.batch((tx) => {
 - `db.batch(fn)` runs `fn` with a `Transaction` and publishes every write made
   through it as one commit. A normal return commits; a throw aborts and keeps the
   previous records, order, and version. Nested batches, `createCollection` inside
-  a batch, and thenable callback results throw. Transaction reads and queries see
-  staged writes; reads outside the batch only see the last commit. Queries
-  created inside a batch are only valid while it runs.
+  a batch, direct collection writes inside the batch, and thenable callback
+  results throw. A failed transaction operation poisons the batch, so catching
+  the error still aborts the whole batch. Transaction, transaction-collection,
+  and batch-created query handles are invalid after the batch. Transaction reads
+  and queries see staged writes; reads outside the batch only see the last
+  commit. Async callbacks are rejected as thenables, and the returned promise is
+  neutralised so the rejection cannot surface as an unhandled rejection.
 - `db.createCollection<T>(name)` creates a collection. The name must be a
   non-empty string. A duplicate name in the same database throws.
 - `collection.insert(record)` validates and copies a record. Records are plain
@@ -77,7 +81,10 @@ db.batch((tx) => {
 - `collection.delete(id)` validates the key, then returns `true` when the record
   existed and `false` otherwise.
 - `collection.insert`, `update`, and `delete` are each one-write commits. Direct
-  writes are rejected inside `db.batch`; use the transaction instead.
+  writes inside `db.batch` throw, poison the batch, and abort it; use the
+  transaction instead. A batch stages a copy of every collection it writes, so
+  its cost is O(total rows in the touched collections); direct writes remain
+  O(1).
 - `collection.where(conditions)` starts an immutable query. Conditions are flat
   scalar equality tests, combined with AND, including repeated `where` calls.
 - `query.orderBy(field, direction)` orders one field. Ascending ranks missing,

@@ -3,7 +3,6 @@ import {
   applyPatch,
   rowMapsEqual,
   rowsEqual,
-  type CommitChanges,
   type RowDelta,
   type RowMap,
 } from "./internal.js";
@@ -138,10 +137,11 @@ export class TransactionImpl implements Transaction {
     try {
       const snapshot = snapshotRecord(record);
       const id = snapshot.id;
-      const rows = this.#stage(name);
-      if (rows.has(id)) {
+      const current = this.#staged.get(name) ?? this.#database.rowsOf(name);
+      if (current.has(id)) {
         throw duplicateKeyError(name, id);
       }
+      const rows = this.#stage(name);
       const before = this.#database.rowsOf(name).get(id);
       this.#track(name, id, before, snapshot, before !== undefined);
       rows.set(id, snapshot);

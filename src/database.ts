@@ -11,8 +11,8 @@ import type {
   Collection,
   CollectionRecord,
   Database,
-  Key,
   Transaction,
+  TransactionCollection,
 } from "./types.js";
 import {
   duplicateKeyError,
@@ -29,6 +29,15 @@ function isThenable(value: unknown): boolean {
     return typeof (value as { then?: unknown }).then === "function";
   } catch {
     return true;
+  }
+}
+
+function neutraliseThenable(value: unknown): void {
+  // Async callbacks are rejected; consume their rejection instead of leaving it unhandled.
+  try {
+    void Promise.resolve(value).catch(() => {});
+  } catch {
+    // A hostile thenable cannot be observed further.
   }
 }
 
@@ -71,10 +80,19 @@ export class DatabaseImpl implements Database {
     this.#batchActive = true;
     const transaction = new TransactionImpl(this);
     this.#activeTransaction = transaction;
+    // Keep commit, abort, and staging methods off the object user code sees.
+    const facade: Transaction = {
+      collection<T extends CollectionRecord<T>>(
+        name: string,
+      ): TransactionCollection<T> {
+        return transaction.collection<T>(name);
+      },
+    };
     let result: R;
     try {
-      result = fn(transaction);
+      result = fn(facade);
       if (isThenable(result)) {
+        neutraliseThenable(result);
         throw new Error("db.batch callback must not return a thenable");
       }
     } catch (error) {
