@@ -486,6 +486,26 @@ function timeBulkLoad(data: ScaleData): BulkLoadResult[] {
   return results;
 }
 
+const SERIAL_THROUGHPUT_ATTEMPTS = 20;
+
+function timeSerialThroughput(
+  implementation: BenchImplementation,
+  data: ScaleData,
+): number {
+  for (let attempt = 0; attempt < SERIAL_THROUGHPUT_ATTEMPTS; attempt += 1) {
+    const store = buildStore(implementation, data.rows);
+    const start = performance.now();
+    for (let index = 0; index < data.serial.length; index += 1) {
+      store.insert(data.serial[index]!);
+    }
+    const elapsedMs = performance.now() - start;
+    if (elapsedMs > 0) return elapsedMs;
+  }
+  throw new Error(
+    `${implementation.name} serial insert throughput stayed below clock resolution after ${SERIAL_THROUGHPUT_ATTEMPTS} fresh-store attempts`,
+  );
+}
+
 function timeSerialInserts(data: ScaleData): SerialInsertResult[] {
   const results: SerialInsertResult[] = [];
   for (const implementation of IMPLEMENTATIONS) {
@@ -493,10 +513,7 @@ function timeSerialInserts(data: ScaleData): SerialInsertResult[] {
     for (const record of data.serial) warmup.insert(record);
     const runs: BenchRun[] = [];
     for (let repetition = 0; repetition < SERIAL_INSERT_REPETITIONS; repetition += 1) {
-      const throughputStore = buildStore(implementation, data.rows);
-      const start = performance.now();
-      for (let index = 0; index < data.serial.length; index += 1) throughputStore.insert(data.serial[index]!);
-      const elapsedMs = performance.now() - start;
+      const elapsedMs = timeSerialThroughput(implementation, data);
 
       const latencyStore = buildStore(implementation, data.rows);
       const latencies = new Array<number>(data.serial.length);
@@ -638,8 +655,9 @@ export function runBenchSuite(options: BenchSuiteOptions): BenchSuiteResult {
       "Order-backfill round timings cover only the update and the post-update top-50 re-query; the pre-update top-50 fetch/validation and post-timing assertions run outside the timer, and setup dataset loads are excluded.",
       "80% of point operations select keys from the hot 20% of rows; 20% select cold keys.",
       "Throughput passes wrap the entire operation loop in one performance.now() pair, so throughput contains no per-operation timers. Latency passes replay the identical operation sequence on a separate fresh store with per-operation performance.now() pairs; p50/p99 and per-type counts come from that pass. Aggregates are medians across repetitions, and per-type throughput is that type's count divided by the throughput pass's elapsed time.",
+      "Serial-insert throughput passes that complete below the runtime clock resolution are retried on a fresh store, and only a measurable elapsed time is used.",
       "Timer-pair overhead is calibrated before timing as the median of empty performance.now() pairs after a warmup and reported as timerOverheadMs.",
-      "Chromium's performance.now() resolution can quantize sub-resolution operations to 0 ms; zero p50/p99 entries are measured values, while throughput uses total elapsed time.",
+      "Chromium's performance.now() resolution can quantize sub-resolution operations to 0 ms; zero p50/p99 entries are measured values, while throughput uses a separately timed pass that is retried if it completes below resolution.",
       "Node and Chromium ran sequentially on the same host; absolute values are machine-specific.",
     ],
   };

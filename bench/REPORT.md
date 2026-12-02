@@ -41,6 +41,7 @@ npm run bench
 - Percentile method: nearest-rank; per-operation clock: `performance.now()`
 - Timer-pair overhead: node 0.041 µs/pair, chromium 0.000 µs/pair; median of empty `performance.now()` pairs after warmup, calibrated before timing.
 - Throughput pass: one `performance.now()` pair around the entire operation loop on a fresh store; no per-operation timers.
+- A serial-insert throughput pass that completes below clock resolution is retried on a fresh store; only a measurable elapsed time is used.
 - Latency pass: a separate fresh store replays the same operations with per-operation `performance.now()` pairs; p50/p99 and read/update counts come from this pass, and its elapsed time is not used for throughput.
 - Cold-start samples: 20
 - Bulk-load repetitions: 3
@@ -68,57 +69,57 @@ YCSB A is a 50.00% read / 50.00% update mix by construction. YCSB B targets 95% 
 
 | Workload | Implementation | Total ops/s | Read count | Read ops/s | Read p50 / p99 ms | Update count | Update ops/s | Update p50 / p99 ms |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| ycsb-a | native | 31,155,333 | 15,000 | 15,577,667 | 0.0000 / 0.0001 | 15,000 | 15,577,667 | 0.0000 / 0.0002 |
-| ycsb-a | koi | 2,721,788 | 15,000 | 1,360,894 | 0.0003 / 0.0006 | 15,000 | 1,360,894 | 0.0004 / 0.0007 |
-| ycsb-a | lokijs | 327,402 | 15,000 | 163,701 | 0.0004 / 0.0008 | 15,000 | 163,701 | 0.0062 / 0.0083 |
-| ycsb-b | native | 55,965,868 | 28,497 | 53,161,978 | 0.0000 / 0.0001 | 1,503 | 2,803,890 | 0.0000 / 0.0001 |
-| ycsb-b | koi | 3,140,279 | 28,497 | 2,982,951 | 0.0003 / 0.0006 | 1,503 | 157,328 | 0.0004 / 0.0007 |
-| ycsb-b | lokijs | 1,412,826 | 28,497 | 1,342,043 | 0.0004 / 0.0006 | 1,503 | 70,783 | 0.0046 / 0.0056 |
-| ycsb-c | native | 68,610,635 | 30,000 | 68,610,635 | 0.0000 / 0.0000 | 0 | — | — |
-| ycsb-c | koi | 2,925,866 | 30,000 | 2,925,866 | 0.0003 / 0.0005 | 0 | — | — |
-| ycsb-c | lokijs | 2,210,203 | 30,000 | 2,210,203 | 0.0004 / 0.0006 | 0 | — | — |
+| ycsb-a | native | 50,579,557 | 15,000 | 25,289,779 | 0.0000 / 0.0001 | 15,000 | 25,289,779 | 0.0000 / 0.0002 |
+| ycsb-a | koi | 2,652,227 | 15,000 | 1,326,113 | 0.0003 / 0.0007 | 15,000 | 1,326,113 | 0.0004 / 0.0008 |
+| ycsb-a | lokijs | 281,531 | 15,000 | 140,766 | 0.0006 / 0.0011 | 15,000 | 140,766 | 0.0064 / 0.0100 |
+| ycsb-b | native | 54,269,960 | 28,497 | 51,551,035 | 0.0000 / 0.0001 | 1,503 | 2,718,925 | 0.0000 / 0.0002 |
+| ycsb-b | koi | 2,732,282 | 28,497 | 2,595,395 | 0.0003 / 0.0006 | 1,503 | 136,887 | 0.0004 / 0.0009 |
+| ycsb-b | lokijs | 1,161,332 | 28,497 | 1,103,149 | 0.0005 / 0.0010 | 1,503 | 58,183 | 0.0067 / 0.0198 |
+| ycsb-c | native | 60,326,851 | 30,000 | 60,326,851 | 0.0000 / 0.0001 | 0 | — | — |
+| ycsb-c | koi | 2,533,516 | 30,000 | 2,533,516 | 0.0003 / 0.0007 | 0 | — | — |
+| ycsb-c | lokijs | 2,256,692 | 30,000 | 2,256,692 | 0.0004 / 0.0007 | 0 | — | — |
 
 ### node — 100,000 rows
 
 | Workload | Implementation | Total ops/s | Read count | Read ops/s | Read p50 / p99 ms | Update count | Update ops/s | Update p50 / p99 ms |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| ycsb-a | native | 7,685,245 | 7,500 | 3,842,623 | 0.0001 / 0.0004 | 7,500 | 3,842,623 | 0.0002 / 0.0005 |
-| ycsb-a | koi | 1,364,825 | 7,500 | 682,413 | 0.0007 / 0.0012 | 7,500 | 682,413 | 0.0008 / 0.0013 |
-| ycsb-a | lokijs | 38,830 | 7,500 | 19,415 | 0.0009 / 0.0018 | 7,500 | 19,415 | 0.0487 / 0.0627 |
-| ycsb-b | native | 22,322,791 | 14,286 | 21,260,226 | 0.0000 / 0.0003 | 714 | 1,062,565 | 0.0001 / 0.0004 |
-| ycsb-b | koi | 1,208,764 | 14,286 | 1,151,226 | 0.0006 / 0.0013 | 714 | 57,537 | 0.0008 / 0.0015 |
-| ycsb-b | lokijs | 242,492 | 14,286 | 230,949 | 0.0008 / 0.0014 | 714 | 11,543 | 0.0502 / 0.0733 |
-| ycsb-c | native | 14,569,005 | 15,000 | 14,569,005 | 0.0000 / 0.0003 | 0 | — | — |
-| ycsb-c | koi | 1,593,844 | 15,000 | 1,593,844 | 0.0006 / 0.0011 | 0 | — | — |
-| ycsb-c | lokijs | 620,997 | 15,000 | 620,997 | 0.0007 / 0.0012 | 0 | — | — |
+| ycsb-a | native | 7,039,088 | 7,500 | 3,519,544 | 0.0001 / 0.0003 | 7,500 | 3,519,544 | 0.0002 / 0.0006 |
+| ycsb-a | koi | 1,254,950 | 7,500 | 627,475 | 0.0006 / 0.0011 | 7,500 | 627,475 | 0.0007 / 0.0013 |
+| ycsb-a | lokijs | 43,530 | 7,500 | 21,765 | 0.0009 / 0.0017 | 7,500 | 21,765 | 0.0420 / 0.0614 |
+| ycsb-b | native | 14,032,357 | 14,286 | 13,364,417 | 0.0000 / 0.0003 | 714 | 667,940 | 0.0001 / 0.0004 |
+| ycsb-b | koi | 1,491,214 | 14,286 | 1,420,232 | 0.0006 / 0.0011 | 714 | 70,982 | 0.0008 / 0.0014 |
+| ycsb-b | lokijs | 263,048 | 14,286 | 250,526 | 0.0008 / 0.0016 | 714 | 12,521 | 0.0425 / 0.0561 |
+| ycsb-c | native | 22,306,193 | 15,000 | 22,306,193 | 0.0000 / 0.0002 | 0 | — | — |
+| ycsb-c | koi | 1,448,348 | 15,000 | 1,448,348 | 0.0007 / 0.0013 | 0 | — | — |
+| ycsb-c | lokijs | 722,829 | 15,000 | 722,829 | 0.0007 / 0.0011 | 0 | — | — |
 
 ### chromium — 10,000 rows
 
 | Workload | Implementation | Total ops/s | Read count | Read ops/s | Read p50 / p99 ms (0 = below timer resolution) | Update count | Update ops/s | Update p50 / p99 ms (0 = below timer resolution) |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| ycsb-a | native | 49,999,968 | 15,000 | 24,999,984 | 0.0000 / 0.0000 | 15,000 | 24,999,984 | 0.0000 / 0.0000 |
-| ycsb-a | koi | 3,370,787 | 15,000 | 1,685,393 | 0.0000 / 0.0000 | 15,000 | 1,685,393 | 0.0000 / 0.0000 |
-| ycsb-a | lokijs | 337,079 | 15,000 | 168,539 | 0.0000 / 0.0000 | 15,000 | 168,539 | 0.0000 / 0.1000 |
+| ycsb-a | native | 42,857,125 | 15,000 | 21,428,563 | 0.0000 / 0.0000 | 15,000 | 21,428,563 | 0.0000 / 0.0000 |
+| ycsb-a | koi | 3,488,372 | 15,000 | 1,744,186 | 0.0000 / 0.0000 | 15,000 | 1,744,186 | 0.0000 / 0.0000 |
+| ycsb-a | lokijs | 361,882 | 15,000 | 180,941 | 0.0000 / 0.0000 | 15,000 | 180,941 | 0.0000 / 0.1000 |
 | ycsb-b | native | 60,000,000 | 28,497 | 56,994,000 | 0.0000 / 0.0000 | 1,503 | 3,006,000 | 0.0000 / 0.0000 |
-| ycsb-b | koi | 4,000,000 | 28,497 | 3,799,600 | 0.0000 / 0.0000 | 1,503 | 200,400 | 0.0000 / 0.0000 |
-| ycsb-b | lokijs | 1,744,186 | 28,497 | 1,656,802 | 0.0000 / 0.0000 | 1,503 | 87,384 | 0.0000 / 0.1000 |
-| ycsb-c | native | 99,999,936 | 30,000 | 99,999,936 | 0.0000 / 0.0000 | 0 | — | — |
+| ycsb-b | koi | 3,797,468 | 28,497 | 3,607,215 | 0.0000 / 0.0000 | 1,503 | 190,253 | 0.0000 / 0.0000 |
+| ycsb-b | lokijs | 1,724,138 | 28,497 | 1,637,759 | 0.0000 / 0.0000 | 1,503 | 86,379 | 0.0000 / 0.1000 |
+| ycsb-c | native | 74,999,982 | 30,000 | 74,999,982 | 0.0000 / 0.0000 | 0 | — | — |
 | ycsb-c | koi | 4,411,765 | 30,000 | 4,411,765 | 0.0000 / 0.0000 | 0 | — | — |
-| ycsb-c | lokijs | 2,631,579 | 30,000 | 2,631,579 | 0.0000 / 0.0000 | 0 | — | — |
+| ycsb-c | lokijs | 2,803,738 | 30,000 | 2,803,738 | 0.0000 / 0.0000 | 0 | — | — |
 
 ### chromium — 100,000 rows
 
 | Workload | Implementation | Total ops/s | Read count | Read ops/s | Read p50 / p99 ms (0 = below timer resolution) | Update count | Update ops/s | Update p50 / p99 ms (0 = below timer resolution) |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| ycsb-a | native | 18,749,996 | 7,500 | 9,374,998 | 0.0000 / 0.0000 | 7,500 | 9,374,998 | 0.0000 / 0.0000 |
-| ycsb-a | koi | 1,829,268 | 7,500 | 914,634 | 0.0000 / 0.0000 | 7,500 | 914,634 | 0.0000 / 0.0000 |
-| ycsb-a | lokijs | 38,790 | 7,500 | 19,395 | 0.0000 / 0.1000 | 7,500 | 19,395 | 0.0000 / 0.2000 |
-| ycsb-b | native | 15,000,000 | 14,286 | 14,286,000 | 0.0000 / 0.0000 | 714 | 714,000 | 0.0000 / 0.0000 |
-| ycsb-b | koi | 1,744,186 | 14,286 | 1,661,163 | 0.0000 / 0.0000 | 714 | 83,023 | 0.0000 / 0.1000 |
-| ycsb-b | lokijs | 260,417 | 14,286 | 248,021 | 0.0000 / 0.0000 | 714 | 12,396 | 0.0000 / 0.2000 |
+| ycsb-a | native | 10,714,285 | 7,500 | 5,357,142 | 0.0000 / 0.0000 | 7,500 | 5,357,142 | 0.0000 / 0.0000 |
+| ycsb-a | koi | 2,083,333 | 7,500 | 1,041,667 | 0.0000 / 0.0000 | 7,500 | 1,041,667 | 0.0000 / 0.0000 |
+| ycsb-a | lokijs | 43,328 | 7,500 | 21,664 | 0.0000 / 0.0000 | 7,500 | 21,664 | 0.0000 / 0.2000 |
+| ycsb-b | native | 37,499,991 | 14,286 | 35,714,991 | 0.0000 / 0.0000 | 714 | 1,785,000 | 0.0000 / 0.0000 |
+| ycsb-b | koi | 2,459,016 | 14,286 | 2,341,967 | 0.0000 / 0.0000 | 714 | 117,049 | 0.0000 / 0.0000 |
+| ycsb-b | lokijs | 307,377 | 14,286 | 292,746 | 0.0000 / 0.0000 | 714 | 14,631 | 0.0000 / 0.2000 |
 | ycsb-c | native | 37,499,991 | 15,000 | 37,499,991 | 0.0000 / 0.0000 | 0 | — | — |
-| ycsb-c | koi | 2,027,027 | 15,000 | 2,027,027 | 0.0000 / 0.0000 | 0 | — | — |
-| ycsb-c | lokijs | 949,367 | 15,000 | 949,367 | 0.0000 / 0.0000 | 0 | — | — |
+| ycsb-c | koi | 2,459,016 | 15,000 | 2,459,016 | 0.0000 / 0.0000 | 0 | — | — |
+| ycsb-c | lokijs | 909,091 | 15,000 | 909,091 | 0.0000 / 0.0000 | 0 | — | — |
 
 Chromium's `performance.now()` resolution is coarser than KoiDB's sub-microsecond operations. In Chromium point tables, `0.0000` means the measured duration was below timer resolution; it is not a claim of sub-resolution latency or a missing value. Throughput uses the separately timed operation loop, not the latency pass.
 
@@ -129,23 +130,23 @@ Chromium's `performance.now()` resolution is coarser than KoiDB's sub-microsecon
 
 | Scale | Implementation | Cold p50 / p99 (ms) | Bulk load (rows/s) | Bulk p50 / p99 (ms) | Serial inserts/s | Serial p50 / p99 (ms) | Backfill ms/round mean / p50 → p99 |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 10,000 | native | 0.0002 / 0.0036 | 23,944,927 | 0.0000 / 0.0001 | 31,463,163 | 0.0000 / 0.0001 | 0.933 / 0.9340 → 0.9640 |
-| 10,000 | koi | 0.0009 / 0.0149 | 3,324,423 | 0.0003 / 0.0005 | 3,322,811 | 0.0003 / 0.0005 | 1.965 / 1.9679 → 1.9775 |
-| 10,000 | lokijs | 0.0071 / 0.0682 | 583,093 | 0.0017 / 0.0021 | 486,535 | 0.0018 / 0.0024 | 4.410 / 4.0717 → 5.1979 |
-| 100,000 | native | 0.0001 / 0.0055 | 28,215,383 | 0.0000 / 0.0002 | 23,819,051 | 0.0000 / 0.0001 | 14.075 / 13.6502 → 15.0647 |
-| 100,000 | koi | 0.0008 / 0.0213 | 2,366,201 | 0.0003 / 0.0007 | 2,731,369 | 0.0003 / 0.0007 | 33.760 / 33.4323 → 52.2535 |
-| 100,000 | lokijs | 0.0061 / 0.0810 | 487,038 | 0.0019 / 0.0027 | 372,729 | 0.0025 / 0.0034 | 52.167 / 50.4865 → 64.2804 |
+| 10,000 | native | 0.0002 / 0.0048 | 23,845,007 | 0.0000 / 0.0001 | 27,002,797 | 0.0000 / 0.0001 | 1.135 / 0.9870 → 1.8790 |
+| 10,000 | koi | 0.0009 / 0.0117 | 3,205,985 | 0.0003 / 0.0005 | 3,077,078 | 0.0003 / 0.0005 | 2.065 / 2.0431 → 2.2466 |
+| 10,000 | lokijs | 0.0069 / 0.0887 | 534,026 | 0.0017 / 0.0024 | 457,338 | 0.0020 / 0.0028 | 4.407 / 4.3101 → 5.6310 |
+| 100,000 | native | 0.0001 / 0.0145 | 29,358,522 | 0.0000 / 0.0001 | 26,431,811 | 0.0000 / 0.0001 | 12.326 / 12.2799 → 12.6038 |
+| 100,000 | koi | 0.0008 / 0.0245 | 2,478,775 | 0.0003 / 0.0006 | 2,874,528 | 0.0003 / 0.0006 | 24.849 / 24.8422 → 25.3504 |
+| 100,000 | lokijs | 0.0068 / 0.0826 | 494,936 | 0.0020 / 0.0025 | 419,577 | 0.0021 / 0.0027 | 51.071 / 48.9931 → 62.2596 |
 
 ### chromium — cold start, bulk load, serial insert, backfill
 
 | Scale | Implementation | Cold p50 / p99 (ms) | Bulk load (rows/s) | Bulk p50 / p99 (ms) | Serial inserts/s | Serial p50 / p99 (ms) | Backfill ms/round mean / p50 → p99 |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 10,000 | native | 0.0000 / 0.0000 | 33,333,365 | 0.0000 / 0.0000 | 0 | 0.0000 / 0.0000 | 0.940 / 1.0000 → 1.0000 |
-| 10,000 | koi | 0.0000 / 0.1000 | 4,000,000 | 0.0000 / 0.0000 | 4,166,667 | 0.0000 / 0.0000 | 1.820 / 1.8000 → 1.9000 |
-| 10,000 | lokijs | 0.0000 / 0.1000 | 699,301 | 0.0000 / 0.1000 | 657,895 | 0.0000 / 0.1000 | 4.240 / 3.8000 → 5.6000 |
-| 100,000 | native | 0.0000 / 0.1000 | 35,714,289 | 0.0000 / 0.0000 | 24,999,905 | 0.0000 / 0.0000 | 13.020 / 13.0000 → 13.3000 |
-| 100,000 | koi | 0.0000 / 0.0000 | 3,267,974 | 0.0000 / 0.0000 | 3,571,430 | 0.0000 / 0.0000 | 24.920 / 23.6000 → 27.4000 |
-| 100,000 | lokijs | 0.0000 / 0.1000 | 577,367 | 0.0000 / 0.1000 | 543,478 | 0.0000 / 0.1000 | 48.560 / 43.7000 → 69.9000 |
+| 10,000 | native | 0.0000 / 0.0000 | 33,333,312 | 0.0000 / 0.0000 | 25,000,024 | 0.0000 / 0.0000 | 0.940 / 0.9000 → 1.0000 |
+| 10,000 | koi | 0.0000 / 0.0000 | 3,846,154 | 0.0000 / 0.0000 | 4,166,664 | 0.0000 / 0.0000 | 1.840 / 1.8000 → 1.9000 |
+| 10,000 | lokijs | 0.0000 / 0.0000 | 719,424 | 0.0000 / 0.1000 | 675,676 | 0.0000 / 0.1000 | 4.000 / 3.7000 → 5.4000 |
+| 100,000 | native | 0.0000 / 0.0000 | 38,461,540 | 0.0000 / 0.0000 | 25,000,024 | 0.0000 / 0.0000 | 12.440 / 12.3000 → 12.9000 |
+| 100,000 | koi | 0.0000 / 0.0000 | 3,311,258 | 0.0000 / 0.0000 | 4,166,667 | 0.0000 / 0.0000 | 22.940 / 22.1000 → 24.5000 |
+| 100,000 | lokijs | 0.0000 / 0.1000 | 610,501 | 0.0000 / 0.1000 | 595,238 | 0.0000 / 0.1000 | 44.280 / 41.9000 → 52.8000 |
 
 ## Bundle size
 
@@ -165,10 +166,10 @@ Read target is 2,000,000 ops/s (YCSB C). Mixed-write target is 200,000 updates/s
 
 | Runtime | Rows | Koi YCSB C ops/s | Read gap | Koi YCSB A update ops/s | Mixed-write gap | Native YCSB C ops/s |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| node | 10,000 | 2,925,866 | met (1.46× target) | 1,360,894 | met (6.80× target) | 68,610,635 |
-| node | 100,000 | 1,593,844 | 1.25× slower | 682,413 | met (3.41× target) | 14,569,005 |
-| chromium | 10,000 | 4,411,765 | met (2.21× target) | 1,685,393 | met (8.43× target) | 99,999,936 |
-| chromium | 100,000 | 2,027,027 | met (1.01× target) | 914,634 | met (4.57× target) | 37,499,991 |
+| node | 10,000 | 2,533,516 | met (1.27× target) | 1,326,113 | met (6.63× target) | 60,326,851 |
+| node | 100,000 | 1,448,348 | 1.38× slower | 627,475 | met (3.14× target) | 22,306,193 |
+| chromium | 10,000 | 4,411,765 | met (2.21× target) | 1,744,186 | met (8.72× target) | 74,999,982 |
+| chromium | 100,000 | 2,459,016 | met (1.23× target) | 1,041,667 | met (5.21× target) | 37,499,991 |
 
 ## Runtime coverage
 
@@ -184,14 +185,15 @@ Node and Chromium were measured on the same host sequentially. WebKit/Safari gap
 - Order-backfill round timings cover only the update and the post-update top-50 re-query; the pre-update top-50 fetch/validation and post-timing assertions run outside the timer, and setup dataset loads are excluded.
 - 80% of point operations select keys from the hot 20% of rows; 20% select cold keys.
 - Throughput passes wrap the entire operation loop in one performance.now() pair, so throughput contains no per-operation timers. Latency passes replay the identical operation sequence on a separate fresh store with per-operation performance.now() pairs; p50/p99 and per-type counts come from that pass. Aggregates are medians across repetitions, and per-type throughput is that type's count divided by the throughput pass's elapsed time.
+- Serial-insert throughput passes that complete below the runtime clock resolution are retried on a fresh store, and only a measurable elapsed time is used.
 - Timer-pair overhead is calibrated before timing as the median of empty performance.now() pairs after a warmup and reported as timerOverheadMs.
-- Chromium's performance.now() resolution can quantize sub-resolution operations to 0 ms; zero p50/p99 entries are measured values, while throughput uses total elapsed time.
+- Chromium's performance.now() resolution can quantize sub-resolution operations to 0 ms; zero p50/p99 entries are measured values, while throughput uses a separately timed pass that is retried if it completes below resolution.
 - Node and Chromium ran sequentially on the same host; absolute values are machine-specific.
 - All measured workloads run single-threaded on the main thread/event loop; no workers are used.
 
 ## Next optimization candidate
 
-The largest measured point-read gap between KoiDB and the raw Map baseline is in node at 10,000 rows: 2,925,866 vs 68,610,635 ops/s (23.45× slower). YCSB C is read-only, so the next optimization to validate is reducing read-path allocation and boundary copying before changing storage structure.
+The largest measured point-read gap between KoiDB and the raw Map baseline is in node at 10,000 rows: 2,533,516 vs 60,326,851 ops/s (23.81× slower). YCSB C is read-only, so the next optimization to validate is reducing read-path allocation and boundary copying before changing storage structure.
 
 ## Raw results
 

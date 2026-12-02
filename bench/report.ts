@@ -254,6 +254,7 @@ const timerOverheads = timerRuntimes
   .join(", ");
 lines.push(`- Timer-pair overhead: ${timerOverheads}; median of empty \`performance.now()\` pairs after warmup, calibrated before timing.`);
 lines.push("- Throughput pass: one `performance.now()` pair around the entire operation loop on a fresh store; no per-operation timers.");
+lines.push("- A serial-insert throughput pass that completes below clock resolution is retried on a fresh store; only a measurable elapsed time is used.");
 lines.push("- Latency pass: a separate fresh store replays the same operations with per-operation `performance.now()` pairs; p50/p99 and read/update counts come from this pass, and its elapsed time is not used for throughput.");
 lines.push(`- Cold-start samples: ${node.meta.coldStartSamples}`);
 lines.push(`- Bulk-load repetitions: ${node.meta.bulkLoadRepetitions}`);
