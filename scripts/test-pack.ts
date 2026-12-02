@@ -150,6 +150,23 @@ queryCopy.amount = -1;
 if (queued.exec()[0].amount !== 9) throw new Error("query result copy leaked");
 orders.update("q-b", { amount: 1 });
 if (queued.exec()[2].id !== "q-b") throw new Error("query update not seen");
+const snapshots = [];
+const unsubscribe = queued.subscribe((rows) => {
+  snapshots.push(rows.map((record) => record.id).join(","));
+});
+if (snapshots.length !== 1 || snapshots[0] !== "q-c,q-a,q-b") {
+  throw new Error("subscription initial snapshot failed: " + snapshots.join("|"));
+}
+orders.insert({ id: "q-d", status: "queued", amount: 3 });
+if (snapshots.length !== 2 || snapshots[1] !== "q-c,q-d,q-a,q-b") {
+  throw new Error("subscription change failed: " + snapshots.join("|"));
+}
+orders.update("q-d", { amount: 3 });
+if (snapshots.length !== 2) throw new Error("unchanged subscription notified");
+unsubscribe();
+unsubscribe();
+orders.update("q-d", { amount: 0 });
+if (snapshots.length !== 2) throw new Error("unsubscribe did not stop notifications");
 const stock = db.createCollection("stock");
 stock.insert({ id: "s1", quantity: 10 });
 const versionBeforeBatch = db.version;
@@ -233,6 +250,15 @@ const query: Query<Order> = orders
   .orderBy("amount", "desc")
   .limit(2);
 const queried: Order[] = query.exec();
+const stop: () => void = query.subscribe(
+  (rows: Order[]) => {
+    void rows;
+  },
+  (error: unknown) => {
+    void error;
+  },
+);
+stop();
 const version: number = db.version;
 const batched: boolean = db.batch((tx: Transaction) => {
   const txOrders = tx.collection<Order>("orders");

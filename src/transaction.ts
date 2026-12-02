@@ -116,7 +116,7 @@ export class TransactionImpl implements Transaction {
       const source = () => this.#staged.get(name) ?? this.#database.rowsOf(name);
       return new TransactionQuery<T>(
         this,
-        new QueryImpl<T>(source, Object.entries(snapshot)),
+        new QueryImpl<T>(source, undefined, Object.entries(snapshot)),
       );
     } catch (error) {
       this.#fail(error);
@@ -263,6 +263,12 @@ class TransactionQuery<T extends CollectionRecord<T>> implements Query<T> {
 
   exec(): T[] {
     return this.#guard(() => this.#query.exec());
+  }
+
+  subscribe(): () => void {
+    return this.#guard(() => {
+      throw new Error("Cannot subscribe to a query created inside db.batch");
+    });
   }
 
   #guard<R>(fn: () => R): R {

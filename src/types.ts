@@ -9,6 +9,10 @@ export interface Query<T> {
   orderBy(field: keyof T, direction: "asc" | "desc"): Query<T>;
   limit(n: number): Query<T>;
   exec(): T[];
+  subscribe(
+    listener: (rows: T[]) => void,
+    onError?: (error: unknown) => void,
+  ): () => void;
 }
 
 export type CollectionRecord<T> = { readonly id: Key } & {

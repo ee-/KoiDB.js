@@ -48,6 +48,15 @@ db.batch((tx) => {
   tx.collection<Order>("orders").insert({ id: "o-2", status: "open", amount: 1, note: null });
   tx.collection<Stock>("stock").update("sku-1", { quantity: 4 });
 }); // both writes commit together, or neither does
+
+const stop = orders
+  .where({ status: "open" })
+  .orderBy("amount", "desc")
+  .subscribe(
+    (rows) => console.log(rows.map((order) => order.id)),
+    (error) => console.error(error),
+  );
+stop(); // idempotent; no further notifications
 ```
 
 ## API
@@ -97,8 +106,26 @@ db.batch((tx) => {
 - `query.limit(n)` keeps at most a non-negative safe integer count after
   filtering and ordering. `query.exec()` reads current collection state and
   returns fresh record copies; queries can be reused and derived.
+- `query.subscribe(listener, onError?)` synchronously delivers the current
+  ordered result as fresh copies, then at most one notification after each
+  data-changing commit when the ordered values or order changed. No notification
+  is sent for no-op commits, aborts, or commits that leave the result unchanged.
+  Each notification uses the full re-executed result at that commit, including
+  while other listeners are still running. Listener errors go to `onError` when
+  provided and are otherwise swallowed; the subscription stays active and other
+  listeners still run. Listener and `onError` callbacks are synchronous; a
+  returned thenable is neutralised, listener rejections are routed to `onError`
+  when provided, and `onError` rejections are swallowed. Writes made during a
+  notification commit after the current notification and are announced later in
+  commit order. Writes made during the initial synchronous delivery are queued
+  after it; for a top-level subscribe they are announced before `subscribe()`
+  returns. The returned unsubscribe function is idempotent, releases the
+  subscription, and suppresses queued notifications. Subscribing inside
+  `db.batch` is rejected and poisons the batch; queries created inside a batch
+  also reject subscription.
 
-The `Query<T>` interface is exported for annotating reusable queries.
+The `Query<T>` interface is exported for annotating reusable queries and its
+`subscribe` method returns the unsubscribe function.
 
 String and numeric keys are distinct: `"1"` and `1` address different records,
 including for update and delete.
@@ -173,6 +200,7 @@ npm run bench:release   # five-round Node and browser release benchmark
 
 npx tsx --test test/unit/differential.test.ts  # differential seeds + backfill only
 npx tsx --test test/unit/batch-differential.test.ts  # atomic batch seeds only
+npx tsx --test test/unit/subscription-differential.test.ts  # subscription seeds only
 ```
 
 `npm run test:chrome` prints a skip message when Chrome Stable is not installed.
@@ -184,13 +212,16 @@ evidence must fail instead of skipping.
 ## Scenario replay
 
 `test/scenario/` holds a pure seeded differential harness, an order-backfill
-scenario, and an atomic-batch harness. The fixed query seeds are `1`, `42`, and
-`20261202`; each differential run performs 120 deterministic operations and
-compares every result and five ordered probes against an independent array
-reference model. The batch seeds `7` and `20261203` run 148 deterministic steps
-across two collections, including committed batches, aborts, duplicates, staged
-reads, and version checks. The backfill scenario loads 120 pending orders and
-checks the top 50 through updates, deletes, and reinserts.
+scenario, an atomic-batch harness, and a subscription harness. The fixed query
+seeds are `1`, `42`, and `20261202`; each differential run performs 120
+deterministic operations and compares every result and five ordered probes
+against an independent array reference model. The batch seeds `7` and `20261203`
+run 148 deterministic steps across two collections, including committed batches,
+aborts, duplicates, staged reads, and version checks. The subscription seeds
+`11` and `20261204` run 160 steps across two collections and four watched
+queries, comparing every delivered snapshot to full re-execution and the array
+model. The backfill scenario loads 120 pending orders and checks the top 50
+through updates, deletes, and reinserts.
 
 `npm run test:unit` runs all seeds in Node, and `npm run test:browser` replays the
 same scenarios in Chromium. `npm run test:seeds` runs the differential seeds plus
