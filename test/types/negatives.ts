@@ -53,6 +53,12 @@ orders.update("a", { meta: 1 });
 // @ts-expect-error fields accept scalars only; nested patch values are rejected
 orders.update("a", { note: { text: "x" } });
 
+// @ts-expect-error optional patch fields reject an explicit undefined
+orders.update("a", { note: undefined });
+
+// @ts-expect-error optional patch fields reject an explicit undefined
+orders.update("a", { amount: undefined });
+
 // @ts-expect-error update expects the order's string key
 orders.update(1, { status: "paid" });
 

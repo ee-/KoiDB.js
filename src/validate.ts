@@ -1,4 +1,4 @@
-import type { Key, Scalar } from "./types.js";
+import type { Key, Row, Scalar } from "./types.js";
 
 const hasOwn = Object.prototype.hasOwnProperty;
 
@@ -9,9 +9,12 @@ export function isValidKey(value: unknown): value is Key {
   );
 }
 
-export function validateKey(value: unknown): asserts value is Key {
+export function validateKey(
+  value: unknown,
+  label = "Key",
+): asserts value is Key {
   if (!isValidKey(value)) {
-    throw new Error('Key must be a non-empty string or a safe integer number');
+    throw new Error(`${label} must be a non-empty string or a safe integer number`);
   }
 }
 
@@ -55,7 +58,7 @@ function validateFlatProperties(
   }
 }
 
-export function validateRecord(record: unknown): asserts record is Record<string, Scalar> {
+export function validateRecord(record: unknown): asserts record is Row {
   if (!isPlainRecord(record)) {
     throw new Error("Record must be a plain object with string keys");
   }
@@ -63,10 +66,10 @@ export function validateRecord(record: unknown): asserts record is Record<string
   if (!hasOwn.call(record, "id")) {
     throw new Error('Record must have an "id" property');
   }
-  validateKey(record.id);
+  validateKey(record.id, 'Record "id"');
 }
 
-export function validatePatch(patch: unknown): asserts patch is Record<string, Scalar> {
+export function validatePatch(patch: unknown): asserts patch is Row {
   if (!isPlainRecord(patch)) {
     throw new Error("Patch must be a plain object with string keys");
   }
@@ -76,8 +79,7 @@ export function validatePatch(patch: unknown): asserts patch is Record<string, S
   validateFlatProperties(patch, "Patch");
 }
 
-export function copyRecord(
-  record: Record<string, Scalar>,
-): Record<string, Scalar> {
+export function copyRecord(record: Row): Row {
+  // The input has already been validated as flat scalars, so a shallow copy has no aliasing.
   return Object.fromEntries(Object.entries(record));
 }

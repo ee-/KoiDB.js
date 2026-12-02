@@ -2,6 +2,8 @@ export type Key = string | number;
 
 export type Scalar = string | number | boolean | null;
 
+export type Row = Record<string, Scalar>;
+
 export interface Collection<T extends { readonly id: Key }> {
   insert(record: T): void;
   get(id: T["id"]): T | undefined;

@@ -148,6 +148,8 @@ const found: Order | undefined = orders.get("1");
 const key: Key = found?.id ?? "none";
 const updated: boolean = orders.update("1", { status: "paid" });
 const deleted: boolean = orders.delete("1");
+// @ts-expect-error optional patch fields reject an explicit undefined
+orders.update("1", { status: undefined });
 if (found && found.amount < 0) throw new Error(String(key));
 if (updated && deleted) throw new Error("unexpected hit state");
 export {};
@@ -164,6 +166,7 @@ export {};
           strict: true,
           noEmit: true,
           skipLibCheck: true,
+          exactOptionalPropertyTypes: true,
           types: [],
         },
         include: ["consumer.ts"],
