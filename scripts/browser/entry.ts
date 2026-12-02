@@ -184,4 +184,30 @@ check("update and delete are atomic", () => {
   assert(rows.get("a")?.status === "updated", "update after reinsert not visible");
 });
 
+check("ordered where, limit, and re-exec", () => {
+  const rows = createDb().createCollection<Row>("rows");
+  rows.insert({ id: "a", status: "open", amount: 2 });
+  rows.insert({ id: "b", status: "paid", amount: 1 });
+  rows.insert({ id: "c", status: "open", amount: 3 });
+
+  const open = rows.where({ status: "open" });
+  const top = open.orderBy("amount", "desc").limit(2);
+  deepEqual(top.exec().map((row) => row.id), ["c", "a"], "ordered where failed");
+
+  rows.insert({ id: "d", status: "open", amount: 4 });
+  deepEqual(open.exec().map((row) => row.id), ["a", "c", "d"], "live re-exec failed");
+  deepEqual(top.exec().map((row) => row.id), ["d", "c"], "limit re-exec failed");
+
+  const result = top.exec();
+  result[0].amount = -1;
+  assert(top.exec()[0].amount === 4, "query result copy leaked");
+
+  rows.update("c", { status: "paid" });
+  deepEqual(open.exec().map((row) => row.id), ["a", "d"], "update not seen by query");
+  rows.delete("a");
+  deepEqual(open.exec().map((row) => row.id), ["d"], "delete not seen by query");
+  rows.insert({ id: "a", status: "open", amount: 5 });
+  deepEqual(open.exec().map((row) => row.id), ["d", "a"], "reinsert order failed");
+});
+
 window.__koidbBrowser = { ok: failures.length === 0, checks, failures };

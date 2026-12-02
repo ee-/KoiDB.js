@@ -1,4 +1,5 @@
-import type { Collection, Key, Row } from "./types.js";
+import { QueryImpl } from "./query.js";
+import type { Collection, Key, Query, Row } from "./types.js";
 import { copyRecord, validateKey, validatePatch, validateRecord } from "./validate.js";
 
 export class CollectionImpl<T extends { readonly id: Key }> implements Collection<T> {
@@ -45,5 +46,10 @@ export class CollectionImpl<T extends { readonly id: Key }> implements Collectio
   delete(id: T["id"]): boolean {
     validateKey(id);
     return this.#records.delete(id);
+  }
+
+  where(conditions: Partial<T>): Query<T> {
+    const records = this.#records;
+    return new QueryImpl<T>(() => records).where(conditions);
   }
 }

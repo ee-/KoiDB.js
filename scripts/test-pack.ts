@@ -123,6 +123,22 @@ if (orders.delete("1") !== false) throw new Error("second delete hit");
 if (orders.get(1)?.status !== "numeric-updated") throw new Error("delete crossed key types");
 orders.insert({ id: "1", status: "reinserted" });
 if (orders.get("1")?.status !== "reinserted") throw new Error("reinsert after delete failed");
+orders.insert({ id: "q-a", status: "queued", amount: 2 });
+orders.insert({ id: "q-b", status: "queued", amount: 9 });
+const queued = orders.where({ status: "queued" }).orderBy("amount", "desc");
+if (queued.exec().map((record) => record.id).join(",") !== "q-b,q-a") {
+  throw new Error("query order failed");
+}
+if (queued.limit(1).exec().length !== 1) throw new Error("query limit failed");
+if (queued.limit(0).exec().length !== 0) throw new Error("query zero limit failed");
+orders.insert({ id: "q-c", status: "queued", amount: 5 });
+const reread = queued.exec();
+if (reread.length !== 3 || reread[1].id !== "q-c") throw new Error("query re-exec failed");
+const queryCopy = reread[0];
+queryCopy.amount = -1;
+if (queued.exec()[0].amount !== 9) throw new Error("query result copy leaked");
+orders.update("q-b", { amount: 1 });
+if (queued.exec()[2].id !== "q-b") throw new Error("query update not seen");
 globalThis.__koidbConsumer = {
   ok: true,
   stringKey: orders.get("1").status,
@@ -133,7 +149,7 @@ console.log("pack-consumer-node: ok");
   );
   await writeFile(
     join(consumer, "consumer.ts"),
-    `import { createDb, type Collection, type Key } from "koidb";
+    `import { createDb, type Collection, type Key, type Query } from "koidb";
 
 interface Order {
   readonly id: string;
@@ -150,8 +166,14 @@ const updated: boolean = orders.update("1", { status: "paid" });
 const deleted: boolean = orders.delete("1");
 // @ts-expect-error optional patch fields reject an explicit undefined
 orders.update("1", { status: undefined });
+const query: Query<Order> = orders
+  .where({ status: "open" })
+  .orderBy("amount", "desc")
+  .limit(2);
+const queried: Order[] = query.exec();
 if (found && found.amount < 0) throw new Error(String(key));
 if (updated && deleted) throw new Error("unexpected hit state");
+if (queried.length > 0 && queried[0].amount < 0) throw new Error("unexpected query result");
 export {};
 `,
   );
