@@ -1,4 +1,4 @@
-import { createDb, type Key } from "../../src/index.js";
+import { createDb, type Key, type Query } from "../../src/index.js";
 
 interface Order {
   readonly id: string;
@@ -64,6 +64,36 @@ orders.update(1, { status: "paid" });
 
 // @ts-expect-error delete expects the order's string key
 orders.delete(1);
+
+const query: Query<Order> = orders
+  .where({ status: "open" })
+  .orderBy("amount", "desc")
+  .limit(10);
+const queried: Order[] = query.exec();
+
+// @ts-expect-error unknown condition fields are rejected
+orders.where({ missing: 1 });
+
+// @ts-expect-error amount must be a number
+orders.where({ amount: "10" });
+
+// @ts-expect-error conditions reject nested values
+orders.where({ note: { text: "x" } });
+
+// @ts-expect-error conditions reject an explicit undefined
+orders.where({ status: undefined });
+
+// @ts-expect-error paid must be a boolean
+orders.where({ paid: "yes" });
+
+// @ts-expect-error orderBy field must exist on the record
+orders.orderBy("missing", "asc");
+
+// @ts-expect-error direction must be asc or desc
+orders.orderBy("status", "up");
+
+// @ts-expect-error limit requires a number
+orders.limit("10");
 
 const events = db.createCollection<Event>("events");
 events.get(1);

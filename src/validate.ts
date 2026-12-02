@@ -37,7 +37,7 @@ function isScalar(value: unknown): value is Scalar {
 
 function validateFlatProperties(
   record: Record<string, unknown>,
-  label: "Record" | "Patch",
+  label: "Record" | "Patch" | "Conditions",
 ): void {
   if (Object.getOwnPropertySymbols(record).length > 0) {
     throw new Error(`${label} must not contain symbol keys`);
@@ -77,6 +77,13 @@ export function validatePatch(patch: unknown): asserts patch is Row {
     throw new Error('Patch must not include an "id" property');
   }
   validateFlatProperties(patch, "Patch");
+}
+
+export function validateConditions(conditions: unknown): asserts conditions is Row {
+  if (!isPlainRecord(conditions)) {
+    throw new Error("Conditions must be a plain object with string keys");
+  }
+  validateFlatProperties(conditions, "Conditions");
 }
 
 export function copyRecord(record: Row): Row {

@@ -29,6 +29,10 @@ const orders = db.createCollection<Order>("orders");
 
 orders.insert({ id: "o-1", status: "open", amount: 42, note: null });
 orders.get("o-1"); // { id: "o-1", ... }
+
+const pending = orders.where({ status: "open" }).orderBy("amount", "desc").limit(10);
+pending.exec(); // fresh copies of the current top 10
+
 orders.update("o-1", { status: "paid" }); // true
 orders.delete("o-1"); // true
 orders.get("o-1"); // undefined
@@ -52,6 +56,17 @@ orders.get("o-1"); // undefined
   unchanged; invalid patches throw without changing state.
 - `collection.delete(id)` validates the key, then returns `true` when the record
   existed and `false` otherwise.
+- `collection.where(conditions)` starts an immutable query. Conditions are flat
+  scalar equality tests, combined with AND, including repeated `where` calls.
+- `query.orderBy(field, direction)` orders one field. Ascending ranks missing,
+  `null`, booleans (`false` first), numbers, then strings by UTF-16 code unit.
+  Descending reverses only that primary order; ties always use the key ascending,
+  with numeric keys before string keys.
+- `query.limit(n)` keeps at most a non-negative safe integer count after
+  filtering and ordering. `query.exec()` reads current collection state and
+  returns fresh record copies; queries can be reused and derived.
+
+The `Query<T>` interface is exported for annotating reusable queries.
 
 String and numeric keys are distinct: `"1"` and `1` address different records,
 including for update and delete.
