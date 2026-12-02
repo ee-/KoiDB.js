@@ -3,6 +3,15 @@ import {
   type QuerySubscriptionHost,
 } from "../subscription.js";
 import type { CollectionRecord, Key, Row } from "../types.js";
+import {
+  createBackup,
+  readDatabaseSnapshot,
+  snapshotFingerprint,
+  validateBackup,
+  writeDatabaseSnapshot,
+  type OfflineBackup,
+  type RestoreBackupOptions,
+} from "./backup.js";
 import { OfflineCollectionImpl } from "./collection.js";
 import { OfflineCommitBus, type OfflineCommitListener } from "./commit-bus.js";
 import {
@@ -66,6 +75,13 @@ export {
 } from "./errors.js";
 export type { OfflineErrorCode } from "./errors.js";
 export type {
+  BackupChecksum,
+  BackupDatabase,
+  BackupRecord,
+  OfflineBackup,
+  RestoreBackupOptions,
+} from "./backup.js";
+export type {
   CommitResult,
   OfflineCollection,
   OfflineTransaction,
@@ -93,6 +109,7 @@ export interface OfflineDatabase {
   readonly collections: readonly string[];
   collection<T extends CollectionRecord<T>>(name: string): OfflineCollection<T>;
   batch<R>(fn: (tx: OfflineTransaction) => R): Promise<CommitResult>;
+  exportBackup(): Promise<OfflineBackup>;
   close(): Promise<void>;
 }
 
@@ -300,6 +317,21 @@ class OfflineDatabaseImpl implements OfflineDatabase, QuerySubscriptionHost {
       () => undefined,
     );
     return run;
+  }
+
+  async exportBackup(): Promise<OfflineBackup> {
+    if (this.#closing !== undefined) {
+      throw new Error("Database is closed");
+    }
+    try {
+      const snapshot = await readDatabaseSnapshot(this.#db, this.name);
+      if (snapshot.meta.dbId !== this.dbId) {
+        throw new OfflineCorruptionError("Database identity changed");
+      }
+      return await createBackup(snapshot.meta, snapshot.records);
+    } catch (error) {
+      throw toOfflineError(error);
+    }
   }
 
   close(): Promise<void> {
@@ -583,6 +615,72 @@ export async function openOfflineDb(options: {
     return new OfflineDatabaseImpl(meta, opened, lock, committed);
   } catch (error) {
     db?.close();
+    await lock.release().catch(() => {});
+    throw toOfflineError(error);
+  }
+}
+
+/**
+ * Validate and restore an exported backup into a new database under `name`.
+ *
+ * The backup is fully validated before storage is touched. The restored
+ * database keeps the source database id, collections, sequence counters,
+ * committed version, creation time, record order, and values. The source
+ * database is never opened or modified here.
+ *
+ * The caller switches explicitly: close the old handle after this resolves,
+ * then use the returned handle. The destination name must be unused; this call
+ * never overwrites an existing database. If anything fails after the new
+ * database was created, only that database is deleted before the error is
+ * rethrown, so a retry is safe.
+ */
+export async function restoreBackup(
+  backup: OfflineBackup | string,
+  options: RestoreBackupOptions,
+): Promise<OfflineDatabase> {
+  const name = validateName(options?.name);
+  requireBasicSupport();
+  const validated = await validateBackup(backup);
+  const lock = await acquireLock(name);
+  const idbName = databaseName(name);
+  let db: IDBDatabase | undefined;
+  let created = false;
+
+  try {
+    if (await databaseExists(idbName)) {
+      throw new OfflineAlreadyExistsError(`Database "${name}" already exists`);
+    }
+    await requireDurabilityAndPersistence();
+    const meta: StoredMeta = {
+      formatVersion: validated.meta.formatVersion,
+      dbId: validated.meta.dbId,
+      name,
+      collections: [...validated.meta.collections],
+      sequences: { ...validated.meta.sequences },
+      version: validated.meta.version,
+      createdAt: validated.meta.createdAt,
+    };
+    db = await openNewDb(idbName);
+    created = true;
+    await writeDatabaseSnapshot(db, meta, validated.records);
+
+    const verified = await readDatabaseSnapshot(db, name);
+    if (snapshotFingerprint(verified.meta, verified.records) !== snapshotFingerprint(meta, validated.records)) {
+      throw new OfflineCorruptionError(
+        "Restored database does not match the backup",
+      );
+    }
+    return new OfflineDatabaseImpl(
+      verified.meta,
+      db,
+      lock,
+      verified.records,
+    );
+  } catch (error) {
+    db?.close();
+    if (created) {
+      await deleteDatabase(idbName).catch(() => {});
+    }
     await lock.release().catch(() => {});
     throw toOfflineError(error);
   }

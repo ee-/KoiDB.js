@@ -14,6 +14,8 @@ import type {
   OfflineQuotaError,
   OfflineSupport,
   OfflineTransaction,
+  OfflineBackup,
+  RestoreBackupOptions,
 } from "../../src/offline/index.js";
 import type { CommittedRecord } from "../../src/offline/store.js";
 import type { Key, Query, Range, Row, Scalar } from "../../src/types.js";
@@ -32,6 +34,10 @@ interface OfflineApi {
   probeOfflineSupport(): Promise<OfflineSupport>;
   createOfflineDb(options: OfflineDbOptions): Promise<OfflineDatabase>;
   openOfflineDb(options: { readonly name: string }): Promise<OfflineDatabase>;
+  restoreBackup(
+    backup: OfflineBackup | string,
+    options: RestoreBackupOptions,
+  ): Promise<OfflineDatabase>;
 }
 
 interface OfflineStoreApi {
@@ -254,6 +260,13 @@ export interface OfflineTestApi {
   open(options: {
     readonly name: string;
   }): Promise<OfflineCallResult<{ readonly handle: number; readonly info: OfflineInfo }>>;
+  restore(request: {
+    readonly backup: OfflineBackup | string;
+    readonly name: string;
+  }): Promise<OfflineCallResult<{ readonly handle: number; readonly info: OfflineInfo }>>;
+  exportBackup(handle: number): Promise<OfflineCallResult<OfflineBackup>>;
+  resetTransactions(): Promise<OfflineCallResult<null>>;
+  transactions(): Promise<OfflineCallResult<readonly OfflineTransactionFact[]>>;
   close(handle: number): Promise<OfflineCallResult<null>>;
   startClose(handle: number): Promise<OfflineCallResult<null>>;
   awaitClose(handle: number): Promise<OfflineCallResult<null>>;
@@ -1344,6 +1357,34 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
         handles.set(handle, db);
         return { handle, info: describe(db) };
       });
+    },
+
+    async restore(request) {
+      return capture(async () => {
+        const db = await api.restoreBackup(request.backup, {
+          name: request.name,
+        });
+        const handle = nextHandle;
+        nextHandle += 1;
+        handles.set(handle, db);
+        return { handle, info: describe(db) };
+      });
+    },
+
+    exportBackup(handle) {
+      return capture(() => getDb(handle).exportBackup());
+    },
+
+    resetTransactions() {
+      return capture(() => {
+        completionTransactions = [];
+        Reflect.set(target, "__offlineCompleteFired", false);
+        return null;
+      });
+    },
+
+    transactions() {
+      return capture(() => [...completionTransactions]);
     },
 
     async close(handle) {

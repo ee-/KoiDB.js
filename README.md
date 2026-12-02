@@ -168,6 +168,7 @@ import {
   createOfflineDb,
   openOfflineDb,
   probeOfflineSupport,
+  restoreBackup,
 } from "koidb/offline";
 
 const support = await probeOfflineSupport();
@@ -238,6 +239,52 @@ second window receives `busy` and can retry after the owner exits.
 Records are keyed by `[collection, sequence, id]` so persisted insertion order
 does not depend on ids. The v1 format and ordering rules are documented in
 `docs/adr/0002-offline-format.md`.
+
+### Backup and restore
+
+`exportBackup()` returns one committed point of the database as a plain
+JSON-compatible object. It reads metadata and records in one readonly
+IndexedDB transaction, so a concurrent commit is captured either wholly before
+or wholly after the export. Store the serialized backup outside the site (for
+example, a downloaded file or another device):
+
+```ts
+const backup = await db.exportBackup();
+const json = JSON.stringify(backup);
+// Save `json` off-site before clearing site data.
+```
+
+The backup contains the format name and version, database id, source name,
+collection order, per-collection sequence counters, committed version, creation
+time, every record in persisted order, and a SHA-256 checksum over canonical
+content. It is self-contained and does not reference the source site.
+
+`restoreBackup(backup, { name })` validates the entire backup before touching
+storage, creates a new database under an unused name, writes metadata and all
+records in one strict transaction, verifies the result, and returns an opened
+handle. The restored database keeps the source id, collections, values, order,
+sequence counters, version, and creation time. The caller switches explicitly:
+
+```ts
+const restored = await restoreBackup(json, { name: "orders" });
+await db.close();
+// Use `restored` from here on. The old handle is closed.
+```
+
+Restore never overwrites an existing database (`already_exists`) and never
+modifies the source database. Truncated JSON, a bad checksum, an unknown backup
+format or version, invalid metadata or records, and quota failures leave the
+source untouched and leave no destination database behind; retry with the same
+name works. Errors extend `OfflineError` with the same stable codes as other
+offline operations, including `corruption`, `format_too_new`, `quota`, and
+`permission`. Web Crypto (`crypto.subtle`) is required for the SHA-256 checksum.
+
+To recover after clearing site data, restore the saved JSON in the same
+browser profile before creating a database with the old name. To recover on a
+new device or profile, open the app, persist storage there, then restore; the
+source name may be reused because no local database exists yet. Without a
+backup, clearing site data or losing the device loses the only offline copy.
+The accepted format is documented in `docs/adr/0003-backup-format.md`.
 
 ## Development
 
