@@ -1,4 +1,10 @@
 import { createDb, type Key, type Scalar } from "../../src/index.js";
+import {
+  DIFFERENTIAL_SEEDS,
+  DIFFERENTIAL_STEPS,
+  runDifferential,
+} from "../../test/scenario/run.js";
+import { runBackfillScenario } from "../../test/scenario/backfill.js";
 
 interface WindowResult {
   ok: boolean;
@@ -208,6 +214,19 @@ check("ordered where, limit, and re-exec", () => {
   deepEqual(open.exec().map((row) => row.id), ["d"], "delete not seen by query");
   rows.insert({ id: "a", status: "open", amount: 5 });
   deepEqual(open.exec().map((row) => row.id), ["d", "a"], "reinsert order failed");
+});
+
+check("seeded differential replay", () => {
+  for (const seed of DIFFERENTIAL_SEEDS) {
+    const result = runDifferential(seed);
+    assert(result.steps === DIFFERENTIAL_STEPS, `seed ${seed} ran ${result.steps} steps`);
+  }
+});
+
+check("order backfill replay", () => {
+  const result = runBackfillScenario();
+  assert(result.orders === 120, `backfill expected 120 orders, got ${result.orders}`);
+  assert(result.topLimit === 50, `backfill expected top 50, got ${result.topLimit}`);
 });
 
 window.__koidbBrowser = { ok: failures.length === 0, checks, failures };
