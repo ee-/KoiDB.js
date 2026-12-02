@@ -251,6 +251,14 @@ function applyRanges(
 
 export type CommitFailureMode = "none" | "quota" | "abort" | "async-quota";
 
+// Harness-only interruption points used by the seeded fault suite. The
+// production entry never installs these hooks; they patch this page's IDB
+// prototypes only after the suite explicitly asks for them.
+export type FaultPutBoundary =
+  | "before-first-record-put"
+  | "after-first-record-put"
+  | "before-meta-put";
+
 export interface OfflineTestApi {
   probe(): Promise<OfflineSupport>;
   create(options: {
@@ -311,6 +319,10 @@ export interface OfflineTestApi {
     readonly key: IDBValidKey;
     readonly value: unknown;
   }): Promise<OfflineCallResult<null>>;
+  readRawRecord(request: {
+    readonly name: string;
+    readonly key: IDBValidKey;
+  }): Promise<OfflineCallResult<unknown>>;
   loadRecords(request: {
     readonly name: string;
     readonly collections: readonly string[];
@@ -364,6 +376,14 @@ export interface OfflineTestApi {
   installMidTransactionBlock(): Promise<OfflineCallResult<null>>;
   isMidTransactionBlocked(): Promise<OfflineCallResult<boolean>>;
   removeMidTransactionBlock(): Promise<OfflineCallResult<null>>;
+  installFaultBoundary(
+    boundary: FaultPutBoundary,
+    blockMs?: number,
+  ): Promise<OfflineCallResult<null>>;
+  armNotifyBlock(
+    handle: number,
+    blockMs?: number,
+  ): Promise<OfflineCallResult<null>>;
   observeCommits(
     handle: number,
     throwInListener?: boolean,
@@ -575,6 +595,25 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
       const done = transactionDone(transaction);
       transaction.objectStore("records").put(request.value, request.key);
       await done;
+    } finally {
+      db.close();
+    }
+  }
+
+  async function readRawRecord(request: {
+    readonly name: string;
+    readonly key: IDBValidKey;
+  }): Promise<unknown> {
+    const db = await openExistingRaw(request.name);
+    if (db === null) throw new Error(`Fixture database "${request.name}" is missing`);
+    try {
+      const transaction = db.transaction("records", "readonly");
+      const done = transactionDone(transaction);
+      const value = await requestValue(
+        transaction.objectStore("records").get(request.key),
+      );
+      await done;
+      return value === undefined ? null : value;
     } finally {
       db.close();
     }
@@ -984,6 +1023,105 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
     });
     midBlockInstalled = false;
     Reflect.set(target, "__offlineMidTransactionBlocked", false);
+  }
+
+  let faultPutInstalled = false;
+  let faultArmed = false;
+  let faultBlockMs = 30_000;
+
+  function blockFaultBoundary(label: FaultPutBoundary): void {
+    Reflect.set(target, "__offlineFaultBoundary", label);
+    console.log(`__koidb_fault_boundary__:${label}`);
+    const until = performance.now() + faultBlockMs;
+    while (performance.now() < until) {
+      // Harness-only: hold the page task at the requested IDB boundary so the
+      // test can SIGKILL the real browser and inspect the persisted outcome.
+    }
+  }
+
+  function installFaultBoundary(
+    boundary: FaultPutBoundary,
+    blockMs = 30_000,
+  ): void {
+    if (faultPutInstalled) {
+      throw new Error("A fault boundary is already installed");
+    }
+    const prototype = IDBObjectStore.prototype;
+    const original: unknown = Reflect.get(prototype, "put");
+    if (typeof original !== "function") {
+      throw new Error("IDBObjectStore.put is not available");
+    }
+    faultArmed = true;
+    faultBlockMs = Math.max(1_000, Math.min(blockMs, 120_000));
+    const replacement = function (
+      this: IDBObjectStore,
+      ...args: unknown[]
+    ): IDBRequest<IDBValidKey> {
+      if (
+        faultArmed &&
+        boundary === "before-first-record-put" &&
+        this.name === "records"
+      ) {
+        faultArmed = false;
+        blockFaultBoundary("before-first-record-put");
+      }
+      if (
+        faultArmed &&
+        boundary === "before-meta-put" &&
+        this.name === "meta"
+      ) {
+        faultArmed = false;
+        blockFaultBoundary("before-meta-put");
+      }
+      const request: IDBRequest<IDBValidKey> = Reflect.apply(
+        original,
+        this,
+        args,
+      );
+      if (
+        faultArmed &&
+        boundary === "after-first-record-put" &&
+        this.name === "records"
+      ) {
+        faultArmed = false;
+        request.onsuccess = () => {
+          blockFaultBoundary("after-first-record-put");
+        };
+      }
+      return request;
+    };
+    Object.defineProperty(prototype, "put", {
+      value: replacement,
+      configurable: true,
+      writable: true,
+    });
+    faultPutInstalled = true;
+  }
+
+  function armNotifyBlock(handle: number, blockMs = 30_000): void {
+    const db = getDb(handle);
+    const onCommit: unknown = Reflect.get(db, "onCommit");
+    if (typeof onCommit !== "function") {
+      throw new Error("Offline commit bus is not available");
+    }
+    let armed = true;
+    const waitMs = Math.max(1_000, Math.min(blockMs, 120_000));
+    Reflect.apply(onCommit, db, [
+      (commit: unknown) => {
+        if (!armed) return;
+        armed = false;
+        const version: unknown =
+          typeof commit === "object" && commit !== null && "version" in commit
+            ? commit.version
+            : null;
+        console.log(`__koidb_fault_notified__:${String(version)}`);
+        const until = performance.now() + waitMs;
+        while (performance.now() < until) {
+          // Harness-only: the commit is published but resolve() has not run
+          // yet, so the caller-visible promise is still pending.
+        }
+      },
+    ]);
   }
 
   let commitNotificationCount = 0;
@@ -1520,6 +1658,10 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
       });
     },
 
+    readRawRecord(request) {
+      return capture(() => readRawRecord(request));
+    },
+
     loadRecords(request) {
       return capture(() => loadRecords(request));
     },
@@ -1669,6 +1811,20 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
     removeMidTransactionBlock() {
       return capture(() => {
         removeMidTransactionBlock();
+        return null;
+      });
+    },
+
+    installFaultBoundary(boundary, blockMs) {
+      return capture(() => {
+        installFaultBoundary(boundary, blockMs);
+        return null;
+      });
+    },
+
+    armNotifyBlock(handle, blockMs) {
+      return capture(() => {
+        armNotifyBlock(handle, blockMs);
         return null;
       });
     },

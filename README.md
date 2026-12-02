@@ -313,6 +313,7 @@ npm run test:unit       # node:test unit suite, including seeded scenarios
 npm run test:acceptance # node:test acceptance suite (tsx)
 npm run test:browser    # esbuild + Playwright Chromium run
 npm run test:offline    # build + Playwright Chromium offline suite
+npm run test:fault      # seeded interruption/quota scenarios only
 npm run test:chrome     # offline suite with installed Chrome Stable (optional)
 npm run test:chrome:required # same, but fail if Chrome Stable is missing
 npm run test:seeds      # differential seeds + order backfill in Node
@@ -330,6 +331,48 @@ Set `KOIDB_REQUIRE_CHROME=1` (or run `npm run test:chrome:required`) when releas
 evidence must fail instead of skipping.
 
 `npm pack` runs `prepack` and rebuilds `dist/` first.
+
+## Fault injection replay
+
+The offline suite runs sixteen seeded interruption and quota scenarios before it
+finishes. Each seed starts from the same acknowledged base commit, then either
+SIGKILLs the real browser at one save boundary, injects a quota/abort failure, or
+plants corrupt, unknown-newer, permission-denied, or capability-missing state.
+After a kill it relaunches the persistent profile and compares the persisted
+version, sequence counters, order, keys, and values with what the caller was
+told. Traces are written to `test-results/offline/fault-traces/`. A failing seed
+keeps its trace prefix and a copy of the profile IndexedDB in
+`test-results/offline/fault-failures/<seed>-<id>/`.
+
+| Seed | Scenario |
+| --- | --- |
+| 1301 | kill before the first record put |
+| 1302 | kill after one record put, before completion |
+| 1303 | kill after all record puts, before the meta put |
+| 1304 | kill after the IDB complete event, before the app handler |
+| 1305 | kill after the commit notification, before resolve |
+| 1306 | kill after the caller saw success |
+| 1307 | synchronous quota at the meta put |
+| 1308 | asynchronous quota after a record put |
+| 1309 | transaction abort after a record put |
+| 1310 | persisted meta version conflict |
+| 1311 | malformed persisted record |
+| 1312 | malformed persisted metadata |
+| 1313 | newer metadata format |
+| 1314 | newer IDB schema version |
+| 1315 | denied persistent-storage permission |
+| 1316 | missing Web Locks capability |
+
+Replay one seed or a comma-separated list by seed number or id:
+
+```sh
+KOIDB_FAULT_SEED=1304 npx tsx scripts/browser/offline.ts --fault-only
+KOIDB_FAULT_SEED=kill-after-notify-before-resolve npm run test:fault
+KOIDB_FAULT_SEED=all npm run test:fault
+```
+
+The same seeds run inside `npm run test:offline`, `npm run test:chrome:required`,
+and the packed-tarball offline suite.
 
 ## Scenario replay
 
