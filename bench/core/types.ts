@@ -163,6 +163,7 @@ export interface BenchMeta {
   readonly orderRepetitions: number;
   readonly percentileMethod: string;
   readonly clock: string;
+  readonly timerOverheadMs: number;
   readonly validation: {
     readonly ok: boolean;
     readonly checks: number;

@@ -89,6 +89,24 @@ function median(values: readonly number[]): number {
   return (sorted[middle - 1]! + sorted[middle]!) / 2;
 }
 
+const TIMER_CALIBRATION_WARMUP = 1_000;
+const TIMER_CALIBRATION_SAMPLES = 10_000;
+
+function calibrateTimerOverhead(): number {
+  for (let index = 0; index < TIMER_CALIBRATION_WARMUP; index += 1) {
+    const start = performance.now();
+    const end = performance.now();
+    void (end - start);
+  }
+  const samples = new Array<number>(TIMER_CALIBRATION_SAMPLES);
+  for (let index = 0; index < samples.length; index += 1) {
+    const start = performance.now();
+    const end = performance.now();
+    samples[index] = end - start;
+  }
+  return median(samples);
+}
+
 function aggregateRuns(runs: readonly BenchRun[]): {
   medianThroughput: number;
   medianP50Ms: number;
@@ -310,43 +328,64 @@ function validateScale(data: ScaleData, counter: Counter): void {
   }
 }
 
-function timePointRun(store: BenchStore, ops: readonly PointOp[]): PointRun {
-  const latencies = new Array<number>(ops.length);
-  const readLatencies: number[] = [];
-  const updateLatencies: number[] = [];
+function timePointThroughput(store: BenchStore, ops: readonly PointOp[]): number {
   const start = performance.now();
   for (let index = 0; index < ops.length; index += 1) {
     const op = ops[index]!;
-    const opStart = performance.now();
-    if (op.kind === "read") {
-      store.get(op.key);
-    } else {
-      store.update(op.key, updatePatch(op));
-    }
-    const latency = performance.now() - opStart;
-    latencies[index] = latency;
-    if (op.kind === "read") readLatencies.push(latency);
-    else updateLatencies.push(latency);
+    if (op.kind === "read") store.get(op.key);
+    else store.update(op.key, updatePatch(op));
   }
-  const elapsedMs = performance.now() - start;
+  return performance.now() - start;
+}
+
+interface PointLatencies {
+  readonly all: number[];
+  readonly reads: number[];
+  readonly updates: number[];
+}
+
+function timePointLatencies(store: BenchStore, ops: readonly PointOp[]): PointLatencies {
+  const all = new Array<number>(ops.length);
+  const reads: number[] = [];
+  const updates: number[] = [];
+  for (let index = 0; index < ops.length; index += 1) {
+    const op = ops[index]!;
+    const start = performance.now();
+    if (op.kind === "read") store.get(op.key);
+    else store.update(op.key, updatePatch(op));
+    const latency = performance.now() - start;
+    all[index] = latency;
+    if (op.kind === "read") reads.push(latency);
+    else updates.push(latency);
+  }
+  return { all, reads, updates };
+}
+
+function timePointRun(
+  throughputStore: BenchStore,
+  latencyStore: BenchStore,
+  ops: readonly PointOp[],
+): PointRun {
+  const elapsedMs = timePointThroughput(throughputStore, ops);
+  const latencies = timePointLatencies(latencyStore, ops);
   const seconds = elapsedMs / 1000;
   return {
     operations: ops.length,
     elapsedMs,
     throughput: ops.length / seconds,
-    p50Ms: percentile(latencies, 0.5),
-    p99Ms: percentile(latencies, 0.99),
+    p50Ms: percentile(latencies.all, 0.5),
+    p99Ms: percentile(latencies.all, 0.99),
     reads: {
-      count: readLatencies.length,
-      throughput: readLatencies.length / seconds,
-      p50Ms: percentile(readLatencies, 0.5),
-      p99Ms: percentile(readLatencies, 0.99),
+      count: latencies.reads.length,
+      throughput: latencies.reads.length / seconds,
+      p50Ms: percentile(latencies.reads, 0.5),
+      p99Ms: percentile(latencies.reads, 0.99),
     },
     updates: {
-      count: updateLatencies.length,
-      throughput: updateLatencies.length / seconds,
-      p50Ms: percentile(updateLatencies, 0.5),
-      p99Ms: percentile(updateLatencies, 0.99),
+      count: latencies.updates.length,
+      throughput: latencies.updates.length / seconds,
+      p50Ms: percentile(latencies.updates, 0.5),
+      p99Ms: percentile(latencies.updates, 0.99),
     },
   };
 }
@@ -366,8 +405,9 @@ function timePointWorkload(
     }
     const runs: PointRun[] = [];
     for (let repetition = 0; repetition < data.config.repetitions; repetition += 1) {
-      const store = buildStore(implementation, data.rows);
-      runs.push(timePointRun(store, ops));
+      const throughputStore = buildStore(implementation, data.rows);
+      const latencyStore = buildStore(implementation, data.rows);
+      runs.push(timePointRun(throughputStore, latencyStore, ops));
     }
     results.push({
       scale: data.config.rows,
@@ -412,15 +452,18 @@ function timeBulkLoad(data: ScaleData): BulkLoadResult[] {
     buildStore(implementation, data.rows);
     const runs: BulkLoadRun[] = [];
     for (let repetition = 0; repetition < BULK_LOAD_REPETITIONS; repetition += 1) {
-      const store = implementation.create();
-      const latencies = new Array<number>(data.rows.length);
+      const throughputStore = implementation.create();
       const start = performance.now();
+      for (let index = 0; index < data.rows.length; index += 1) throughputStore.insert(data.rows[index]!);
+      const elapsedMs = performance.now() - start;
+
+      const latencyStore = implementation.create();
+      const latencies = new Array<number>(data.rows.length);
       for (let index = 0; index < data.rows.length; index += 1) {
         const opStart = performance.now();
-        store.insert(data.rows[index]!);
+        latencyStore.insert(data.rows[index]!);
         latencies[index] = performance.now() - opStart;
       }
-      const elapsedMs = performance.now() - start;
       runs.push({
         rows: data.rows.length,
         elapsedMs,
@@ -450,15 +493,18 @@ function timeSerialInserts(data: ScaleData): SerialInsertResult[] {
     for (const record of data.serial) warmup.insert(record);
     const runs: BenchRun[] = [];
     for (let repetition = 0; repetition < SERIAL_INSERT_REPETITIONS; repetition += 1) {
-      const store = buildStore(implementation, data.rows);
-      const latencies = new Array<number>(data.serial.length);
+      const throughputStore = buildStore(implementation, data.rows);
       const start = performance.now();
+      for (let index = 0; index < data.serial.length; index += 1) throughputStore.insert(data.serial[index]!);
+      const elapsedMs = performance.now() - start;
+
+      const latencyStore = buildStore(implementation, data.rows);
+      const latencies = new Array<number>(data.serial.length);
       for (let index = 0; index < data.serial.length; index += 1) {
         const opStart = performance.now();
-        store.insert(data.serial[index]!);
+        latencyStore.insert(data.serial[index]!);
         latencies[index] = performance.now() - opStart;
       }
-      const elapsedMs = performance.now() - start;
       runs.push({
         operations: data.serial.length,
         elapsedMs,
@@ -545,6 +591,7 @@ export function runBenchSuite(options: BenchSuiteOptions): BenchSuiteResult {
   const bulkLoad: BulkLoadResult[] = [];
   const serialInsert: SerialInsertResult[] = [];
   const orderBackfill: OrderBackfillResult[] = [];
+  const timerOverheadMs = calibrateTimerOverhead();
 
   for (const config of SCALES) {
     const data = prepareScale(config);
@@ -575,6 +622,7 @@ export function runBenchSuite(options: BenchSuiteOptions): BenchSuiteResult {
     orderRepetitions: ORDER_REPETITIONS,
     percentileMethod: "nearest-rank",
     clock: "performance.now()",
+    timerOverheadMs,
     validation: {
       ok: true,
       checks: counter.checks,
@@ -585,11 +633,12 @@ export function runBenchSuite(options: BenchSuiteOptions): BenchSuiteResult {
       "Native baseline is a raw Map/array: no validation, reads return stored references, and updates replace records; it is not API-equivalent.",
       "KoiDB uses the public API, including insert/update validation and boundary copies.",
       `LokiJS ${LOKIJS_VERSION} uses in-memory collections with indices [\"id\"], clone:true, and disableMeta:true; reads and top-50 queries clone documents and projected fields exclude $loki.`,
-      "Point workloads exclude dataset construction; every timed repetition starts from a freshly loaded instance. Point, bulk-load, serial-insert, and order cases discard one warmup run; cold-start samples are fresh by design and have no warmup.",
+      "Point workloads exclude dataset construction; point, bulk-load, and serial-insert repetitions use separate fresh stores for the throughput and latency passes, both starting from the same initial dataset and replaying the same operations. Every timed repetition discards one warmup run; cold-start samples are fresh by design and have no warmup.",
       "The serial-insert workload inserts 50 records per batch and repeats that batch 50 times per timed run to exceed browser timer resolution; throughput is per insert.",
       "Order-backfill round timings cover only the update and the post-update top-50 re-query; the pre-update top-50 fetch/validation and post-timing assertions run outside the timer, and setup dataset loads are excluded.",
       "80% of point operations select keys from the hot 20% of rows; 20% select cold keys.",
-      "Latencies use performance.now() around each operation; p50/p99 use nearest-rank within a run, and aggregates are medians across repetitions. Per-type read/update throughput is that type's count divided by the run's total elapsed wall time, so read and update rates sum to the overall rate.",
+      "Throughput passes wrap the entire operation loop in one performance.now() pair, so throughput contains no per-operation timers. Latency passes replay the identical operation sequence on a separate fresh store with per-operation performance.now() pairs; p50/p99 and per-type counts come from that pass. Aggregates are medians across repetitions, and per-type throughput is that type's count divided by the throughput pass's elapsed time.",
+      "Timer-pair overhead is calibrated before timing as the median of empty performance.now() pairs after a warmup and reported as timerOverheadMs.",
       "Chromium's performance.now() resolution can quantize sub-resolution operations to 0 ms; zero p50/p99 entries are measured values, while throughput uses total elapsed time.",
       "Node and Chromium ran sequentially on the same host; absolute values are machine-specific.",
     ],
