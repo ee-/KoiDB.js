@@ -5,6 +5,7 @@ import {
   runDifferential,
 } from "../../test/scenario/run.js";
 import { runBackfillScenario } from "../../test/scenario/backfill.js";
+import { runBatchDifferential } from "../../test/scenario/batch.js";
 
 interface WindowResult {
   ok: boolean;
@@ -227,6 +228,16 @@ check("order backfill replay", () => {
   const result = runBackfillScenario();
   assert(result.orders === 120, `backfill expected 120 orders, got ${result.orders}`);
   assert(result.topLimit === 50, `backfill expected top 50, got ${result.topLimit}`);
+});
+
+check("atomic batch replay", () => {
+  for (const seed of [7, 20261203]) {
+    const result = runBatchDifferential(seed);
+    assert(result.steps === 148, `seed ${seed} ran ${result.steps} steps`);
+    assert(result.aborts > 0, `seed ${seed} ran no aborted batches`);
+    assert(result.crossCollectionBatches > 0, `seed ${seed} ran no cross-collection batches`);
+    assert(result.noopBatches > 0, `seed ${seed} ran no no-op batches`);
+  }
 });
 
 window.__koidbBrowser = { ok: failures.length === 0, checks, failures };

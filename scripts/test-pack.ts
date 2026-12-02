@@ -139,6 +139,32 @@ queryCopy.amount = -1;
 if (queued.exec()[0].amount !== 9) throw new Error("query result copy leaked");
 orders.update("q-b", { amount: 1 });
 if (queued.exec()[2].id !== "q-b") throw new Error("query update not seen");
+const stock = db.createCollection("stock");
+stock.insert({ id: "s1", quantity: 10 });
+const versionBeforeBatch = db.version;
+db.batch((tx) => {
+  tx.collection("orders").insert({ id: "batch-o", status: "open", amount: 3 });
+  tx.collection("stock").update("s1", { quantity: 4 });
+});
+if (db.version !== versionBeforeBatch + 1) {
+  throw new Error("batch version was not incremented once");
+}
+if (orders.get("batch-o")?.status !== "open") throw new Error("batch insert missing");
+if (stock.get("s1")?.quantity !== 4) throw new Error("batch update missing");
+let abortedBatch = false;
+try {
+  db.batch((tx) => {
+    tx.collection("orders").insert({ id: "rollback-o", status: "open" });
+    tx.collection("stock").update("s1", { quantity: 0 });
+    throw new Error("rollback");
+  });
+} catch {
+  abortedBatch = true;
+}
+if (!abortedBatch) throw new Error("aborting batch did not throw");
+if (orders.get("rollback-o") !== undefined) throw new Error("aborted batch leaked a record");
+if (stock.get("s1")?.quantity !== 4) throw new Error("aborted batch changed stock");
+if (db.version !== versionBeforeBatch + 1) throw new Error("aborted batch changed version");
 globalThis.__koidbConsumer = {
   ok: true,
   stringKey: orders.get("1").status,
@@ -149,7 +175,7 @@ console.log("pack-consumer-node: ok");
   );
   await writeFile(
     join(consumer, "consumer.ts"),
-    `import { createDb, type Collection, type Key, type Query } from "koidb";
+    `import { createDb, type Collection, type Key, type Query, type Transaction } from "koidb";
 
 interface Order {
   readonly id: string;
@@ -171,9 +197,16 @@ const query: Query<Order> = orders
   .orderBy("amount", "desc")
   .limit(2);
 const queried: Order[] = query.exec();
+const version: number = db.version;
+const batched: boolean = db.batch((tx: Transaction) => {
+  const txOrders = tx.collection<Order>("orders");
+  txOrders.insert({ id: "o-batch", status: "open", amount: 1 });
+  return txOrders.get("o-batch") !== undefined;
+});
 if (found && found.amount < 0) throw new Error(String(key));
 if (updated && deleted) throw new Error("unexpected hit state");
 if (queried.length > 0 && queried[0].amount < 0) throw new Error("unexpected query result");
+if (version < 0 || batched !== true) throw new Error("unexpected batch declaration result");
 export {};
 `,
   );
