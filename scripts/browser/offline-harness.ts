@@ -14,6 +14,8 @@ import type {
   OfflineQuotaError,
   OfflineSupport,
   OfflineTransaction,
+  OfflineBackup,
+  RestoreBackupOptions,
 } from "../../src/offline/index.js";
 import type { CommittedRecord } from "../../src/offline/store.js";
 import type { Key, Query, Range, Row, Scalar } from "../../src/types.js";
@@ -32,6 +34,10 @@ interface OfflineApi {
   probeOfflineSupport(): Promise<OfflineSupport>;
   createOfflineDb(options: OfflineDbOptions): Promise<OfflineDatabase>;
   openOfflineDb(options: { readonly name: string }): Promise<OfflineDatabase>;
+  restoreBackup(
+    backup: OfflineBackup | string,
+    options: RestoreBackupOptions,
+  ): Promise<OfflineDatabase>;
 }
 
 interface OfflineStoreApi {
@@ -254,6 +260,13 @@ export interface OfflineTestApi {
   open(options: {
     readonly name: string;
   }): Promise<OfflineCallResult<{ readonly handle: number; readonly info: OfflineInfo }>>;
+  restore(request: {
+    readonly backup: OfflineBackup | string;
+    readonly name: string;
+  }): Promise<OfflineCallResult<{ readonly handle: number; readonly info: OfflineInfo }>>;
+  exportBackup(handle: number): Promise<OfflineCallResult<OfflineBackup>>;
+  resetTransactions(): Promise<OfflineCallResult<null>>;
+  transactions(): Promise<OfflineCallResult<readonly OfflineTransactionFact[]>>;
   close(handle: number): Promise<OfflineCallResult<null>>;
   startClose(handle: number): Promise<OfflineCallResult<null>>;
   awaitClose(handle: number): Promise<OfflineCallResult<null>>;
@@ -303,6 +316,7 @@ export interface OfflineTestApi {
     readonly collections: readonly string[];
     readonly sequences: Readonly<Record<string, number>>;
   }): Promise<OfflineCallResult<readonly OfflineLoadedRecord[]>>;
+  recordCount(name: string): Promise<OfflineCallResult<number>>;
   readMeta(name: string): Promise<OfflineCallResult<unknown>>;
   bumpMetaVersion(name: string): Promise<OfflineCallResult<null>>;
   listDbs(): Promise<readonly string[]>;
@@ -579,6 +593,23 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
         request.collections,
         request.sequences,
       );
+    } finally {
+      db.close();
+    }
+  }
+
+  async function countRecords(name: string): Promise<number> {
+    const db = await openExistingRaw(name);
+    if (db === null) throw new Error(`Fixture database "${name}" is missing`);
+    try {
+      if (!db.objectStoreNames.contains("records")) {
+        throw new Error(`Fixture database "${name}" has no record store`);
+      }
+      const transaction = db.transaction("records", "readonly");
+      const done = transactionDone(transaction);
+      const count = await requestValue(transaction.objectStore("records").count());
+      await done;
+      return count;
     } finally {
       db.close();
     }
@@ -1346,6 +1377,34 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
       });
     },
 
+    async restore(request) {
+      return capture(async () => {
+        const db = await api.restoreBackup(request.backup, {
+          name: request.name,
+        });
+        const handle = nextHandle;
+        nextHandle += 1;
+        handles.set(handle, db);
+        return { handle, info: describe(db) };
+      });
+    },
+
+    exportBackup(handle) {
+      return capture(() => getDb(handle).exportBackup());
+    },
+
+    resetTransactions() {
+      return capture(() => {
+        completionTransactions = [];
+        Reflect.set(target, "__offlineCompleteFired", false);
+        return null;
+      });
+    },
+
+    transactions() {
+      return capture(() => [...completionTransactions]);
+    },
+
     async close(handle) {
       return capture(async () => {
         const db = handles.get(handle);
@@ -1463,6 +1522,10 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
 
     loadRecords(request) {
       return capture(() => loadRecords(request));
+    },
+
+    recordCount(name) {
+      return capture(() => countRecords(name));
     },
 
     readMeta(name) {

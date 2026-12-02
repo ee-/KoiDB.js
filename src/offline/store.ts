@@ -345,13 +345,14 @@ export function deleteDatabase(name: string): Promise<void> {
   });
 }
 
-export async function readCommittedRecords(
-  db: IDBDatabase,
+export function parseCommittedRecords(
+  keys: readonly unknown[],
+  values: readonly unknown[],
   collections: readonly string[],
   sequences: Readonly<Record<string, number>>,
-): Promise<readonly CommittedRecord[]> {
-  if (!db.objectStoreNames.contains(RECORD_STORE)) {
-    throw new OfflineCorruptionError("Database record store is missing");
+): CommittedRecord[] {
+  if (keys.length !== values.length) {
+    throw new OfflineCorruptionError("Database record keys and values do not match");
   }
 
   const allowedCollections = new Set<string>();
@@ -378,6 +379,90 @@ export async function readCommittedRecords(
     nextSequences.set(collection, next);
   }
 
+  const seenIds = new Map<string, Set<Key>>();
+  const seenSequences = new Map<string, Set<number>>();
+  const records: CommittedRecord[] = [];
+
+  for (let index = 0; index < keys.length; index += 1) {
+    const key: unknown = keys[index];
+    if (!Array.isArray(key) || key.length !== 3) {
+      throw new OfflineCorruptionError(
+        "Database record key is not a [collection, sequence, id] triplet",
+      );
+    }
+    const collection: unknown = key[0];
+    const sequence: unknown = key[1];
+    const id: unknown = key[2];
+    if (
+      typeof collection !== "string" ||
+      !allowedCollections.has(collection) ||
+      typeof sequence !== "number" ||
+      !Number.isSafeInteger(sequence) ||
+      sequence < 0 ||
+      !isValidKey(id)
+    ) {
+      throw new OfflineCorruptionError(
+        "Database record key is not a [collection, sequence, id] triplet",
+      );
+    }
+    const next = nextSequences.get(collection);
+    if (next === undefined || sequence >= next) {
+      throw new OfflineCorruptionError(
+        "Database record sequence is outside its collection counter",
+      );
+    }
+
+    let row: Row & { id: Key };
+    try {
+      row = snapshotRecord(values[index]);
+    } catch (error) {
+      throw new OfflineCorruptionError("Database record value is invalid", {
+        cause: error,
+      });
+    }
+    if (row.id !== id) {
+      throw new OfflineCorruptionError("Database record id does not match its key");
+    }
+
+    const collectionIds = seenIds.get(collection) ?? new Set<Key>();
+    if (collectionIds.has(id)) {
+      throw new OfflineCorruptionError("Database record id is duplicated");
+    }
+    collectionIds.add(id);
+    seenIds.set(collection, collectionIds);
+
+    const collectionSequences = seenSequences.get(collection) ?? new Set<number>();
+    if (collectionSequences.has(sequence)) {
+      throw new OfflineCorruptionError("Database record sequence is duplicated");
+    }
+    collectionSequences.add(sequence);
+    seenSequences.set(collection, collectionSequences);
+
+    records.push({ collection, sequence, id, value: row });
+  }
+
+  const order = new Map<string, number>();
+  collections.forEach((collection, index) => {
+    order.set(collection, index);
+  });
+  records.sort((left, right) => {
+    const leftOrder = order.get(left.collection) ?? 0;
+    const rightOrder = order.get(right.collection) ?? 0;
+    if (leftOrder !== rightOrder) return leftOrder - rightOrder;
+    return left.sequence - right.sequence;
+  });
+  return records;
+}
+
+export async function readCommittedRecords(
+  db: IDBDatabase,
+  collections: readonly string[],
+  sequences: Readonly<Record<string, number>>,
+): Promise<readonly CommittedRecord[]> {
+  if (!db.objectStoreNames.contains(RECORD_STORE)) {
+    throw new OfflineCorruptionError("Database record store is missing");
+  }
+
   const transaction = db.transaction(RECORD_STORE, "readonly");
   const done = transactionDone(transaction);
   const store = transaction.objectStore(RECORD_STORE);
@@ -387,80 +472,7 @@ export async function readCommittedRecords(
       requestResult(store.getAll()),
     ]);
     await done;
-
-    const seenIds = new Map<string, Set<Key>>();
-    const seenSequences = new Map<string, Set<number>>();
-    const records: CommittedRecord[] = [];
-
-    for (let index = 0; index < keys.length; index += 1) {
-      const key: unknown = keys[index];
-      if (!Array.isArray(key) || key.length !== 3) {
-        throw new OfflineCorruptionError(
-          "Database record key is not a [collection, sequence, id] triplet",
-        );
-      }
-      const collection: unknown = key[0];
-      const sequence: unknown = key[1];
-      const id: unknown = key[2];
-      if (
-        typeof collection !== "string" ||
-        !allowedCollections.has(collection) ||
-        typeof sequence !== "number" ||
-        !Number.isSafeInteger(sequence) ||
-        sequence < 0 ||
-        !isValidKey(id)
-      ) {
-        throw new OfflineCorruptionError(
-          "Database record key is not a [collection, sequence, id] triplet",
-        );
-      }
-      const next = nextSequences.get(collection);
-      if (next === undefined || sequence >= next) {
-        throw new OfflineCorruptionError(
-          "Database record sequence is outside its collection counter",
-        );
-      }
-
-      let row: Row & { id: Key };
-      try {
-        row = snapshotRecord(values[index]);
-      } catch (error) {
-        throw new OfflineCorruptionError("Database record value is invalid", {
-          cause: error,
-        });
-      }
-      if (row.id !== id) {
-        throw new OfflineCorruptionError("Database record id does not match its key");
-      }
-
-      const collectionIds = seenIds.get(collection) ?? new Set<Key>();
-      if (collectionIds.has(id)) {
-        throw new OfflineCorruptionError("Database record id is duplicated");
-      }
-      collectionIds.add(id);
-      seenIds.set(collection, collectionIds);
-
-      const collectionSequences = seenSequences.get(collection) ?? new Set<number>();
-      if (collectionSequences.has(sequence)) {
-        throw new OfflineCorruptionError("Database record sequence is duplicated");
-      }
-      collectionSequences.add(sequence);
-      seenSequences.set(collection, collectionSequences);
-
-      records.push({ collection, sequence, id, value: row });
-    }
-
-    const order = new Map<string, number>();
-    collections.forEach((collection, index) => {
-      order.set(collection, index);
-    });
-    records.sort((left, right) => {
-      const leftOrder = order.get(left.collection) ?? 0;
-      const rightOrder = order.get(right.collection) ?? 0;
-      if (leftOrder !== rightOrder) return leftOrder - rightOrder;
-      return left.sequence - right.sequence;
-    });
-    return records;
+    return parseCommittedRecords(keys, values, collections, sequences);
   } catch (error) {
     done.catch(() => {});
     throw error;
