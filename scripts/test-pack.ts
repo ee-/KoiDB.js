@@ -239,7 +239,14 @@ console.log("pack-consumer-node: ok");
   );
   await writeFile(
     join(consumer, "consumer.ts"),
-    `import { createDb, type Collection, type Key, type Query, type Range, type Transaction } from "koidb";
+    `import {
+  createDb,
+  type Collection,
+  type Key,
+  type Query,
+  type Range,
+  type Transaction,
+} from "koidb";
 import type { OfflineDatabase, OfflineSupport } from "koidb/offline";
 
 interface Order {
@@ -294,6 +301,14 @@ export function checkOfflineTypes(
   support: OfflineSupport,
   database: OfflineDatabase,
 ): boolean {
+  const collection = database.collection<Order>("orders");
+  const offlineQuery: Query<Order> = collection.range("amount", { gte: 1, lt: 10 });
+  const offlineRows: Order[] = offlineQuery.exec();
+  const staged = database.batch((tx) =>
+    tx.collection<Order>("orders").range("amount", { lte: 10 }).exec().length,
+  );
+  void offlineRows;
+  void staged;
   return support.indexedDB && database.formatVersion >= 1;
 }
 export {};

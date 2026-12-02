@@ -21,6 +21,13 @@ export interface RangeRow {
 
 type CollectionName = "orders" | "stock";
 
+interface BoundsValues {
+  readonly gt?: Scalar;
+  readonly gte?: Scalar;
+  readonly lt?: Scalar;
+  readonly lte?: Scalar;
+}
+
 export interface RangeQuerySpec {
   readonly collection: CollectionName;
   readonly wheres: ReadonlyArray<Readonly<Record<string, Scalar>>>;
@@ -81,7 +88,7 @@ function localCompareField(a: RangeRow, b: RangeRow, field: string): number {
   return localCompareScalars(a[field]!, b[field]!);
 }
 
-function localMatchesBounds(row: RangeRow, field: string, bounds: Range<Scalar>): boolean {
+function localMatchesBounds(row: RangeRow, field: string, bounds: BoundsValues): boolean {
   if (!hasOwn.call(row, field)) return false;
   const value = row[field]!;
   if (bounds.gt !== undefined && localCompareScalars(value, bounds.gt) <= 0) return false;
@@ -296,13 +303,47 @@ function compareQuery(
   step: number,
 ): void {
   const expected = model.collection(spec.collection).query(spec);
+  const order = spec.order;
+  const eligible = spec.ranges.length > 0 &&
+    order !== undefined &&
+    spec.ranges.some((range) => range.field === order.field);
+  const indexedBefore = rangeIndexStats.indexedQueries;
+  const indexedScanBefore = rangeIndexStats.fullScanQueries;
   setRangeIndexEnabled(true);
   const indexed = runActualQuery(spec);
+  const indexedDelta = rangeIndexStats.indexedQueries - indexedBefore;
+  const indexedScanDelta = rangeIndexStats.fullScanQueries - indexedScanBefore;
+
+  const scanBefore = rangeIndexStats.fullScanQueries;
   setRangeIndexEnabled(false);
   const scanned = runActualQuery(spec);
+  const scanDelta = rangeIndexStats.fullScanQueries - scanBefore;
   setRangeIndexEnabled(true);
+
   sameOutcome(seed, step, `indexed ${spec.collection}`, { threw: false, value: expected }, indexed);
-  sameOutcome(seed, step, `full scan ${spec.collection}`, { threw: false, value: expected }, scanned);
+  sameOutcome(
+    seed,
+    step,
+    `full scan ${spec.collection}`,
+    { threw: false, value: expected },
+    scanned,
+  );
+  const label = describe(spec);
+  same(seed, step, `indexed path selection ${label}`, eligible ? 1 : 0, indexedDelta);
+  same(
+    seed,
+    step,
+    `enabled full-scan path selection ${label}`,
+    spec.ranges.length > 0 && !eligible ? 1 : 0,
+    indexedScanDelta,
+  );
+  same(
+    seed,
+    step,
+    `disabled path selection ${label}`,
+    spec.ranges.length > 0 ? 1 : 0,
+    scanDelta,
+  );
 }
 
 // ---------- generated data ----------
@@ -390,15 +431,26 @@ function makePatch(rng: SeededRandom): Record<string, Scalar> {
 }
 
 function makeBounds(rng: SeededRandom): Range<Scalar> {
-  const bounds: { gt?: Scalar; gte?: Scalar; lt?: Scalar; lte?: Scalar } = {};
   const lower = rng.int(0, 2);
-  if (lower === 1) bounds.gt = rng.pick(BOUND_VALUES);
-  if (lower === 2) bounds.gte = rng.pick(BOUND_VALUES);
+  const lowerValue = rng.pick(BOUND_VALUES);
   const upper = rng.int(0, 2);
-  if (upper === 1) bounds.lt = rng.pick(BOUND_VALUES);
-  if (upper === 2) bounds.lte = rng.pick(BOUND_VALUES);
-  if (lower === 0 && upper === 0) bounds.gte = rng.pick(BOUND_VALUES);
-  return bounds;
+  const upperValue = rng.pick(BOUND_VALUES);
+  const lowerPart = lower === 1
+    ? ({ gt: lowerValue } as const)
+    : lower === 2
+      ? ({ gte: lowerValue } as const)
+      : undefined;
+  const upperPart = upper === 1
+    ? ({ lt: upperValue } as const)
+    : upper === 2
+      ? ({ lte: upperValue } as const)
+      : undefined;
+  if (lowerPart !== undefined && upperPart !== undefined) {
+    return { ...lowerPart, ...upperPart };
+  }
+  if (lowerPart !== undefined) return lowerPart;
+  if (upperPart !== undefined) return upperPart;
+  return { gte: lowerValue };
 }
 
 function makeConditions(rng: SeededRandom): Record<string, Scalar> {
@@ -696,8 +748,10 @@ export function runRangeDifferential(
     warmIndexes(model, seed);
     const buildsAfterWarmup = rangeIndexStats.builds;
     if (buildsAfterWarmup !== COLLECTIONS.length * RANGE_FIELDS.length) {
+      const expectedBuilds = COLLECTIONS.length * RANGE_FIELDS.length;
       throw new Error(
-        `Range differential seed ${seed}: expected ${COLLECTIONS.length * RANGE_FIELDS.length} index builds, got ${buildsAfterWarmup}`,
+        `Range differential seed ${seed}: expected ${expectedBuilds} ` +
+          `index builds, got ${buildsAfterWarmup}`,
       );
     }
 
@@ -750,7 +804,8 @@ export function runRangeDifferential(
       checkState(model, seed, step);
       if (rangeIndexStats.builds !== buildsAfterWarmup) {
         throw new Error(
-          `Range differential seed ${seed} step ${step}: index rebuilt (${rangeIndexStats.builds} builds)`,
+          `Range differential seed ${seed} step ${step}: ` +
+            `index rebuilt (${rangeIndexStats.builds} builds)`,
         );
       }
     }

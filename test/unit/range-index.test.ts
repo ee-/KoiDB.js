@@ -96,9 +96,43 @@ test("indexed range results stay exact across update, delete, reinsert, and batc
     assert.equal(rangeIndexStats.fullScanQueries, fullScansBefore + 1);
     assert.equal(rangeIndexStats.builds, 2);
 
+    const indexedBefore = rangeIndexStats.indexedQueries;
+    const scanBefore = rangeIndexStats.fullScanQueries;
+    assert.deepEqual(
+      ids(
+        orders
+          .where({ id: "b" })
+          .range("amount", { gte: 1 })
+          .range("amount", { lt: 100 })
+          .orderBy("amount", "asc")
+          .exec(),
+      ),
+      ["b"],
+    );
+    assert.equal(rangeIndexStats.indexedQueries, indexedBefore + 1);
+    assert.equal(rangeIndexStats.fullScanQueries, scanBefore);
+    assert.deepEqual(
+      ids(
+        orders
+          .range("amount", { gte: 1 })
+          .range("id", { gte: "b" })
+          .orderBy("amount", "asc")
+          .exec(),
+      ),
+      ["g", "c", "b"],
+    );
+    assert.equal(rangeIndexStats.indexedQueries, indexedBefore + 2);
+    assert.equal(rangeIndexStats.fullScanQueries, scanBefore);
+    assert.deepEqual(
+      ids(orders.range("amount", { gte: 2 }).orderBy("id", "asc").exec()),
+      ["b", "c", "g"],
+    );
+    assert.equal(rangeIndexStats.indexedQueries, indexedBefore + 2);
+    assert.equal(rangeIndexStats.fullScanQueries, scanBefore + 1);
+
     setRangeIndexEnabled(false);
     assert.deepEqual(top(), ["g", "c", "b"]);
-    assert.equal(rangeIndexStats.fullScanQueries, fullScansBefore + 2);
+    assert.equal(rangeIndexStats.fullScanQueries, fullScansBefore + 3);
     assert.equal(rangeIndexStats.builds, 2);
     setRangeIndexEnabled(true);
 

@@ -39,7 +39,7 @@ export class CollectionImpl<T extends CollectionRecord<T>> implements Collection
     return this.#query().where(conditions);
   }
 
-  range<K extends keyof T>(field: K, bounds: Range<T[K]>): Query<T> {
+  range<K extends keyof T>(field: K, bounds: Range<Exclude<T[K], undefined>>): Query<T> {
     return this.#query().range(field, bounds);
   }
 

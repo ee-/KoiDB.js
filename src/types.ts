@@ -4,16 +4,20 @@ export type Scalar = string | number | boolean | null;
 
 export type Row = Record<string, Scalar>;
 
-export interface Range<T> {
-  readonly gt?: T;
-  readonly gte?: T;
-  readonly lt?: T;
-  readonly lte?: T;
-}
+type LowerRange<T> =
+  | { readonly gt: T; readonly gte?: never }
+  | { readonly gte: T; readonly gt?: never };
+
+type UpperRange<T> =
+  | { readonly lt: T; readonly lte?: never }
+  | { readonly lte: T; readonly lt?: never };
+
+/** At least one lower or upper bound; conflicting bounds are unrepresentable. */
+export type Range<T> = LowerRange<T> | UpperRange<T> | (LowerRange<T> & UpperRange<T>);
 
 export interface Query<T> {
   where(conditions: Partial<T>): Query<T>;
-  range<K extends keyof T>(field: K, bounds: Range<T[K]>): Query<T>;
+  range<K extends keyof T>(field: K, bounds: Range<Exclude<T[K], undefined>>): Query<T>;
   orderBy(field: keyof T, direction: "asc" | "desc"): Query<T>;
   limit(n: number): Query<T>;
   exec(): T[];
@@ -33,7 +37,7 @@ export interface Collection<T extends CollectionRecord<T>> {
   update(id: T["id"], patch: Partial<Omit<T, "id">>): boolean;
   delete(id: T["id"]): boolean;
   where(conditions: Partial<T>): Query<T>;
-  range<K extends keyof T>(field: K, bounds: Range<T[K]>): Query<T>;
+  range<K extends keyof T>(field: K, bounds: Range<Exclude<T[K], undefined>>): Query<T>;
 }
 
 /**

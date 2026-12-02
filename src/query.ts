@@ -84,7 +84,7 @@ export class QueryImpl<T extends { readonly id: Key }> implements Query<T> {
     );
   }
 
-  range<K extends keyof T>(field: K, bounds: Range<T[K]>): Query<T> {
+  range<K extends keyof T>(field: K, bounds: Range<Exclude<T[K], undefined>>): Query<T> {
     const predicate = snapshotRange(String(field), bounds);
     return new QueryImpl<T>(
       this.#source,

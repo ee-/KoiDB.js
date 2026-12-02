@@ -1356,6 +1356,104 @@ async function main(): Promise<void> {
         expectNull(await call(page, "close", reopened.handle));
       });
 
+      await check("range queries read committed and staged rows", async () => {
+        const created = expectCreated(
+          await call(page, "create", {
+            name: "range-offline",
+            collections: ["orders"],
+          }),
+        );
+        const handle = created.handle;
+        const batch = expectStrictBatch(
+          await callArgs(page, "batch", [
+            handle,
+            [
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "o1", amount: 10 },
+              },
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "o2", amount: 20 },
+              },
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "o3", amount: 30 },
+              },
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "o4" },
+              },
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "o5", amount: null },
+              },
+              {
+                kind: "update",
+                collection: "orders",
+                id: "o2",
+                patch: { amount: 5 },
+              },
+              {
+                kind: "query",
+                collection: "orders",
+                conditions: {},
+                ranges: [{ field: "amount", bounds: { gte: null, lt: 30 } }],
+                orderBy: "amount",
+                direction: "asc",
+              },
+            ],
+          ]),
+        );
+        assert.deepEqual(batch.reads[0], [
+          { id: "o5", amount: null },
+          { id: "o2", amount: 5 },
+          { id: "o1", amount: 10 },
+        ]);
+
+        const ranged = expectArray(
+          expectOk(
+            await callArgs(page, "query", [
+              handle,
+              {
+                collection: "orders",
+                ranges: [{ field: "amount", bounds: { gte: 5 } }],
+                orderBy: "amount",
+                direction: "desc",
+              },
+            ]),
+          ),
+        );
+        assert.deepEqual(ranged, [
+          { id: "o3", amount: 30 },
+          { id: "o1", amount: 10 },
+          { id: "o2", amount: 5 },
+        ]);
+
+        const insertionOrder = expectArray(
+          expectOk(
+            await callArgs(page, "query", [
+              handle,
+              {
+                collection: "orders",
+                ranges: [{ field: "amount", bounds: { lte: 20 } }],
+              },
+            ]),
+          ),
+        );
+        assert.deepEqual(insertionOrder, [
+          { id: "o1", amount: 10 },
+          { id: "o2", amount: 5 },
+          { id: "o5", amount: null },
+        ]);
+        expectNull(await call(page, "close", handle));
+      });
+
       await check("reads before commit resolution see old state", async () => {
         const created = expectCreated(
           await call(page, "create", {

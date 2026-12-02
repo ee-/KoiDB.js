@@ -43,22 +43,25 @@ prints the table rendered here; numbers are not hand-picked.
 
 | Measurement | Result |
 | --- | ---: |
-| Range + orderBy amount asc + limit 50, indexed | 74,775 ns/query (13,373 queries/s) |
-| Same query, full scan | 992,436 ns/query (1,008 queries/s) |
-| Read speedup | **13.27x** |
-| Update indexed amount | 47,931 vs 1,911 ns/op (**25.1x** cost) |
-| Update unrelated note | 2,003 vs 1,687 ns/op (1.2x, within run noise) |
-| Insert new key | 15,183 vs 487 ns/op (**31.2x** cost) |
-| Delete key | 22,481 vs 349 ns/op (**64.4x** cost) |
+| Range + orderBy amount asc + limit 50, indexed | 80,538 ns/query (12,416 queries/s) |
+| Same query, full scan | 1,002,303 ns/query (998 queries/s) |
+| Read speedup | **12.45x** |
+| Update indexed amount | 48,280 vs 2,211 ns/op (**21.8x** cost) |
+| Update unrelated note | 1,794 vs 1,592 ns/op (1.13x) |
+| Insert new key | 11,124 vs 433 ns/op (**25.7x** cost) |
+| Delete key | 22,042 vs 405 ns/op (**54.4x** cost) |
 | One index, 20,000 rows | 1,297,608 B (64.9 B/row/field) |
-| Core gzip | **4,591 B of 10,240 B** (within budget; v0.1 baseline was 2,939 B) |
+| Core gzip | **4,592 B of 10,240 B** (within budget; v0.1 baseline was 2,939 B) |
 
-Across repeated full benchmark invocations on the same host the read speedup
-was 9–14x, indexed-field updates 22–30x, inserts 13–31x, deletes 30–68x, and
-memory stayed at 64.9 B/row/field. Treat the write ratios as order-of-magnitude:
-the plain-store baselines move more between runs than the indexed costs. The
-core bundle also carries the subscription code merged from `main` before this
-branch; the range work itself remains within the shared 10 KiB budget.
+Across repeated full benchmark invocations on this host the read speedup was
+12.4–15.6x, indexed-field updates 19.7–25.7x, unrelated updates 1.1–1.5x
+(including the reviewer's 1.49–1.5x run), inserts 24.7–27.2x, deletes
+39.2–62.7x, and memory stayed at 64.9 B/row/field. Treat the write ratios as
+order-of-magnitude: the plain-store baselines move more between runs than the
+indexed costs, and the unrelated-update ratio has no stable fixed overhead.
+The core bundle also carries the subscription and offline code merged from
+`main` before this branch; the range work itself remains within the shared
+10 KiB budget.
 
 ## Interpretation
 

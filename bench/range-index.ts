@@ -125,8 +125,10 @@ type WritePhase = "updateIndexed" | "updateOther" | "insertIndexed" | "deleteInd
 interface WriteRun {
   readonly indexedNsPerOp: number;
   readonly plainNsPerOp: number;
-  readonly indexedChecksum: number;
-  readonly plainChecksum: number;
+  readonly indexedHits: number;
+  readonly plainHits: number;
+  readonly indexedStateChecksum: number;
+  readonly plainStateChecksum: number;
 }
 
 interface WriteMeasurement {
@@ -169,7 +171,7 @@ function timeWrites(
   store: Store,
   phase: WritePhase,
   warmup: number,
-): { readonly nsPerOp: number; readonly checksum: number } {
+): { readonly nsPerOp: number; readonly hits: number } {
   let checksum = 0;
   for (let index = 0; index < warmup; index += 1) {
     checksum += applyWrite(store, phase, WRITE_ITERATIONS + index);
@@ -179,7 +181,21 @@ function timeWrites(
     checksum += applyWrite(store, phase, index);
   }
   const elapsed = performance.now() - start;
-  return { nsPerOp: (elapsed * 1_000_000) / WRITE_ITERATIONS, checksum };
+  return { nsPerOp: (elapsed * 1_000_000) / WRITE_ITERATIONS, hits: checksum };
+}
+
+function stateChecksum(store: Store): number {
+  let hash = 2_166_136_261;
+  for (const row of store.collection.where({}).exec()) {
+    for (const field of Object.keys(row).sort()) {
+      const text = `${field}:${JSON.stringify(row[field])};`;
+      for (let index = 0; index < text.length; index += 1) {
+        hash = Math.imul(hash ^ text.charCodeAt(index), 16_777_619);
+      }
+    }
+    hash = Math.imul(hash ^ 0x1f, 16_777_619);
+  }
+  return hash >>> 0;
 }
 
 function measurePhaseRun(phase: WritePhase, rows: readonly Row[]): WriteRun {
@@ -194,8 +210,10 @@ function measurePhaseRun(phase: WritePhase, rows: readonly Row[]): WriteRun {
   return {
     indexedNsPerOp: indexed.nsPerOp,
     plainNsPerOp: plain.nsPerOp,
-    indexedChecksum: indexed.checksum,
-    plainChecksum: plain.checksum,
+    indexedHits: indexed.hits,
+    plainHits: plain.hits,
+    indexedStateChecksum: stateChecksum(indexedStore),
+    plainStateChecksum: stateChecksum(plainStore),
   };
 }
 
@@ -205,10 +223,14 @@ function median(values: readonly number[]): number {
 }
 
 function measurePhase(phase: WritePhase, rows: readonly Row[]): WriteMeasurement {
-  const runs = [measurePhaseRun(phase, rows), measurePhaseRun(phase, rows), measurePhaseRun(phase, rows)];
+  const runs = [
+    measurePhaseRun(phase, rows),
+    measurePhaseRun(phase, rows),
+    measurePhaseRun(phase, rows),
+  ];
   for (const run of runs) {
-    if (run.indexedChecksum !== run.plainChecksum) {
-      throw new Error(`write checksums differ for ${phase}`);
+    if (run.indexedStateChecksum !== run.plainStateChecksum) {
+      throw new Error(`post-phase state checksums differ for ${phase}`);
     }
   }
   const indexedNsPerOp = median(runs.map((run) => run.indexedNsPerOp));
@@ -378,19 +400,25 @@ console.log(JSON.stringify(report, null, 2));
 console.log("\n| Measurement | Value |");
 console.log("| --- | ---: |");
 console.log(
-  `| indexed range, ${ROWS} rows, limit ${LIMIT} | ${indexedRead.nsPerQuery.toFixed(0)} ns/query (${percent(report.read.speedup)} faster) |`,
+  `| indexed range, ${ROWS} rows, limit ${LIMIT} | ` +
+    `${indexedRead.nsPerQuery.toFixed(0)} ns/query ` +
+    `(${percent(report.read.speedup)} faster) |`,
 );
 console.log(
   `| full scan, ${ROWS} rows, limit ${LIMIT} | ${fullScanRead.nsPerQuery.toFixed(0)} ns/query |`,
 );
 for (const write of writes) {
   console.log(
-    `| ${write.phase} | ${write.indexedNsPerOp.toFixed(0)} vs ${write.plainNsPerOp.toFixed(0)} ns/op (${percent(write.ratio)}, ${write.repetitions} reps) |`,
+    `| ${write.phase} | ${write.indexedNsPerOp.toFixed(0)} vs ` +
+      `${write.plainNsPerOp.toFixed(0)} ns/op ` +
+      `(${percent(write.ratio)}, ${write.repetitions} reps) |`,
   );
 }
 console.log(
-  `| one index, ${MEMORY_ROWS} rows | ${memory.medianBytes} B (${memory.bytesPerField.toFixed(1)} B/row / field) |`,
+  `| one index, ${MEMORY_ROWS} rows | ${memory.medianBytes} B ` +
+    `(${memory.bytesPerField.toFixed(1)} B/row / field) |`,
 );
 console.log(
-  `| core gzip | ${core.gzipBytes} B of ${coreBudgetBytes} B (${report.core.withinBudget ? "within" : "OVER"} budget) |`,
+  `| core gzip | ${core.gzipBytes} B of ${coreBudgetBytes} B ` +
+    `(${report.core.withinBudget ? "within" : "OVER"} budget) |`,
 );

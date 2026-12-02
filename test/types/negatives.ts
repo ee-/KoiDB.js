@@ -133,6 +133,15 @@ orders.range("amount", { eq: 1 });
 // @ts-expect-error explicit undefined is rejected by exact optional bounds
 orders.range("amount", { gte: undefined });
 
+// @ts-expect-error at least one bound is required
+orders.range("amount", {});
+
+// @ts-expect-error gt and gte cannot be combined
+orders.range("amount", { gt: 1, gte: 2 });
+
+// @ts-expect-error lt and lte cannot be combined
+orders.range("amount", { lt: 1, lte: 2 });
+
 // @ts-expect-error direction must be asc or desc after a range
 orders.range("amount", { gte: 1 }).orderBy("amount", "up");
 
@@ -182,6 +191,16 @@ const optionalScalars = db.createCollection<OptionalScalarRow>("optional-scalars
 optionalScalars.insert({ id: "minimal" });
 optionalScalars.insert({ id: "full", count: 1, note: null });
 optionalScalars.where({ note: null });
+optionalScalars.range("count", { gte: 1 });
+optionalScalars.range("note", { lt: "z" });
+
+const optionalBounds = { gte: undefined };
+// @ts-expect-error optional-field bound variables cannot smuggle undefined
+optionalScalars.range("count", optionalBounds);
+
+const emptyOptionalBounds: { gte?: number } = {};
+// @ts-expect-error bound variables still need at least one bound
+optionalScalars.range("count", emptyOptionalBounds);
 
 // @ts-expect-error missing optional fields are valid, explicit undefined is invalid
 optionalScalars.insert({ id: "undefined", count: undefined });

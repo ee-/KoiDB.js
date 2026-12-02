@@ -144,8 +144,9 @@ stop(); // idempotent; no further notifications
   queued notifications. Subscribing inside `db.batch` is rejected and poisons
   the batch; queries created inside a batch also reject subscription.
 
-The `Query<T>` and `Range<T>` interfaces are exported for annotating reusable
-queries; `query.subscribe` returns the unsubscribe function.
+The `Query<T>` interface is exported for annotating reusable queries and
+`Range<T>` for reusable bounds; `query.subscribe` returns the unsubscribe
+function.
 
 String and numeric keys are distinct: `"1"` and `1` address different records,
 including for update and delete.
@@ -191,6 +192,7 @@ Reads use `db.collection`; writes exist only in `db.batch`:
 const orders = reopened.collection<Order>("orders");
 orders.get("o-1");
 orders.where({ status: "open" }).orderBy("amount", "desc").limit(10).exec();
+orders.range("amount", { gte: 10, lt: 100 }).orderBy("amount", "asc").exec();
 
 const { version } = await reopened.batch((tx) => {
   tx.collection<Order>("orders").insert({ id: "o-2", status: "open", amount: 42 });
@@ -198,6 +200,9 @@ const { version } = await reopened.batch((tx) => {
 });
 await reopened.close();
 ```
+
+Offline range queries scan the committed rows, or the batch's staged rows inside
+`db.batch`; the in-memory secondary index is not used in the durable path.
 
 A batch callback runs synchronously and stages cross-collection writes.
 Data-changing batches use one `readwrite` IndexedDB transaction with
