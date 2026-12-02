@@ -1011,7 +1011,7 @@ async function main(): Promise<void> {
         const facts = await verifyBackupFile(path, lastAcknowledgement!);
         backups.push(facts);
         await screenshot(page, "03-exported-before-kill.png");
-        return { ...facts, file: relative(out, facts.file) };
+        return facts;
       },
     );
 
@@ -1096,7 +1096,7 @@ async function main(): Promise<void> {
         const facts = await verifyBackupFile(path, lastAcknowledgement!);
         backups.push(facts);
         await screenshot(page, "07-final-backup.png");
-        return { ...facts, file: relative(out, facts.file) };
+        return facts;
       },
     );
 
@@ -1281,6 +1281,13 @@ async function main(): Promise<void> {
       channel: options.channel,
       headless: true,
     };
+    const stepsForEvidence = steps.map((step) => {
+      if (!isRecord(step.facts) || typeof step.facts.file !== "string") return step;
+      return {
+        ...step,
+        facts: { ...step.facts, file: relative(out, step.facts.file) },
+      };
+    });
     const summary = {
       schemaVersion: 1,
       ticket: 17,
@@ -1292,7 +1299,7 @@ async function main(): Promise<void> {
       commit: { sha: commitSha, dirty: dirty.length > 0, dirtyFiles: dirty.slice(0, 20) },
       package: packageFacts ?? null,
       environment,
-      steps,
+      steps: stepsForEvidence,
       acknowledgements,
       acknowledgement: lastAcknowledgement,
       backups: backups.map((backup) => ({
@@ -1317,7 +1324,7 @@ async function main(): Promise<void> {
           commit: summary.commit,
           package: packageFacts,
           environment,
-          steps,
+          steps: stepsForEvidence,
           acknowledgement: lastAcknowledgement,
           backups,
           screenshots,
