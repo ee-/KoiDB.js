@@ -165,10 +165,11 @@ work adds no public API.
 
 The release gate benchmark is reproducible with `npm run bench:top50`; it runs
 five fresh OS processes over 100,000 rows with 50% pending orders and duplicate
-amounts, updates one current top-50 row per iteration, and writes raw per-round
-JSON plus `bench/TOP50.md`. The core bundle contains the top-K path and remains
-within the 10 KiB gzip budget; the optional offline entry is reported
-separately.
+amounts. The spec gate trace updates one current top-50 row per iteration; a
+separate random-target, arbitrary-amount write trace exercises sorted-index
+splices away from that tail. The command writes raw per-round JSON plus
+`bench/TOP50.md`. The core bundle contains the top-K path and remains within the
+10 KiB gzip budget; the optional offline entry is reported separately.
 
 String and numeric keys are distinct: `"1"` and `1` address different records,
 including for update and delete.

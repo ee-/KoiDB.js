@@ -6,9 +6,11 @@ import { measureSizes } from "./size.js";
 import type { SizeInfo } from "./core/types.js";
 
 // Reproducible five-process gate for ticket #15.
-// Each round is a fresh OS process. The gate trace updates one current top-50
-// row per iteration and validates delivered snapshots against full re-execution
-// and an independent array model outside the timed interval.
+// Each round is a fresh OS process. The unchanged spec gate trace updates one
+// current top-50 row per iteration and validates delivered snapshots against
+// full re-execution and an independent array model outside the timed interval.
+// A separate random-target/arbitrary-amount write trace exercises index splices
+// outside the top-row tail.
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const scratch = join(root, "bench/.tmp-top50");
@@ -50,6 +52,8 @@ interface RoundReport {
   readonly gate: LoopResult;
   readonly fullReexec: LoopResult;
   readonly multipleSubscribers: LoopResult;
+  readonly randomWrites: LoopResult;
+  readonly randomWriteDeliveries: number;
   readonly matchRates: ReadonlyArray<{ readonly rate: number; readonly result: LoopResult }>;
   readonly unorderedLimitEarlyStop: {
     readonly iterations: number;
@@ -159,6 +163,10 @@ const multipleSubscribers = summarizeScenario(
   rounds,
   (round) => round.multipleSubscribers,
 );
+const randomWrites = summarizeScenario(rounds, (round) => round.randomWrites);
+const randomWriteDeliveriesMedian = median(
+  rounds.map((round) => round.randomWriteDeliveries),
+);
 const matchRates = [25, 50, 75].map((rate) => ({
   rate,
   summary: summarizeScenario(
@@ -226,6 +234,8 @@ const summary = {
     gate,
     fullReexec,
     multipleSubscribers,
+    randomWrites,
+    randomWriteDeliveriesMedian,
     matchRates,
     unorderedLimitEarlyStop,
   },
@@ -274,7 +284,8 @@ const markdown: string[] = [
   `| Rows | ${summary.rows} |`,
   `| Top-K limit | ${summary.limit} |`,
   `| Rounds (fresh OS processes) | ${summary.roundsRequested} |`,
-  `| Seed / trace | ${summary.seed}, deterministic updates of one current top-${summary.limit} row |`,
+  `| Seed / spec gate trace | ${summary.seed}, deterministic updates of one current top-${summary.limit} row |`,
+  `| Write trace | deterministic random row + arbitrary 0–999 amount |`,
   "",
   "## Method",
   "",
@@ -283,9 +294,10 @@ const markdown: string[] = [
   "- Each timed interval starts before `orders.update(id, { amount })` and ends in the subscriber callback. Validation against full `query.exec()` runs every 10 updates and against an independent array model every 50 updates, outside the timed interval.",
   "- The full re-execution comparison uses the same process after unsubscribing the incremental subscription and disabling the range index; it shares the already-maintained index write cost and runs 300 timed updates after 50 warmups.",
   "- The multiple-subscriber comparison uses five independent subscriptions on the same query; latency ends at the last subscriber callback. Match-rate scenarios use 25%, 50%, and 75% boolean match fields.",
-  "- Unordered early-stop is a manual insertion-order scan that stops after 50 matching rows. It is a cost reference only and is not an ordered result.",
+  "- The random-target arbitrary-amount trace updates a random row to a random 0–999 amount. Latency covers `orders.update()` including the synchronous commit, index splice, and any notification. It is write-cost evidence for middle/head splices, not a second ordered top-K comparison.",
+  "- Unordered early-stop is a hand-rolled insertion-order model scan that stops after 50 matching rows. It is a model reference, not a library path; koidb delivers only ordered results.",
   "",
-  "## Gate: 100k rows, one subscriber",
+  "## Spec gate: 100k rows, one subscriber",
   "",
   "| Round | p50 ms | p99 ms | updates/s |",
   "| ---: | ---: | ---: | ---: |",
@@ -312,7 +324,21 @@ const markdown: string[] = [
       `| Incremental, ${entry.rate}% match | ${formatMs(median(entry.summary.perRound.map((round) => round.p50Ms)))} ms | ${formatMs(entry.summary.medianP99Ms)} ms | ${formatMs(entry.summary.aggregateP99Ms)} ms | ${Math.round(entry.summary.medianThroughputPerSec)} |`,
   ),
   "",
-  `Unordered limit early-stop cost reference: p50 ${formatMs(unorderedLimitEarlyStop.p50MsMedian)} ms, p99 ${formatMs(unorderedLimitEarlyStop.p99MsMedian)} ms over ${unorderedLimitEarlyStop.iterationsMedian} scans. Not order-preserving; not used for delivery.`,
+  `Unordered limit early-stop cost reference: p50 ${formatMs(unorderedLimitEarlyStop.p50MsMedian)} ms, p99 ${formatMs(unorderedLimitEarlyStop.p99MsMedian)} ms over ${unorderedLimitEarlyStop.iterationsMedian} scans. Hand-rolled model scan, not a shipped library path; not order-preserving and not used for delivery.`,
+  "",
+  "## Random-target write trace (middle/head splices)",
+  "",
+  "| Round | p50 ms | p99 ms | writes/s | deliveries |",
+  "| ---: | ---: | ---: | ---: | ---: |",
+  ...randomWrites.perRound.map((entry) => {
+    const round = rounds.find((candidate) => candidate.round === entry.round)!;
+    return `| ${entry.round} | ${formatMs(entry.p50Ms)} | ${formatMs(entry.p99Ms)} | ${Math.round(entry.throughputPerSec)} | ${round.randomWriteDeliveries} |`;
+  }),
+  "",
+  `- Pooled p50: **${formatMs(randomWrites.aggregateP50Ms)} ms**; pooled p99: **${formatMs(randomWrites.aggregateP99Ms)} ms**`,
+  `- Per-round p99 median: ${formatMs(randomWrites.medianP99Ms)} ms (min ${formatMs(randomWrites.minP99Ms)}, max ${formatMs(randomWrites.maxP99Ms)})`,
+  `- Median throughput: ${Math.round(randomWrites.medianThroughputPerSec)} writes/s; median timed deliveries: ${randomWriteDeliveriesMedian}`,
+  "- This trace updates a random row to an arbitrary 0–999 amount, so the shared sorted array splices at arbitrary middle/head positions. The spec gate above instead updates current top rows near the index tail and is kept unchanged.",
   "",
   "## Memory, cold start, size",
   "",
@@ -352,6 +378,10 @@ console.log(
 console.log(
   `full re-execution pooled p99 ${formatMs(fullReexec.aggregateP99Ms)} ms; ` +
     `five subscribers pooled p99 ${formatMs(multipleSubscribers.aggregateP99Ms)} ms`,
+);
+console.log(
+  `random-target write trace pooled p99 ${formatMs(randomWrites.aggregateP99Ms)} ms; ` +
+    `median timed deliveries ${randomWriteDeliveriesMedian}`,
 );
 console.log(
   `core gzip ${core.gzipBytes} B of ${coreBudgetBytes} B; ` +

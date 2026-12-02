@@ -31,6 +31,7 @@ const COMPARE_WARMUP = 50;
 const FULL_UPDATES = 300;
 const MULTI_UPDATES = 300;
 const RATE_UPDATES = 300;
+const RANDOM_UPDATES = 300;
 const VALIDATE_EVERY = 10;
 const MODEL_EVERY = 50;
 
@@ -76,6 +77,8 @@ interface RoundReport {
   readonly gate: LoopResult;
   readonly fullReexec: LoopResult;
   readonly multipleSubscribers: LoopResult;
+  readonly randomWrites: LoopResult;
+  readonly randomWriteDeliveries: number;
   readonly matchRates: ReadonlyArray<{ readonly rate: number; readonly result: LoopResult }>;
   readonly unorderedLimitEarlyStop: {
     readonly iterations: number;
@@ -298,6 +301,66 @@ function runUpdates(options: {
   );
 }
 
+/**
+ * Arbitrary-amount, random-target write trace. Unlike the spec gate trace,
+ * which updates current top rows at the descending index tail, this trace
+ * updates random rows to arbitrary amounts, exercising sorted-array splices
+ * in the middle and head. Latency covers the synchronous update/commit and any
+ * notification; it is write-cost evidence, not an ordered top-K comparison.
+ */
+function runRandomWrites(options: {
+  readonly orders: Collection<Row>;
+  readonly query: Query<Row>;
+  readonly model: Map<Key, Row>;
+  readonly ids: readonly Key[];
+  readonly updates: number;
+  readonly warmup: number;
+}): { readonly result: LoopResult; readonly deliveries: number } {
+  const { orders, query, model, ids, updates, warmup } = options;
+  const subscription = subscribe(query, 1);
+  const capture = subscription.captures[0]!;
+  const latencies: number[] = [];
+  let deliveries = 0;
+
+  let state = (0x9e3779b9 ^ (round * 0x85ebca6b)) >>> 0;
+  const random = (): number => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let value = state;
+    value = Math.imul(value ^ (value >>> 15), value | 1);
+    value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
+    return ((value ^ (value >>> 14)) >>> 0) / 4_294_967_296;
+  };
+
+  for (let step = -warmup; step < updates; step += 1) {
+    const id = ids[Math.floor(random() * ids.length)]!;
+    const current = model.get(id);
+    if (current === undefined) throw new Error(`random target ${String(id)} missing`);
+    let next = Math.floor(random() * 1_000);
+    if (next === current.amount) next = (next + 1) % 1_000;
+    const beforeDeliveries = capture.deliveries;
+    const start = performance.now();
+    const hit = orders.update(id, { amount: next });
+    const end = performance.now();
+    if (!hit) throw new Error(`random update missed target ${String(id)}`);
+    model.set(id, { ...current, amount: next });
+    if (step >= 0) {
+      latencies.push(end - start);
+      deliveries += capture.deliveries - beforeDeliveries;
+    }
+  }
+
+  const expected = query.exec();
+  if (!deepEqual(capture.latest, expected)) {
+    throw new Error("random-target write trace diverged from full re-execution");
+  }
+  subscription.unsubscribe();
+
+  return {
+    result: summarize(latencies, updates, warmup, 1, 0, 0),
+    deliveries,
+  };
+}
+
 function gcHeapBytes(): number | null {
   const collect = (globalThis as { gc?: () => void }).gc;
   if (typeof collect !== "function") return null;
@@ -391,6 +454,15 @@ const matchRates = [
   return { rate, result };
 });
 
+const randomWrites = runRandomWrites({
+  orders,
+  query: buildQuery(orders, "status"),
+  model,
+  ids: [...model.keys()],
+  updates: RANDOM_UPDATES,
+  warmup: COMPARE_WARMUP,
+});
+
 const unorderedIterations = 1_000;
 const unorderedLatencies: number[] = [];
 for (let iteration = 0; iteration < unorderedIterations; iteration += 1) {
@@ -433,6 +505,8 @@ const report: RoundReport = {
   gate,
   fullReexec,
   multipleSubscribers,
+  randomWrites: randomWrites.result,
+  randomWriteDeliveries: randomWrites.deliveries,
   matchRates,
   unorderedLimitEarlyStop,
   topKStats: {
