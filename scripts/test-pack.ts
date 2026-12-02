@@ -86,6 +86,43 @@ try {
   invalidKey = true;
 }
 if (!invalidKey) throw new Error("invalid key was accepted");
+if (orders.update("1", { status: "paid" }) !== true) throw new Error("update hit false");
+if (orders.get("1")?.status !== "paid") throw new Error("update not visible");
+if (orders.update(1, { status: "numeric-updated" }) !== true) throw new Error("numeric update hit false");
+if (orders.get("1")?.status !== "paid" || orders.get(1)?.status !== "numeric-updated") {
+  throw new Error("update crossed key types");
+}
+let invalidUpdate = false;
+try {
+  orders.update("1", { nested: { value: 1 } });
+} catch {
+  invalidUpdate = true;
+}
+if (!invalidUpdate) throw new Error("invalid update patch was accepted");
+if (orders.get("1")?.status !== "paid") throw new Error("failed update changed state");
+let idPatch = false;
+try {
+  orders.update("1", { id: "other" });
+} catch {
+  idPatch = true;
+}
+if (!idPatch) throw new Error("id patch was accepted");
+if (orders.get("1")?.id !== "1") throw new Error("id patch changed the id");
+if (orders.update("missing", { status: "paid" }) !== false) throw new Error("missing update hit");
+if (orders.get("missing") !== undefined) throw new Error("missing update inserted a record");
+let missingInvalid = false;
+try {
+  orders.update("missing", { nested: { value: 1 } });
+} catch {
+  missingInvalid = true;
+}
+if (!missingInvalid) throw new Error("invalid patch on a missing key was accepted");
+if (orders.delete("1") !== true) throw new Error("delete hit false");
+if (orders.get("1") !== undefined) throw new Error("delete not visible");
+if (orders.delete("1") !== false) throw new Error("second delete hit");
+if (orders.get(1)?.status !== "numeric-updated") throw new Error("delete crossed key types");
+orders.insert({ id: "1", status: "reinserted" });
+if (orders.get("1")?.status !== "reinserted") throw new Error("reinsert after delete failed");
 globalThis.__koidbConsumer = {
   ok: true,
   stringKey: orders.get("1").status,
@@ -109,7 +146,10 @@ const orders: Collection<Order> = db.createCollection<Order>("orders");
 orders.insert({ id: "1", status: "open", amount: 10 });
 const found: Order | undefined = orders.get("1");
 const key: Key = found?.id ?? "none";
+const updated: boolean = orders.update("1", { status: "paid" });
+const deleted: boolean = orders.delete("1");
 if (found && found.amount < 0) throw new Error(String(key));
+if (updated && deleted) throw new Error("unexpected hit state");
 export {};
 `,
   );

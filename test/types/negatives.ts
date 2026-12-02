@@ -38,8 +38,31 @@ const draft: Order = { id: "a", status: "open", amount: 10, paid: false, note: n
 // @ts-expect-error the record key is readonly
 draft.id = "b";
 
+// @ts-expect-error a patch must not include the id
+orders.update("a", { id: "b" });
+
+// @ts-expect-error amount must be a number
+orders.update("a", { amount: "10" });
+
+// @ts-expect-error status must be a string
+orders.update("a", { status: 1 });
+
+// @ts-expect-error unknown patch fields are rejected
+orders.update("a", { meta: 1 });
+
+// @ts-expect-error fields accept scalars only; nested patch values are rejected
+orders.update("a", { note: { text: "x" } });
+
+// @ts-expect-error update expects the order's string key
+orders.update(1, { status: "paid" });
+
+// @ts-expect-error delete expects the order's string key
+orders.delete(1);
+
 const events = db.createCollection<Event>("events");
 events.get(1);
+events.update(1, { name: "renamed" });
+events.delete(1);
 
 // @ts-expect-error numeric-id collections require a number key
 events.get("1");

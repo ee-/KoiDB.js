@@ -29,7 +29,9 @@ const orders = db.createCollection<Order>("orders");
 
 orders.insert({ id: "o-1", status: "open", amount: 42, note: null });
 orders.get("o-1"); // { id: "o-1", ... }
-orders.get("missing"); // undefined
+orders.update("o-1", { status: "paid" }); // true
+orders.delete("o-1"); // true
+orders.get("o-1"); // undefined
 ```
 
 ## API
@@ -44,12 +46,20 @@ orders.get("missing"); // undefined
   safe integer number. Duplicate keys throw.
 - `collection.get(id)` returns a fresh copy of the record, or `undefined` when
   the key is missing. Invalid keys throw.
+- `collection.update(id, patch)` validates the key and the whole patch before any
+  lookup, then merges scalar fields into a fresh internal copy. It returns `true`
+  when the key exists and `false` otherwise. Patches may not contain `id`, even
+  unchanged; invalid patches throw without changing state.
+- `collection.delete(id)` validates the key, then returns `true` when the record
+  existed and `false` otherwise.
 
-String and numeric keys are distinct: `"1"` and `1` address different records.
-Insert input and read results are boundary copies; mutating either does not
-change stored state. Runtime validation rejects arrays, class instances, nested
-values, `undefined`, accessors, non-enumerable properties, symbol keys, and
-invalid ids.
+String and numeric keys are distinct: `"1"` and `1` address different records,
+including for update and delete.
+
+Insert input, update patches, and read results are boundary copies; mutating
+them does not change stored state. Runtime validation rejects arrays, class
+instances, nested values, `undefined`, accessors, non-enumerable properties,
+symbol keys, and invalid ids.
 
 ## Development
 
@@ -58,8 +68,8 @@ Requires Node.js >= 18. Browser tests require a Playwright Chromium build
 
 ```sh
 npm install
-npm run build        # emit ESM and declarations to dist/
-npm run check        # strict TypeScript, includes type-negative tests
+npm run build           # emit ESM and declarations to dist/
+npm run check           # strict TypeScript, includes type-negative tests
 npm run test:unit       # node:test unit suite (tsx)
 npm run test:acceptance # node:test acceptance suite (tsx)
 npm run test:browser    # esbuild + Playwright Chromium run

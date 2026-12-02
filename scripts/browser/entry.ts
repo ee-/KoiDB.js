@@ -7,6 +7,7 @@ interface WindowResult {
 }
 
 type Row = { readonly id: Key; [field: string]: Scalar };
+type Patch = Partial<Omit<Row, "id">>;
 
 const failures: string[] = [];
 let checks = 0;
@@ -134,6 +135,53 @@ check("invalid records are rejected atomically", () => {
   }
   assert(rows.get("kept")?.status === "intact", "failed write changed state");
   assert(rows.get("nested") === undefined, "invalid record became visible");
+});
+
+check("update and delete are atomic", () => {
+  const rows = createDb().createCollection<Row>("rows");
+  rows.insert({ id: "a", status: "open", amount: 1 });
+  const before = rows.get("a");
+
+  assert(rows.update("a", { status: "paid" }) === true, "update hit false");
+  deepEqual(rows.get("a"), { id: "a", status: "paid", amount: 1 }, "update not visible");
+
+  let invalidPatch = false;
+  try {
+    rows.update("a", { nested: { value: 1 } } as unknown as Patch);
+  } catch {
+    invalidPatch = true;
+  }
+  assert(invalidPatch, "invalid patch was accepted");
+  deepEqual(rows.get("a"), { id: "a", status: "paid", amount: 1 }, "failed update changed state");
+  deepEqual(before, { id: "a", status: "open", amount: 1 }, "failed update changed a prior result");
+
+  let idPatch = false;
+  try {
+    rows.update("a", { id: "b" } as unknown as Patch);
+  } catch {
+    idPatch = true;
+  }
+  assert(idPatch, "id patch was accepted");
+
+  assert(rows.update("missing", { status: "paid" }) === false, "missing update hit");
+  assert(rows.get("missing") === undefined, "missing update inserted a record");
+  let missingInvalidPatch = false;
+  try {
+    rows.update("missing", { nested: { value: 1 } } as unknown as Patch);
+  } catch {
+    missingInvalidPatch = true;
+  }
+  assert(missingInvalidPatch, "invalid patch on a missing key was accepted");
+
+  assert(rows.delete("a") === true, "delete hit false");
+  assert(rows.get("a") === undefined, "delete not visible");
+  assert(rows.delete("a") === false, "second delete hit");
+  deepEqual(before, { id: "a", status: "open", amount: 1 }, "delete changed a prior result");
+
+  rows.insert({ id: "a", status: "reinserted" });
+  assert(rows.get("a")?.status === "reinserted", "reinsert after delete failed");
+  assert(rows.update("a", { status: "updated" }) === true, "update after reinsert failed");
+  assert(rows.get("a")?.status === "updated", "update after reinsert not visible");
 });
 
 window.__koidbBrowser = { ok: failures.length === 0, checks, failures };
