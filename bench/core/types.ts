@@ -38,15 +38,36 @@ export interface BenchRun {
   readonly p99Ms: number;
 }
 
+export interface OpKindStats {
+  readonly count: number;
+  readonly throughput: number;
+  readonly p50Ms: number;
+  readonly p99Ms: number;
+}
+
+export interface PointRun extends BenchRun {
+  readonly reads: OpKindStats;
+  readonly updates: OpKindStats;
+}
+
+export interface OpKindAggregate {
+  readonly count: number;
+  readonly medianThroughput: number;
+  readonly medianP50Ms: number;
+  readonly medianP99Ms: number;
+}
+
 export interface PointResult {
   readonly scale: number;
   readonly workload: string;
   readonly implementation: string;
-  readonly runs: BenchRun[];
+  readonly runs: PointRun[];
   readonly aggregate: {
     readonly medianThroughput: number;
     readonly medianP50Ms: number;
     readonly medianP99Ms: number;
+    readonly reads: OpKindAggregate;
+    readonly updates: OpKindAggregate;
   };
 }
 

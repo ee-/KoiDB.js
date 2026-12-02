@@ -30,7 +30,10 @@ import type {
   ColdStartResult,
   OrderBackfillResult,
   OrderRun,
+  OpKindAggregate,
+  PointOp,
   PointResult,
+  PointRun,
   ScaleConfig,
   SerialInsertResult,
 } from "./types.js";
@@ -53,7 +56,7 @@ interface Counter {
 interface ScaleData {
   readonly config: ScaleConfig;
   readonly rows: BenchRecord[];
-  readonly pointOps: Map<WorkloadName, ReturnType<typeof makePointOps>>;
+  readonly pointOps: Map<WorkloadName, readonly PointOp[]>;
   readonly serial: BenchRecord[];
   readonly orderPlan: OrderPlan;
 }
@@ -86,11 +89,36 @@ function median(values: readonly number[]): number {
   return (sorted[middle - 1]! + sorted[middle]!) / 2;
 }
 
-function aggregateRuns(runs: readonly BenchRun[]): PointResult["aggregate"] {
+function aggregateRuns(runs: readonly BenchRun[]): {
+  medianThroughput: number;
+  medianP50Ms: number;
+  medianP99Ms: number;
+} {
   return {
     medianThroughput: median(runs.map((run) => run.throughput)),
     medianP50Ms: median(runs.map((run) => run.p50Ms)),
     medianP99Ms: median(runs.map((run) => run.p99Ms)),
+  };
+}
+
+function aggregateOpStats(
+  runs: readonly PointRun[],
+  kind: "reads" | "updates",
+): OpKindAggregate {
+  const stats = runs.map((run) => run[kind]);
+  return {
+    count: stats[0]?.count ?? 0,
+    medianThroughput: median(stats.map((entry) => entry.throughput)),
+    medianP50Ms: median(stats.map((entry) => entry.p50Ms)),
+    medianP99Ms: median(stats.map((entry) => entry.p99Ms)),
+  };
+}
+
+function aggregatePointRuns(runs: readonly PointRun[]): PointResult["aggregate"] {
+  return {
+    ...aggregateRuns(runs),
+    reads: aggregateOpStats(runs, "reads"),
+    updates: aggregateOpStats(runs, "updates"),
   };
 }
 
@@ -143,14 +171,14 @@ function assertRead(
   counter.checks += 1;
 }
 
-function updatePatch(op: ReturnType<typeof makePointOps>[number]) {
+function updatePatch(op: PointOp) {
   if (op.patch === undefined) throw new Error("Generated update is missing a patch");
   return op.patch;
 }
 
 function referencePointRun(
   rows: readonly BenchRecord[],
-  ops: ReturnType<typeof makePointOps>,
+  ops: readonly PointOp[],
 ): ReferencePointRun {
   const store = new ReferenceStore();
   for (const row of rows) store.insert(row);
@@ -189,7 +217,7 @@ function makeOrderPlan(rows: readonly BenchRecord[]): OrderPlan {
 
 function prepareScale(config: ScaleConfig): ScaleData {
   const rows = makeRows(config.rows);
-  const pointOps = new Map<WorkloadName, ReturnType<typeof makePointOps>>();
+  const pointOps = new Map<WorkloadName, readonly PointOp[]>();
   for (const workload of WORKLOADS) {
     pointOps.set(workload, makePointOps(rows, workload, config.opCount));
   }
@@ -282,8 +310,10 @@ function validateScale(data: ScaleData, counter: Counter): void {
   }
 }
 
-function timePointRun(store: BenchStore, ops: ReturnType<typeof makePointOps>): BenchRun {
+function timePointRun(store: BenchStore, ops: readonly PointOp[]): PointRun {
   const latencies = new Array<number>(ops.length);
+  const readLatencies: number[] = [];
+  const updateLatencies: number[] = [];
   const start = performance.now();
   for (let index = 0; index < ops.length; index += 1) {
     const op = ops[index]!;
@@ -293,15 +323,31 @@ function timePointRun(store: BenchStore, ops: ReturnType<typeof makePointOps>): 
     } else {
       store.update(op.key, updatePatch(op));
     }
-    latencies[index] = performance.now() - opStart;
+    const latency = performance.now() - opStart;
+    latencies[index] = latency;
+    if (op.kind === "read") readLatencies.push(latency);
+    else updateLatencies.push(latency);
   }
   const elapsedMs = performance.now() - start;
+  const seconds = elapsedMs / 1000;
   return {
     operations: ops.length,
     elapsedMs,
-    throughput: ops.length / (elapsedMs / 1000),
+    throughput: ops.length / seconds,
     p50Ms: percentile(latencies, 0.5),
     p99Ms: percentile(latencies, 0.99),
+    reads: {
+      count: readLatencies.length,
+      throughput: readLatencies.length / seconds,
+      p50Ms: percentile(readLatencies, 0.5),
+      p99Ms: percentile(readLatencies, 0.99),
+    },
+    updates: {
+      count: updateLatencies.length,
+      throughput: updateLatencies.length / seconds,
+      p50Ms: percentile(updateLatencies, 0.5),
+      p99Ms: percentile(updateLatencies, 0.99),
+    },
   };
 }
 
@@ -318,7 +364,7 @@ function timePointWorkload(
       if (op.kind === "read") warmup.get(op.key);
       else warmup.update(op.key, updatePatch(op));
     }
-    const runs: BenchRun[] = [];
+    const runs: PointRun[] = [];
     for (let repetition = 0; repetition < data.config.repetitions; repetition += 1) {
       const store = buildStore(implementation, data.rows);
       runs.push(timePointRun(store, ops));
@@ -328,7 +374,7 @@ function timePointWorkload(
       workload,
       implementation: implementation.name,
       runs,
-      aggregate: aggregateRuns(runs),
+      aggregate: aggregatePointRuns(runs),
     });
   }
   return results;
@@ -446,7 +492,6 @@ function timeOrderBackfill(data: ScaleData): OrderBackfillResult[] {
       const store = buildStore(implementation, data.rows);
       const roundTimes: number[] = [];
       for (let round = 0; round < ORDER_ROUNDS; round += 1) {
-        const start = performance.now();
         const before = store.top50Pending();
         assertKeys(
           idsOf(before),
@@ -454,18 +499,20 @@ function timeOrderBackfill(data: ScaleData): OrderBackfillResult[] {
           { checks: 0 },
           `${data.config.rows} order timed ${implementation.name} round ${round} before`,
         );
+        const start = performance.now();
         const hit = store.update(data.orderPlan.updateIds[round]!, { status: "done" });
+        const after = store.top50Pending();
+        const elapsed = performance.now() - start;
         if (hit !== true) {
           throw new Error(`${data.config.rows} order timed ${implementation.name} round ${round}: update miss`);
         }
-        const after = store.top50Pending();
         assertKeys(
           idsOf(after),
           data.orderPlan.after[round]!,
           { checks: 0 },
           `${data.config.rows} order timed ${implementation.name} round ${round} after`,
         );
-        roundTimes.push(performance.now() - start);
+        roundTimes.push(elapsed);
       }
       const elapsedMs = roundTimes.reduce((total, value) => total + value, 0);
       runs.push({
@@ -540,9 +587,9 @@ export function runBenchSuite(options: BenchSuiteOptions): BenchSuiteResult {
       `LokiJS ${LOKIJS_VERSION} uses in-memory collections with indices [\"id\"], clone:true, and disableMeta:true; reads and top-50 queries clone documents and projected fields exclude $loki.`,
       "Point workloads exclude dataset construction; every timed repetition starts from a freshly loaded instance. Point, bulk-load, serial-insert, and order cases discard one warmup run; cold-start samples are fresh by design and have no warmup.",
       "The serial-insert workload inserts 50 records per batch and repeats that batch 50 times per timed run to exceed browser timer resolution; throughput is per insert.",
-      "Order-backfill round timings include top-50 verification; setup dataset loads are excluded.",
+      "Order-backfill round timings cover only the update and the post-update top-50 re-query; the pre-update top-50 fetch/validation and post-timing assertions run outside the timer, and setup dataset loads are excluded.",
       "80% of point operations select keys from the hot 20% of rows; 20% select cold keys.",
-      "Latencies use performance.now() around each operation; p50/p99 use nearest-rank within a run, and aggregates are medians across repetitions.",
+      "Latencies use performance.now() around each operation; p50/p99 use nearest-rank within a run, and aggregates are medians across repetitions. Per-type read/update throughput is that type's count divided by the run's total elapsed wall time, so read and update rates sum to the overall rate.",
       "Chromium's performance.now() resolution can quantize sub-resolution operations to 0 ms; zero p50/p99 entries are measured values, while throughput uses total elapsed time.",
       "Node and Chromium ran sequentially on the same host; absolute values are machine-specific.",
     ],

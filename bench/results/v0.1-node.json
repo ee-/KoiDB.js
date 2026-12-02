@@ -47,9 +47,9 @@
       "LokiJS 1.5.12 uses in-memory collections with indices [\"id\"], clone:true, and disableMeta:true; reads and top-50 queries clone documents and projected fields exclude $loki.",
       "Point workloads exclude dataset construction; every timed repetition starts from a freshly loaded instance. Point, bulk-load, serial-insert, and order cases discard one warmup run; cold-start samples are fresh by design and have no warmup.",
       "The serial-insert workload inserts 50 records per batch and repeats that batch 50 times per timed run to exceed browser timer resolution; throughput is per insert.",
-      "Order-backfill round timings include top-50 verification; setup dataset loads are excluded.",
+      "Order-backfill round timings cover only the update and the post-update top-50 re-query; the pre-update top-50 fetch/validation and post-timing assertions run outside the timer, and setup dataset loads are excluded.",
       "80% of point operations select keys from the hot 20% of rows; 20% select cold keys.",
-      "Latencies use performance.now() around each operation; p50/p99 use nearest-rank within a run, and aggregates are medians across repetitions.",
+      "Latencies use performance.now() around each operation; p50/p99 use nearest-rank within a run, and aggregates are medians across repetitions. Per-type read/update throughput is that type's count divided by the run's total elapsed wall time, so read and update rates sum to the overall rate.",
       "Chromium's performance.now() resolution can quantize sub-resolution operations to 0 ms; zero p50/p99 entries are measured values, while throughput uses total elapsed time.",
       "Node and Chromium ran sequentially on the same host; absolute values are machine-specific."
     ]
@@ -62,30 +62,78 @@
       "runs": [
         {
           "operations": 30000,
-          "elapsedMs": 3.980000000000018,
-          "throughput": 7537688.442211021,
+          "elapsedMs": 3.620832999999948,
+          "throughput": 8285386.263326818,
           "p50Ms": 0.00004200000000764703,
-          "p99Ms": 0.00037500000007639755
+          "p99Ms": 0.0002500000000509317,
+          "reads": {
+            "count": 15000,
+            "throughput": 4142693.131663409,
+            "p50Ms": 0.000041999999893960194,
+            "p99Ms": 0.00016700000003311288
+          },
+          "updates": {
+            "count": 15000,
+            "throughput": 4142693.131663409,
+            "p50Ms": 0.00008299999990413198,
+            "p99Ms": 0.00029200000005857873
+          }
         },
         {
           "operations": 30000,
-          "elapsedMs": 1.6726249999999254,
-          "throughput": 17935879.231747307,
-          "p50Ms": 0.00004100000001017179,
-          "p99Ms": 0.00016700000003311288
+          "elapsedMs": 2.3795000000000073,
+          "throughput": 12607690.691321667,
+          "p50Ms": 0.00004200000000764703,
+          "p99Ms": 0.00016700000003311288,
+          "reads": {
+            "count": 15000,
+            "throughput": 6303845.345660834,
+            "p50Ms": 0.000041999999893960194,
+            "p99Ms": 0.00012499999991177901
+          },
+          "updates": {
+            "count": 15000,
+            "throughput": 6303845.345660834,
+            "p50Ms": 0.00004200000000764703,
+            "p99Ms": 0.00020800000004328467
+          }
         },
         {
           "operations": 30000,
-          "elapsedMs": 1.5122499999999945,
-          "throughput": 19837989.750372034,
+          "elapsedMs": 1.5644999999999527,
+          "throughput": 19175455.417066734,
           "p50Ms": 0.00004100000001017179,
-          "p99Ms": 0.00012500000002546585
+          "p99Ms": 0.00012500000002546585,
+          "reads": {
+            "count": 15000,
+            "throughput": 9587727.708533367,
+            "p50Ms": 0,
+            "p99Ms": 0.00004200000000764703
+          },
+          "updates": {
+            "count": 15000,
+            "throughput": 9587727.708533367,
+            "p50Ms": 0.00004200000000764703,
+            "p99Ms": 0.00016699999991942605
+          }
         }
       ],
       "aggregate": {
-        "medianThroughput": 17935879.231747307,
-        "medianP50Ms": 0.00004100000001017179,
-        "medianP99Ms": 0.00016700000003311288
+        "medianThroughput": 12607690.691321667,
+        "medianP50Ms": 0.00004200000000764703,
+        "medianP99Ms": 0.00016700000003311288,
+        "reads": {
+          "count": 15000,
+          "medianThroughput": 6303845.345660834,
+          "medianP50Ms": 0.000041999999893960194,
+          "medianP99Ms": 0.00012499999991177901
+        },
+        "updates": {
+          "count": 15000,
+          "medianThroughput": 6303845.345660834,
+          "medianP50Ms": 0.00004200000000764703,
+          "medianP99Ms": 0.00020800000004328467
+        }
       }
     },
     {
@@ -95,30 +143,78 @@
       "runs": [
         {
           "operations": 30000,
-          "elapsedMs": 14.34212500000001,
-          "throughput": 2091740.240724438,
-          "p50Ms": 0.00041699999997035775,
-          "p99Ms": 0.0007920000000467553
+          "elapsedMs": 13.29525000000001,
+          "throughput": 2256444.970948269,
+          "p50Ms": 0.0004159999999728825,
+          "p99Ms": 0.0007080000000314612,
+          "reads": {
+            "count": 15000,
+            "throughput": 1128222.4854741346,
+            "p50Ms": 0.00029200000005857873,
+            "p99Ms": 0.0006250000000136424
+          },
+          "updates": {
+            "count": 15000,
+            "throughput": 1128222.4854741346,
+            "p50Ms": 0.0004170000000840446,
+            "p99Ms": 0.0007500000000391083
+          }
         },
         {
           "operations": 30000,
-          "elapsedMs": 12.434582999999975,
-          "throughput": 2412626.1411420116,
+          "elapsedMs": 13.320584000000053,
+          "throughput": 2252153.509185474,
           "p50Ms": 0.00037500000007639755,
-          "p99Ms": 0.0007080000000314612
+          "p99Ms": 0.0007080000000314612,
+          "reads": {
+            "count": 15000,
+            "throughput": 1126076.754592737,
+            "p50Ms": 0.00029200000005857873,
+            "p99Ms": 0.0006250000000136424
+          },
+          "updates": {
+            "count": 15000,
+            "throughput": 1126076.754592737,
+            "p50Ms": 0.00041699999997035775,
+            "p99Ms": 0.0007500000000391083
+          }
         },
         {
           "operations": 30000,
-          "elapsedMs": 13.193834000000038,
-          "throughput": 2273789.4079916356,
+          "elapsedMs": 13.444124999999985,
+          "throughput": 2231457.978856938,
           "p50Ms": 0.00037500000007639755,
-          "p99Ms": 0.0006670000000212895
+          "p99Ms": 0.0007079999999177744,
+          "reads": {
+            "count": 15000,
+            "throughput": 1115728.989428469,
+            "p50Ms": 0.0003329999999550637,
+            "p99Ms": 0.0005840000000034706
+          },
+          "updates": {
+            "count": 15000,
+            "throughput": 1115728.989428469,
+            "p50Ms": 0.00041699999997035775,
+            "p99Ms": 0.0007499999999254214
+          }
         }
       ],
       "aggregate": {
-        "medianThroughput": 2273789.4079916356,
+        "medianThroughput": 2252153.509185474,
         "medianP50Ms": 0.00037500000007639755,
-        "medianP99Ms": 0.0007080000000314612
+        "medianP99Ms": 0.0007080000000314612,
+        "reads": {
+          "count": 15000,
+          "medianThroughput": 1126076.754592737,
+          "medianP50Ms": 0.00029200000005857873,
+          "medianP99Ms": 0.0006250000000136424
+        },
+        "updates": {
+          "count": 15000,
+          "medianThroughput": 1126076.754592737,
+          "medianP50Ms": 0.00041699999997035775,
+          "medianP99Ms": 0.0007500000000391083
+        }
       }
     },
     {
@@ -128,30 +224,78 @@
       "runs": [
         {
           "operations": 30000,
-          "elapsedMs": 100.91079200000013,
-          "throughput": 297292.28564572125,
-          "p50Ms": 0.0036250000000563887,
-          "p99Ms": 0.009167000000161352
+          "elapsedMs": 83.0188750000001,
+          "throughput": 361363.60556560144,
+          "p50Ms": 0.003500000000030923,
+          "p99Ms": 0.006292000000030384,
+          "reads": {
+            "count": 15000,
+            "throughput": 180681.80278280072,
+            "p50Ms": 0.00045799999998052954,
+            "p99Ms": 0.0008749999999508873
+          },
+          "updates": {
+            "count": 15000,
+            "throughput": 180681.80278280072,
+            "p50Ms": 0.004750000000058208,
+            "p99Ms": 0.006582999999977801
+          }
         },
         {
           "operations": 30000,
-          "elapsedMs": 87.019,
-          "throughput": 344752.2954757007,
-          "p50Ms": 0.0034160000000156288,
-          "p99Ms": 0.00670799999988958
+          "elapsedMs": 79.39787500000011,
+          "throughput": 377843.86546869116,
+          "p50Ms": 0.003500000000030923,
+          "p99Ms": 0.005791999999928521,
+          "reads": {
+            "count": 15000,
+            "throughput": 188921.93273434558,
+            "p50Ms": 0.00041699999997035775,
+            "p99Ms": 0.0007909999999355932
+          },
+          "updates": {
+            "count": 15000,
+            "throughput": 188921.93273434558,
+            "p50Ms": 0.004666000000042914,
+            "p99Ms": 0.005958999999847947
+          }
         },
         {
           "operations": 30000,
-          "elapsedMs": 96.55754200000001,
-          "throughput": 310695.56430920743,
-          "p50Ms": 0.003582999999935055,
-          "p99Ms": 0.007583000000067841
+          "elapsedMs": 87.59895800000004,
+          "throughput": 342469.82709543174,
+          "p50Ms": 0.003500000000030923,
+          "p99Ms": 0.006915999999819178,
+          "reads": {
+            "count": 15000,
+            "throughput": 171234.91354771587,
+            "p50Ms": 0.00041699999997035775,
+            "p99Ms": 0.0008329999998295534
+          },
+          "updates": {
+            "count": 15000,
+            "throughput": 171234.91354771587,
+            "p50Ms": 0.0050420000000030996,
+            "p99Ms": 0.007124999999859938
+          }
         }
       ],
       "aggregate": {
-        "medianThroughput": 310695.56430920743,
-        "medianP50Ms": 0.003582999999935055,
-        "medianP99Ms": 0.007583000000067841
+        "medianThroughput": 361363.60556560144,
+        "medianP50Ms": 0.003500000000030923,
+        "medianP99Ms": 0.006292000000030384,
+        "reads": {
+          "count": 15000,
+          "medianThroughput": 180681.80278280072,
+          "medianP50Ms": 0.00041699999997035775,
+          "medianP99Ms": 0.0008329999998295534
+        },
+        "updates": {
+          "count": 15000,
+          "medianThroughput": 180681.80278280072,
+          "medianP50Ms": 0.004750000000058208,
+          "medianP99Ms": 0.006582999999977801
+        }
       }
     },
     {
@@ -161,30 +305,78 @@
       "runs": [
         {
           "operations": 30000,
-          "elapsedMs": 1.6793330000000424,
-          "throughput": 17864235.383928765,
+          "elapsedMs": 1.6512920000000122,
+          "throughput": 18167592.40643071,
           "p50Ms": 0.00004100000001017179,
-          "p99Ms": 0.00016700000014679972
+          "p99Ms": 0.00012500000002546585,
+          "reads": {
+            "count": 28497,
+            "throughput": 17257396.026868533,
+            "p50Ms": 0.00004100000001017179,
+            "p99Ms": 0.00008300000013150566
+          },
+          "updates": {
+            "count": 1503,
+            "throughput": 910196.3795621786,
+            "p50Ms": 0.00008299999990413198,
+            "p99Ms": 0.0002500000000509317
+          }
         },
         {
           "operations": 30000,
-          "elapsedMs": 1.9754169999998794,
-          "throughput": 15186666.916403893,
+          "elapsedMs": 1.5969170000000759,
+          "throughput": 18786198.65653542,
           "p50Ms": 0.00004100000001017179,
-          "p99Ms": 0.00016699999991942605
+          "p99Ms": 0.00012499999979809218,
+          "reads": {
+            "count": 28497,
+            "throughput": 17845010.103842996,
+            "p50Ms": 0.00004100000001017179,
+            "p99Ms": 0.00008300000013150566
+          },
+          "updates": {
+            "count": 1503,
+            "throughput": 941188.5526924246,
+            "p50Ms": 0.00004200000012133387,
+            "p99Ms": 0.00016700000014679972
+          }
         },
         {
           "operations": 30000,
-          "elapsedMs": 1.4289580000001934,
-          "throughput": 20994318.93729273,
+          "elapsedMs": 1.490624999999909,
+          "throughput": 20125786.16352324,
           "p50Ms": 0.00004100000001017179,
-          "p99Ms": 0.00012500000002546585
+          "p99Ms": 0.00012500000002546585,
+          "reads": {
+            "count": 28497,
+            "throughput": 19117484.276730724,
+            "p50Ms": 0.00004100000001017179,
+            "p99Ms": 0.00012499999979809218
+          },
+          "updates": {
+            "count": 1503,
+            "throughput": 1008301.8867925144,
+            "p50Ms": 0.00004200000012133387,
+            "p99Ms": 0.00020900000004075991
+          }
         }
       ],
       "aggregate": {
-        "medianThroughput": 17864235.383928765,
+        "medianThroughput": 18786198.65653542,
         "medianP50Ms": 0.00004100000001017179,
-        "medianP99Ms": 0.00016699999991942605
+        "medianP99Ms": 0.00012500000002546585,
+        "reads": {
+          "count": 28497,
+          "medianThroughput": 17845010.103842996,
+          "medianP50Ms": 0.00004100000001017179,
+          "medianP99Ms": 0.00008300000013150566
+        },
+        "updates": {
+          "count": 1503,
+          "medianThroughput": 941188.5526924246,
+          "medianP50Ms": 0.00004200000012133387,
+          "medianP99Ms": 0.00020900000004075991
+        }
       }
     },
     {
@@ -194,129 +386,321 @@
       "runs": [
         {
           "operations": 30000,
-          "elapsedMs": 11.549125000000004,
-          "throughput": 2597599.3852348113,
-          "p50Ms": 0.0003329999999550637,
-          "p99Ms": 0.0006670000000212895
-        },
-        {
-          "operations": 30000,
-          "elapsedMs": 11.114958000000115,
-          "throughput": 2699065.529532337,
-          "p50Ms": 0.00029200000017226557,
-          "p99Ms": 0.0006250000001273293
-        },
-        {
-          "operations": 30000,
-          "elapsedMs": 11.807166000000052,
-          "throughput": 2540829.8655240275,
-          "p50Ms": 0.00029200000017226557,
-          "p99Ms": 0.0006250000001273293
-        }
-      ],
-      "aggregate": {
-        "medianThroughput": 2597599.3852348113,
-        "medianP50Ms": 0.00029200000017226557,
-        "medianP99Ms": 0.0006250000001273293
-      }
-    },
-    {
-      "scale": 10000,
-      "workload": "ycsb-b",
-      "implementation": "lokijs",
-      "runs": [
-        {
-          "operations": 30000,
-          "elapsedMs": 25.223167000000103,
-          "throughput": 1189382.76069773,
-          "p50Ms": 0.00041699999997035775,
-          "p99Ms": 0.005749999999807187
-        },
-        {
-          "operations": 30000,
-          "elapsedMs": 23.945207999999866,
-          "throughput": 1252860.280019291,
-          "p50Ms": 0.00041699999997035775,
-          "p99Ms": 0.006042000000206826
-        },
-        {
-          "operations": 30000,
-          "elapsedMs": 23.346665999999914,
-          "throughput": 1284980.0481147976,
-          "p50Ms": 0.00037500000007639755,
-          "p99Ms": 0.005415999999968335
-        }
-      ],
-      "aggregate": {
-        "medianThroughput": 1252860.280019291,
-        "medianP50Ms": 0.00041699999997035775,
-        "medianP99Ms": 0.005749999999807187
-      }
-    },
-    {
-      "scale": 10000,
-      "workload": "ycsb-c",
-      "implementation": "native",
-      "runs": [
-        {
-          "operations": 30000,
-          "elapsedMs": 1.2696250000001328,
-          "throughput": 23629024.31820172,
-          "p50Ms": 0.00004100000001017179,
-          "p99Ms": 0.00008400000001529406
-        },
-        {
-          "operations": 30000,
-          "elapsedMs": 1.2680840000000444,
-          "throughput": 23657738.761784665,
-          "p50Ms": 0.00004100000001017179,
-          "p99Ms": 0.00008299999990413198
-        },
-        {
-          "operations": 30000,
-          "elapsedMs": 1.3626670000001013,
-          "throughput": 22015650.191864755,
-          "p50Ms": 0.00004100000001017179,
-          "p99Ms": 0.00012500000002546585
-        }
-      ],
-      "aggregate": {
-        "medianThroughput": 23629024.31820172,
-        "medianP50Ms": 0.00004100000001017179,
-        "medianP99Ms": 0.00008400000001529406
-      }
-    },
-    {
-      "scale": 10000,
-      "workload": "ycsb-c",
-      "implementation": "koi",
-      "runs": [
-        {
-          "operations": 30000,
-          "elapsedMs": 10.833374999999933,
-          "throughput": 2769220.1183841773,
+          "elapsedMs": 11.548958000000084,
+          "throughput": 2597636.9469868867,
           "p50Ms": 0.0002919999999448919,
-          "p99Ms": 0.0006250000001273293
+          "p99Ms": 0.0005419999999958236,
+          "reads": {
+            "count": 28497,
+            "throughput": 2467495.3359428435,
+            "p50Ms": 0.0002919999999448919,
+            "p99Ms": 0.0005410000001120352
+          },
+          "updates": {
+            "count": 1503,
+            "throughput": 130141.61104404302,
+            "p50Ms": 0.00041699999997035775,
+            "p99Ms": 0.0007499999999254214
+          }
         },
         {
           "operations": 30000,
-          "elapsedMs": 10.446750000000065,
-          "throughput": 2871706.511594497,
+          "elapsedMs": 10.399374999999964,
+          "throughput": 2884788.7493238878,
           "p50Ms": 0.0002919999999448919,
-          "p99Ms": 0.0005840000001171575
+          "p99Ms": 0.0005419999999958236,
+          "reads": {
+            "count": 28497,
+            "throughput": 2740260.832982761,
+            "p50Ms": 0.0002919999999448919,
+            "p99Ms": 0.0005419999999958236
+          },
+          "updates": {
+            "count": 1503,
+            "throughput": 144527.91634112678,
+            "p50Ms": 0.00041699999997035775,
+            "p99Ms": 0.0007079999998040876
+          }
         },
         {
           "operations": 30000,
-          "elapsedMs": 10.609707999999955,
-          "throughput": 2827599.0253454787,
+          "elapsedMs": 11.191334000000097,
+          "throughput": 2680645.5780874505,
           "p50Ms": 0.0002919999999448919,
-          "p99Ms": 0.0005840000001171575
+          "p99Ms": 0.0005419999999958236,
+          "reads": {
+            "count": 28497,
+            "throughput": 2546345.234625269,
+            "p50Ms": 0.0002919999999448919,
+            "p99Ms": 0.0005419999999958236
+          },
+          "updates": {
+            "count": 1503,
+            "throughput": 134300.34346218125,
+            "p50Ms": 0.00041699999997035775,
+            "p99Ms": 0.0007080000000314612
+          }
         }
       ],
       "aggregate": {
-        "medianThroughput": 2827599.0253454787,
+        "medianThroughput": 2680645.5780874505,
         "medianP50Ms": 0.0002919999999448919,
-        "medianP99Ms": 0.0005840000001171575
+        "medianP99Ms": 0.0005419999999958236,
+        "reads": {
+          "count": 28497,
+          "medianThroughput": 2546345.234625269,
+          "medianP50Ms": 0.0002919999999448919,
+          "medianP99Ms": 0.0005419999999958236
+        },
+        "updates": {
+          "count": 1503,
+          "medianThroughput": 134300.34346218125,
+          "medianP50Ms": 0.00041699999997035775,
+          "medianP99Ms": 0.0007080000000314612
+        }
+      }
+    },
+    {
+      "scale": 10000,
+      "workload": "ycsb-b",
+      "implementation": "lokijs",
+      "runs": [
+        {
+          "operations": 30000,
+          "elapsedMs": 20.211166999999932,
+          "throughput": 1484327.9460310282,
+          "p50Ms": 0.00037500000007639755,
+          "p99Ms": 0.005208000000038737,
+          "reads": {
+            "count": 28497,
+            "throughput": 1409963.1159348737,
+            "p50Ms": 0.00037500000007639755,
+            "p99Ms": 0.0006249999998999556
+          },
+          "updates": {
+            "count": 1503,
+            "throughput": 74364.83009615452,
+            "p50Ms": 0.004667000000154076,
+            "p99Ms": 0.005792000000155895
+          }
+        },
+        {
+          "operations": 30000,
+          "elapsedMs": 21.707875000000058,
+          "throughput": 1381986.9517398605,
+          "p50Ms": 0.00037500000007639755,
+          "p99Ms": 0.005208000000038737,
+          "reads": {
+            "count": 28497,
+            "throughput": 1312749.4054576934,
+            "p50Ms": 0.00037500000007639755,
+            "p99Ms": 0.0006250000001273293
+          },
+          "updates": {
+            "count": 1503,
+            "throughput": 69237.54628216701,
+            "p50Ms": 0.004709000000048036,
+            "p99Ms": 0.005791999999928521
+          }
+        },
+        {
+          "operations": 30000,
+          "elapsedMs": 21.823666000000003,
+          "throughput": 1374654.4691437266,
+          "p50Ms": 0.00037500000007639755,
+          "p99Ms": 0.0053339999999479915,
+          "reads": {
+            "count": 28497,
+            "throughput": 1305784.280239626,
+            "p50Ms": 0.00037500000007639755,
+            "p99Ms": 0.0006670000000212895
+          },
+          "updates": {
+            "count": 1503,
+            "throughput": 68870.18890410071,
+            "p50Ms": 0.004834000000073502,
+            "p99Ms": 0.0061670000000049185
+          }
+        }
+      ],
+      "aggregate": {
+        "medianThroughput": 1381986.9517398605,
+        "medianP50Ms": 0.00037500000007639755,
+        "medianP99Ms": 0.005208000000038737,
+        "reads": {
+          "count": 28497,
+          "medianThroughput": 1312749.4054576934,
+          "medianP50Ms": 0.00037500000007639755,
+          "medianP99Ms": 0.0006250000001273293
+        },
+        "updates": {
+          "count": 1503,
+          "medianThroughput": 69237.54628216701,
+          "medianP50Ms": 0.004709000000048036,
+          "medianP99Ms": 0.005792000000155895
+        }
+      }
+    },
+    {
+      "scale": 10000,
+      "workload": "ycsb-c",
+      "implementation": "native",
+      "runs": [
+        {
+          "operations": 30000,
+          "elapsedMs": 1.3424589999999625,
+          "throughput": 22347051.194860205,
+          "p50Ms": 0.00004100000001017179,
+          "p99Ms": 0.00004200000012133387,
+          "reads": {
+            "count": 30000,
+            "throughput": 22347051.194860205,
+            "p50Ms": 0.00004100000001017179,
+            "p99Ms": 0.00004200000012133387
+          },
+          "updates": {
+            "count": 0,
+            "throughput": 0,
+            "p50Ms": 0,
+            "p99Ms": 0
+          }
+        },
+        {
+          "operations": 30000,
+          "elapsedMs": 1.3141249999998763,
+          "throughput": 22828878.531344295,
+          "p50Ms": 0.00004100000001017179,
+          "p99Ms": 0.00004200000012133387,
+          "reads": {
+            "count": 30000,
+            "throughput": 22828878.531344295,
+            "p50Ms": 0.00004100000001017179,
+            "p99Ms": 0.00004200000012133387
+          },
+          "updates": {
+            "count": 0,
+            "throughput": 0,
+            "p50Ms": 0,
+            "p99Ms": 0
+          }
+        },
+        {
+          "operations": 30000,
+          "elapsedMs": 1.315166999999974,
+          "throughput": 22810791.32916245,
+          "p50Ms": 0.00004100000001017179,
+          "p99Ms": 0.00004200000012133387,
+          "reads": {
+            "count": 30000,
+            "throughput": 22810791.32916245,
+            "p50Ms": 0.00004100000001017179,
+            "p99Ms": 0.00004200000012133387
+          },
+          "updates": {
+            "count": 0,
+            "throughput": 0,
+            "p50Ms": 0,
+            "p99Ms": 0
+          }
+        }
+      ],
+      "aggregate": {
+        "medianThroughput": 22810791.32916245,
+        "medianP50Ms": 0.00004100000001017179,
+        "medianP99Ms": 0.00004200000012133387,
+        "reads": {
+          "count": 30000,
+          "medianThroughput": 22810791.32916245,
+          "medianP50Ms": 0.00004100000001017179,
+          "medianP99Ms": 0.00004200000012133387
+        },
+        "updates": {
+          "count": 0,
+          "medianThroughput": 0,
+          "medianP50Ms": 0,
+          "medianP99Ms": 0
+        }
+      }
+    },
+    {
+      "scale": 10000,
+      "workload": "ycsb-c",
+      "implementation": "koi",
+      "runs": [
+        {
+          "operations": 30000,
+          "elapsedMs": 10.092041000000108,
+          "throughput": 2972639.5285155578,
+          "p50Ms": 0.0002919999999448919,
+          "p99Ms": 0.0005409999998846615,
+          "reads": {
+            "count": 30000,
+            "throughput": 2972639.5285155578,
+            "p50Ms": 0.0002919999999448919,
+            "p99Ms": 0.0005409999998846615
+          },
+          "updates": {
+            "count": 0,
+            "throughput": 0,
+            "p50Ms": 0,
+            "p99Ms": 0
+          }
+        },
+        {
+          "operations": 30000,
+          "elapsedMs": 10.736791999999923,
+          "throughput": 2794130.6863353797,
+          "p50Ms": 0.0002919999999448919,
+          "p99Ms": 0.0005000000001018634,
+          "reads": {
+            "count": 30000,
+            "throughput": 2794130.6863353797,
+            "p50Ms": 0.0002919999999448919,
+            "p99Ms": 0.0005000000001018634
+          },
+          "updates": {
+            "count": 0,
+            "throughput": 0,
+            "p50Ms": 0,
+            "p99Ms": 0
+          }
+        },
+        {
+          "operations": 30000,
+          "elapsedMs": 9.8790419999998,
+          "throughput": 3036731.6992883123,
+          "p50Ms": 0.0002919999999448919,
+          "p99Ms": 0.0004590000000916916,
+          "reads": {
+            "count": 30000,
+            "throughput": 3036731.6992883123,
+            "p50Ms": 0.0002919999999448919,
+            "p99Ms": 0.0004590000000916916
+          },
+          "updates": {
+            "count": 0,
+            "throughput": 0,
+            "p50Ms": 0,
+            "p99Ms": 0
+          }
+        }
+      ],
+      "aggregate": {
+        "medianThroughput": 2972639.5285155578,
+        "medianP50Ms": 0.0002919999999448919,
+        "medianP99Ms": 0.0005000000001018634,
+        "reads": {
+          "count": 30000,
+          "medianThroughput": 2972639.5285155578,
+          "medianP50Ms": 0.0002919999999448919,
+          "medianP99Ms": 0.0005000000001018634
+        },
+        "updates": {
+          "count": 0,
+          "medianThroughput": 0,
+          "medianP50Ms": 0,
+          "medianP99Ms": 0
+        }
       }
     },
     {
@@ -326,30 +710,78 @@
       "runs": [
         {
           "operations": 30000,
-          "elapsedMs": 15.533083000000033,
-          "throughput": 1931361.5976944137,
+          "elapsedMs": 14.692583000000013,
+          "throughput": 2041846.5561841629,
           "p50Ms": 0.00037500000007639755,
-          "p99Ms": 0.0007080000000314612
+          "p99Ms": 0.0006659999999101274,
+          "reads": {
+            "count": 30000,
+            "throughput": 2041846.5561841629,
+            "p50Ms": 0.00037500000007639755,
+            "p99Ms": 0.0006659999999101274
+          },
+          "updates": {
+            "count": 0,
+            "throughput": 0,
+            "p50Ms": 0,
+            "p99Ms": 0
+          }
         },
         {
           "operations": 30000,
-          "elapsedMs": 13.428457999999864,
-          "throughput": 2234061.423880561,
+          "elapsedMs": 13.595082999999931,
+          "throughput": 2206680.165174435,
           "p50Ms": 0.00037500000007639755,
-          "p99Ms": 0.0005840000001171575
+          "p99Ms": 0.0006249999998999556,
+          "reads": {
+            "count": 30000,
+            "throughput": 2206680.165174435,
+            "p50Ms": 0.00037500000007639755,
+            "p99Ms": 0.0006249999998999556
+          },
+          "updates": {
+            "count": 0,
+            "throughput": 0,
+            "p50Ms": 0,
+            "p99Ms": 0
+          }
         },
         {
           "operations": 30000,
-          "elapsedMs": 15.451209000000063,
-          "throughput": 1941595.6382442226,
+          "elapsedMs": 15.298166000000037,
+          "throughput": 1961019.379708648,
           "p50Ms": 0.00037500000007639755,
-          "p99Ms": 0.0007080000000314612
+          "p99Ms": 0.0006250000001273293,
+          "reads": {
+            "count": 30000,
+            "throughput": 1961019.379708648,
+            "p50Ms": 0.00037500000007639755,
+            "p99Ms": 0.0006250000001273293
+          },
+          "updates": {
+            "count": 0,
+            "throughput": 0,
+            "p50Ms": 0,
+            "p99Ms": 0
+          }
         }
       ],
       "aggregate": {
-        "medianThroughput": 1941595.6382442226,
+        "medianThroughput": 2041846.5561841629,
         "medianP50Ms": 0.00037500000007639755,
-        "medianP99Ms": 0.0007080000000314612
+        "medianP99Ms": 0.0006250000001273293,
+        "reads": {
+          "count": 30000,
+          "medianThroughput": 2041846.5561841629,
+          "medianP50Ms": 0.00037500000007639755,
+          "medianP99Ms": 0.0006250000001273293
+        },
+        "updates": {
+          "count": 0,
+          "medianThroughput": 0,
+          "medianP50Ms": 0,
+          "medianP99Ms": 0
+        }
       }
     },
     {
@@ -359,30 +791,78 @@
       "runs": [
         {
           "operations": 15000,
-          "elapsedMs": 5.064166000000114,
-          "throughput": 2961988.212866573,
-          "p50Ms": 0.0002919999988080235,
-          "p99Ms": 0.0007500000010622898
+          "elapsedMs": 3.883042000000387,
+          "throughput": 3862950.748407693,
+          "p50Ms": 0.00020799999947485048,
+          "p99Ms": 0.0005830000000059954,
+          "reads": {
+            "count": 7500,
+            "throughput": 1931475.3742038466,
+            "p50Ms": 0.0001250000004802132,
+            "p99Ms": 0.0004170000001977314
+          },
+          "updates": {
+            "count": 7500,
+            "throughput": 1931475.3742038466,
+            "p50Ms": 0.0002919999997175182,
+            "p99Ms": 0.0006249999996725819
+          }
         },
         {
           "operations": 15000,
-          "elapsedMs": 4.497916000000259,
-          "throughput": 3334877.7522744164,
-          "p50Ms": 0.0002500000009604264,
-          "p99Ms": 0.0006250000005820766
+          "elapsedMs": 2.7578340000000026,
+          "throughput": 5439051.081392131,
+          "p50Ms": 0.0001249999995707185,
+          "p99Ms": 0.0003750000005311449,
+          "reads": {
+            "count": 7500,
+            "throughput": 2719525.5406960654,
+            "p50Ms": 0.00008299999990413198,
+            "p99Ms": 0.00020900000072288094
+          },
+          "updates": {
+            "count": 7500,
+            "throughput": 2719525.5406960654,
+            "p50Ms": 0.00020799999947485048,
+            "p99Ms": 0.0004169999992882367
+          }
         },
         {
           "operations": 15000,
-          "elapsedMs": 4.312167000000045,
-          "throughput": 3478529.472536626,
-          "p50Ms": 0.000249999999141437,
-          "p99Ms": 0.0006670000002486631
+          "elapsedMs": 2.4607080000005226,
+          "throughput": 6095806.572741185,
+          "p50Ms": 0.00008400000024266774,
+          "p99Ms": 0.00033400000029359944,
+          "reads": {
+            "count": 7500,
+            "throughput": 3047903.2863705927,
+            "p50Ms": 0.00008299999990413198,
+            "p99Ms": 0.0002500000000509317
+          },
+          "updates": {
+            "count": 7500,
+            "throughput": 3047903.2863705927,
+            "p50Ms": 0.00016599999980826396,
+            "p99Ms": 0.0003750000005311449
+          }
         }
       ],
       "aggregate": {
-        "medianThroughput": 3334877.7522744164,
-        "medianP50Ms": 0.0002500000009604264,
-        "medianP99Ms": 0.0006670000002486631
+        "medianThroughput": 5439051.081392131,
+        "medianP50Ms": 0.0001249999995707185,
+        "medianP99Ms": 0.0003750000005311449,
+        "reads": {
+          "count": 7500,
+          "medianThroughput": 2719525.5406960654,
+          "medianP50Ms": 0.00008299999990413198,
+          "medianP99Ms": 0.0002500000000509317
+        },
+        "updates": {
+          "count": 7500,
+          "medianThroughput": 2719525.5406960654,
+          "medianP50Ms": 0.00020799999947485048,
+          "medianP99Ms": 0.0004169999992882367
+        }
       }
     },
     {
@@ -392,228 +872,564 @@
       "runs": [
         {
           "operations": 15000,
-          "elapsedMs": 16.09087499999987,
-          "throughput": 932205.3648418823,
-          "p50Ms": 0.0008330000000569271,
-          "p99Ms": 0.0027919999993173406
-        },
-        {
-          "operations": 15000,
-          "elapsedMs": 11.71337499999936,
-          "throughput": 1280587.362737112,
-          "p50Ms": 0.0007499999992433004,
-          "p99Ms": 0.0014579999988200143
-        },
-        {
-          "operations": 15000,
-          "elapsedMs": 11.901292000000467,
-          "throughput": 1260367.3617956277,
-          "p50Ms": 0.0007499999992433004,
-          "p99Ms": 0.0016660000001138542
-        }
-      ],
-      "aggregate": {
-        "medianThroughput": 1260367.3617956277,
-        "medianP50Ms": 0.0007499999992433004,
-        "medianP99Ms": 0.0016660000001138542
-      }
-    },
-    {
-      "scale": 100000,
-      "workload": "ycsb-a",
-      "implementation": "lokijs",
-      "runs": [
-        {
-          "operations": 15000,
-          "elapsedMs": 405.1483329999992,
-          "throughput": 37023.4770285974,
-          "p50Ms": 0.03679099999862956,
-          "p99Ms": 0.06862499999988358
-        },
-        {
-          "operations": 15000,
-          "elapsedMs": 385.9172499999986,
-          "throughput": 38868.436173817194,
-          "p50Ms": 0.036625000000640284,
-          "p99Ms": 0.06591699999989942
-        },
-        {
-          "operations": 15000,
-          "elapsedMs": 422.95858300000145,
-          "throughput": 35464.46532331027,
-          "p50Ms": 0.036665999999968335,
-          "p99Ms": 0.10245799999938754
-        }
-      ],
-      "aggregate": {
-        "medianThroughput": 37023.4770285974,
-        "medianP50Ms": 0.036665999999968335,
-        "medianP99Ms": 0.06862499999988358
-      }
-    },
-    {
-      "scale": 100000,
-      "workload": "ycsb-b",
-      "implementation": "native",
-      "runs": [
-        {
-          "operations": 15000,
-          "elapsedMs": 2.537540999999692,
-          "throughput": 5911234.537688975,
-          "p50Ms": 0.0001250000004802132,
-          "p99Ms": 0.0004579999986162875
-        },
-        {
-          "operations": 15000,
-          "elapsedMs": 1.7605839999996533,
-          "throughput": 8519900.21493036,
-          "p50Ms": 0.00008300000081362668,
-          "p99Ms": 0.0003329999999550637
-        },
-        {
-          "operations": 15000,
-          "elapsedMs": 2.1137910000015836,
-          "throughput": 7096255.022369175,
-          "p50Ms": 0.0001249999986612238,
-          "p99Ms": 0.0003749999996216502
-        }
-      ],
-      "aggregate": {
-        "medianThroughput": 7096255.022369175,
-        "medianP50Ms": 0.0001249999986612238,
-        "medianP99Ms": 0.0003749999996216502
-      }
-    },
-    {
-      "scale": 100000,
-      "workload": "ycsb-b",
-      "implementation": "koi",
-      "runs": [
-        {
-          "operations": 15000,
-          "elapsedMs": 12.88945799999965,
-          "throughput": 1163741.7182320938,
-          "p50Ms": 0.0007500000010622898,
-          "p99Ms": 0.0024159999993571546
-        },
-        {
-          "operations": 15000,
-          "elapsedMs": 12.737624999999753,
-          "throughput": 1177613.5661083045,
+          "elapsedMs": 12.74145899999985,
+          "throughput": 1177259.213407207,
           "p50Ms": 0.0007079999995767139,
-          "p99Ms": 0.0015000000003055902
+          "p99Ms": 0.001209000000017113,
+          "reads": {
+            "count": 7500,
+            "throughput": 588629.6067036035,
+            "p50Ms": 0.0006250000005820766,
+            "p99Ms": 0.0010830000001078588
+          },
+          "updates": {
+            "count": 7500,
+            "throughput": 588629.6067036035,
+            "p50Ms": 0.0007910000003903406,
+            "p99Ms": 0.001291999999921245
+          }
         },
         {
           "operations": 15000,
-          "elapsedMs": 11.366374999999607,
-          "throughput": 1319681.9566484932,
-          "p50Ms": 0.0007079999995767139,
-          "p99Ms": 0.0019159999992552912
-        }
-      ],
-      "aggregate": {
-        "medianThroughput": 1177613.5661083045,
-        "medianP50Ms": 0.0007079999995767139,
-        "medianP99Ms": 0.0019159999992552912
-      }
-    },
-    {
-      "scale": 100000,
-      "workload": "ycsb-b",
-      "implementation": "lokijs",
-      "runs": [
-        {
-          "operations": 15000,
-          "elapsedMs": 66.81912499999999,
-          "throughput": 224486.62714454887,
-          "p50Ms": 0.0008330000000569271,
-          "p99Ms": 0.050957999999809545
+          "elapsedMs": 11.511875000000146,
+          "throughput": 1303002.334545833,
+          "p50Ms": 0.0006249999996725819,
+          "p99Ms": 0.001082999999198364,
+          "reads": {
+            "count": 7500,
+            "throughput": 651501.1672729165,
+            "p50Ms": 0.0005830000000059954,
+            "p99Ms": 0.0009580000005371403
+          },
+          "updates": {
+            "count": 7500,
+            "throughput": 651501.1672729165,
+            "p50Ms": 0.0006669999993391684,
+            "p99Ms": 0.0011249999997744453
+          }
         },
         {
           "operations": 15000,
-          "elapsedMs": 64.93566699999974,
-          "throughput": 230997.85823405895,
-          "p50Ms": 0.0007920000007288763,
-          "p99Ms": 0.05837500000052387
-        },
-        {
-          "operations": 15000,
-          "elapsedMs": 63.17183300000033,
-          "throughput": 237447.59788749396,
-          "p50Ms": 0.0008749999997235136,
-          "p99Ms": 0.05083300000114832
-        }
-      ],
-      "aggregate": {
-        "medianThroughput": 230997.85823405895,
-        "medianP50Ms": 0.0008330000000569271,
-        "medianP99Ms": 0.050957999999809545
-      }
-    },
-    {
-      "scale": 100000,
-      "workload": "ycsb-c",
-      "implementation": "native",
-      "runs": [
-        {
-          "operations": 15000,
-          "elapsedMs": 2.363499999999476,
-          "throughput": 6346519.99153938,
-          "p50Ms": 0.0001249999986612238,
-          "p99Ms": 0.0003749999996216502
-        },
-        {
-          "operations": 15000,
-          "elapsedMs": 0.5364160000008269,
-          "throughput": 27963371.711464383,
-          "p50Ms": 0,
-          "p99Ms": 0.00004200000148557592
-        },
-        {
-          "operations": 15000,
-          "elapsedMs": 1.1807499999995343,
-          "throughput": 12703789.964010937,
-          "p50Ms": 0.00004199999966658652,
-          "p99Ms": 0.0002080000012938399
-        }
-      ],
-      "aggregate": {
-        "medianThroughput": 12703789.964010937,
-        "medianP50Ms": 0.00004199999966658652,
-        "medianP99Ms": 0.0002080000012938399
-      }
-    },
-    {
-      "scale": 100000,
-      "workload": "ycsb-c",
-      "implementation": "koi",
-      "runs": [
-        {
-          "operations": 15000,
-          "elapsedMs": 9.590500000000247,
-          "throughput": 1564047.7555914302,
+          "elapsedMs": 9.824082999999519,
+          "throughput": 1526860.0641913076,
           "p50Ms": 0.0006250000005820766,
-          "p99Ms": 0.0010830000010173535
-        },
-        {
-          "operations": 15000,
-          "elapsedMs": 11.865874999999505,
-          "throughput": 1264129.2782875788,
-          "p50Ms": 0.0006659999999101274,
-          "p99Ms": 0.0011669999985315371
-        },
-        {
-          "operations": 15000,
-          "elapsedMs": 9.149499999999534,
-          "throughput": 1639433.8488442826,
-          "p50Ms": 0.0005839999994350364,
-          "p99Ms": 0.0010409999995317776
+          "p99Ms": 0.001042000000779808,
+          "reads": {
+            "count": 7500,
+            "throughput": 763430.0320956538,
+            "p50Ms": 0.0005839999994350364,
+            "p99Ms": 0.0009589999999661813
+          },
+          "updates": {
+            "count": 7500,
+            "throughput": 763430.0320956538,
+            "p50Ms": 0.0007079999995767139,
+            "p99Ms": 0.0011249999997744453
+          }
         }
       ],
       "aggregate": {
-        "medianThroughput": 1564047.7555914302,
+        "medianThroughput": 1303002.334545833,
         "medianP50Ms": 0.0006250000005820766,
-        "medianP99Ms": 0.0010830000010173535
+        "medianP99Ms": 0.001082999999198364,
+        "reads": {
+          "count": 7500,
+          "medianThroughput": 651501.1672729165,
+          "medianP50Ms": 0.0005839999994350364,
+          "medianP99Ms": 0.0009589999999661813
+        },
+        "updates": {
+          "count": 7500,
+          "medianThroughput": 651501.1672729165,
+          "medianP50Ms": 0.0007079999995767139,
+          "medianP99Ms": 0.0011249999997744453
+        }
+      }
+    },
+    {
+      "scale": 100000,
+      "workload": "ycsb-a",
+      "implementation": "lokijs",
+      "runs": [
+        {
+          "operations": 15000,
+          "elapsedMs": 352.9947090000005,
+          "throughput": 42493.5547688336,
+          "p50Ms": 0.03595800000039162,
+          "p99Ms": 0.05320899999969697,
+          "reads": {
+            "count": 7500,
+            "throughput": 21246.7773844168,
+            "p50Ms": 0.000875000001542503,
+            "p99Ms": 0.0017919999991136137
+          },
+          "updates": {
+            "count": 7500,
+            "throughput": 21246.7773844168,
+            "p50Ms": 0.044040999999197084,
+            "p99Ms": 0.054666999998516985
+          }
+        },
+        {
+          "operations": 15000,
+          "elapsedMs": 341.42683299999953,
+          "throughput": 43933.27808538124,
+          "p50Ms": 0.035834000000249944,
+          "p99Ms": 0.04912499999954889,
+          "reads": {
+            "count": 7500,
+            "throughput": 21966.63904269062,
+            "p50Ms": 0.0008749999997235136,
+            "p99Ms": 0.0018340000005991897
+          },
+          "updates": {
+            "count": 7500,
+            "throughput": 21966.63904269062,
+            "p50Ms": 0.042249999998603016,
+            "p99Ms": 0.05099999999947613
+          }
+        },
+        {
+          "operations": 15000,
+          "elapsedMs": 344.4600420000006,
+          "throughput": 43546.4151746227,
+          "p50Ms": 0.03600000000005821,
+          "p99Ms": 0.049832999999125605,
+          "reads": {
+            "count": 7500,
+            "throughput": 21773.20758731135,
+            "p50Ms": 0.0009160000008705538,
+            "p99Ms": 0.0018749999999272404
+          },
+          "updates": {
+            "count": 7500,
+            "throughput": 21773.20758731135,
+            "p50Ms": 0.04270799999903829,
+            "p99Ms": 0.05175000000053842
+          }
+        }
+      ],
+      "aggregate": {
+        "medianThroughput": 43546.4151746227,
+        "medianP50Ms": 0.03595800000039162,
+        "medianP99Ms": 0.049832999999125605,
+        "reads": {
+          "count": 7500,
+          "medianThroughput": 21773.20758731135,
+          "medianP50Ms": 0.000875000001542503,
+          "medianP99Ms": 0.0018340000005991897
+        },
+        "updates": {
+          "count": 7500,
+          "medianThroughput": 21773.20758731135,
+          "medianP50Ms": 0.04270799999903829,
+          "medianP99Ms": 0.05175000000053842
+        }
+      }
+    },
+    {
+      "scale": 100000,
+      "workload": "ycsb-b",
+      "implementation": "native",
+      "runs": [
+        {
+          "operations": 15000,
+          "elapsedMs": 1.5383750000000873,
+          "throughput": 9750548.46835079,
+          "p50Ms": 0.00004200000148557592,
+          "p99Ms": 0.0002920000006270129,
+          "reads": {
+            "count": 14286,
+            "throughput": 9286422.361257292,
+            "p50Ms": 0.00004200000148557592,
+            "p99Ms": 0.0002500000009604264
+          },
+          "updates": {
+            "count": 714,
+            "throughput": 464126.10709349765,
+            "p50Ms": 0.00020799999947485048,
+            "p99Ms": 0.0004169999992882367
+          }
+        },
+        {
+          "operations": 15000,
+          "elapsedMs": 1.2023749999989377,
+          "throughput": 12475309.283720346,
+          "p50Ms": 0.00004199999966658652,
+          "p99Ms": 0.000249999999141437,
+          "reads": {
+            "count": 14286,
+            "throughput": 11881484.561815258,
+            "p50Ms": 0.00004199999966658652,
+            "p99Ms": 0.00020799999947485048
+          },
+          "updates": {
+            "count": 714,
+            "throughput": 593824.7219050885,
+            "p50Ms": 0.00016599999980826396,
+            "p99Ms": 0.00033400000029359944
+          }
+        },
+        {
+          "operations": 15000,
+          "elapsedMs": 1.5592500000002474,
+          "throughput": 9620009.620008094,
+          "p50Ms": 0.00004199999966658652,
+          "p99Ms": 0.00033399999847461004,
+          "reads": {
+            "count": 14286,
+            "throughput": 9162097.162095709,
+            "p50Ms": 0.00004199999966658652,
+            "p99Ms": 0.0002920000006270129
+          },
+          "updates": {
+            "count": 714,
+            "throughput": 457912.4579123853,
+            "p50Ms": 0.00020899999981338624,
+            "p99Ms": 0.0005000000001018634
+          }
+        }
+      ],
+      "aggregate": {
+        "medianThroughput": 9750548.46835079,
+        "medianP50Ms": 0.00004199999966658652,
+        "medianP99Ms": 0.0002920000006270129,
+        "reads": {
+          "count": 14286,
+          "medianThroughput": 9286422.361257292,
+          "medianP50Ms": 0.00004199999966658652,
+          "medianP99Ms": 0.0002500000009604264
+        },
+        "updates": {
+          "count": 714,
+          "medianThroughput": 464126.10709349765,
+          "medianP50Ms": 0.00020799999947485048,
+          "medianP99Ms": 0.0004169999992882367
+        }
+      }
+    },
+    {
+      "scale": 100000,
+      "workload": "ycsb-b",
+      "implementation": "koi",
+      "runs": [
+        {
+          "operations": 15000,
+          "elapsedMs": 9.162916000001132,
+          "throughput": 1637033.4509230626,
+          "p50Ms": 0.0005839999994350364,
+          "p99Ms": 0.0010419999998703133,
+          "reads": {
+            "count": 14286,
+            "throughput": 1559110.6586591247,
+            "p50Ms": 0.0005830000009154901,
+            "p99Ms": 0.0010000000002037268
+          },
+          "updates": {
+            "count": 714,
+            "throughput": 77922.79226393778,
+            "p50Ms": 0.0007089999999152496,
+            "p99Ms": 0.0013330000001587905
+          }
+        },
+        {
+          "operations": 15000,
+          "elapsedMs": 8.973125000000437,
+          "throughput": 1671658.4244618535,
+          "p50Ms": 0.0005830000009154901,
+          "p99Ms": 0.0010419999998703133,
+          "reads": {
+            "count": 14286,
+            "throughput": 1592087.4834574691,
+            "p50Ms": 0.0005830000009154901,
+            "p99Ms": 0.0010000000002037268
+          },
+          "updates": {
+            "count": 714,
+            "throughput": 79570.94100438422,
+            "p50Ms": 0.0007079999995767139,
+            "p99Ms": 0.0011669999985315371
+          }
+        },
+        {
+          "operations": 15000,
+          "elapsedMs": 10.753624999999374,
+          "throughput": 1394878.4712132767,
+          "p50Ms": 0.0005830000009154901,
+          "p99Ms": 0.0010419999998703133,
+          "reads": {
+            "count": 14286,
+            "throughput": 1328482.2559835247,
+            "p50Ms": 0.0005830000009154901,
+            "p99Ms": 0.0010419999998703133
+          },
+          "updates": {
+            "count": 714,
+            "throughput": 66396.21522975196,
+            "p50Ms": 0.0007079999995767139,
+            "p99Ms": 0.001209000000017113
+          }
+        }
+      ],
+      "aggregate": {
+        "medianThroughput": 1637033.4509230626,
+        "medianP50Ms": 0.0005830000009154901,
+        "medianP99Ms": 0.0010419999998703133,
+        "reads": {
+          "count": 14286,
+          "medianThroughput": 1559110.6586591247,
+          "medianP50Ms": 0.0005830000009154901,
+          "medianP99Ms": 0.0010000000002037268
+        },
+        "updates": {
+          "count": 714,
+          "medianThroughput": 77922.79226393778,
+          "medianP50Ms": 0.0007079999995767139,
+          "medianP99Ms": 0.001209000000017113
+        }
+      }
+    },
+    {
+      "scale": 100000,
+      "workload": "ycsb-b",
+      "implementation": "lokijs",
+      "runs": [
+        {
+          "operations": 15000,
+          "elapsedMs": 54.33125000000109,
+          "throughput": 276084.2056827277,
+          "p50Ms": 0.0007910000003903406,
+          "p99Ms": 0.04462499999863212,
+          "reads": {
+            "count": 14286,
+            "throughput": 262942.59749222983,
+            "p50Ms": 0.0007909999985713512,
+            "p99Ms": 0.0017079999997804407
+          },
+          "updates": {
+            "count": 714,
+            "throughput": 13141.608190497838,
+            "p50Ms": 0.042250000000422006,
+            "p99Ms": 0.051124999999956344
+          }
+        },
+        {
+          "operations": 15000,
+          "elapsedMs": 56.5747080000001,
+          "throughput": 265136.14528951654,
+          "p50Ms": 0.0007909999985713512,
+          "p99Ms": 0.046000000000276486,
+          "reads": {
+            "count": 14286,
+            "throughput": 252515.66477373557,
+            "p50Ms": 0.0007500000010622898,
+            "p99Ms": 0.0014169999994919635
+          },
+          "updates": {
+            "count": 714,
+            "throughput": 12620.480515780988,
+            "p50Ms": 0.044499999999970896,
+            "p99Ms": 0.05041700000037963
+          }
+        },
+        {
+          "operations": 15000,
+          "elapsedMs": 56.65779199999997,
+          "throughput": 264747.3449018276,
+          "p50Ms": 0.0007919999989098869,
+          "p99Ms": 0.04608399999960966,
+          "reads": {
+            "count": 14286,
+            "throughput": 252145.37128450058,
+            "p50Ms": 0.0007910000003903406,
+            "p99Ms": 0.0015000000003055902
+          },
+          "updates": {
+            "count": 714,
+            "throughput": 12601.973617326994,
+            "p50Ms": 0.04366699999991397,
+            "p99Ms": 0.05237499999930151
+          }
+        }
+      ],
+      "aggregate": {
+        "medianThroughput": 265136.14528951654,
+        "medianP50Ms": 0.0007910000003903406,
+        "medianP99Ms": 0.046000000000276486,
+        "reads": {
+          "count": 14286,
+          "medianThroughput": 252515.66477373557,
+          "medianP50Ms": 0.0007909999985713512,
+          "medianP99Ms": 0.0015000000003055902
+        },
+        "updates": {
+          "count": 714,
+          "medianThroughput": 12620.480515780988,
+          "medianP50Ms": 0.04366699999991397,
+          "medianP99Ms": 0.051124999999956344
+        }
+      }
+    },
+    {
+      "scale": 100000,
+      "workload": "ycsb-c",
+      "implementation": "native",
+      "runs": [
+        {
+          "operations": 15000,
+          "elapsedMs": 2.021500000000742,
+          "throughput": 7420232.5006156275,
+          "p50Ms": 0.00008300000081362668,
+          "p99Ms": 0.0002920000006270129,
+          "reads": {
+            "count": 15000,
+            "throughput": 7420232.5006156275,
+            "p50Ms": 0.00008300000081362668,
+            "p99Ms": 0.0002920000006270129
+          },
+          "updates": {
+            "count": 0,
+            "throughput": 0,
+            "p50Ms": 0,
+            "p99Ms": 0
+          }
+        },
+        {
+          "operations": 15000,
+          "elapsedMs": 1.766750000000684,
+          "throughput": 8490165.558225099,
+          "p50Ms": 0.00008299999899463728,
+          "p99Ms": 0.0002500000009604264,
+          "reads": {
+            "count": 15000,
+            "throughput": 8490165.558225099,
+            "p50Ms": 0.00008299999899463728,
+            "p99Ms": 0.0002500000009604264
+          },
+          "updates": {
+            "count": 0,
+            "throughput": 0,
+            "p50Ms": 0,
+            "p99Ms": 0
+          }
+        },
+        {
+          "operations": 15000,
+          "elapsedMs": 1.2696670000004815,
+          "throughput": 11814121.340472983,
+          "p50Ms": 0.00004199999966658652,
+          "p99Ms": 0.000249999999141437,
+          "reads": {
+            "count": 15000,
+            "throughput": 11814121.340472983,
+            "p50Ms": 0.00004199999966658652,
+            "p99Ms": 0.000249999999141437
+          },
+          "updates": {
+            "count": 0,
+            "throughput": 0,
+            "p50Ms": 0,
+            "p99Ms": 0
+          }
+        }
+      ],
+      "aggregate": {
+        "medianThroughput": 8490165.558225099,
+        "medianP50Ms": 0.00008299999899463728,
+        "medianP99Ms": 0.0002500000009604264,
+        "reads": {
+          "count": 15000,
+          "medianThroughput": 8490165.558225099,
+          "medianP50Ms": 0.00008299999899463728,
+          "medianP99Ms": 0.0002500000009604264
+        },
+        "updates": {
+          "count": 0,
+          "medianThroughput": 0,
+          "medianP50Ms": 0,
+          "medianP99Ms": 0
+        }
+      }
+    },
+    {
+      "scale": 100000,
+      "workload": "ycsb-c",
+      "implementation": "koi",
+      "runs": [
+        {
+          "operations": 15000,
+          "elapsedMs": 12.0747080000001,
+          "throughput": 1242266.0655644736,
+          "p50Ms": 0.0006250000005820766,
+          "p99Ms": 0.001209000000017113,
+          "reads": {
+            "count": 15000,
+            "throughput": 1242266.0655644736,
+            "p50Ms": 0.0006250000005820766,
+            "p99Ms": 0.001209000000017113
+          },
+          "updates": {
+            "count": 0,
+            "throughput": 0,
+            "p50Ms": 0,
+            "p99Ms": 0
+          }
+        },
+        {
+          "operations": 15000,
+          "elapsedMs": 8.916167000001224,
+          "throughput": 1682337.2644318957,
+          "p50Ms": 0.0005829999990965007,
+          "p99Ms": 0.0010000000002037268,
+          "reads": {
+            "count": 15000,
+            "throughput": 1682337.2644318957,
+            "p50Ms": 0.0005829999990965007,
+            "p99Ms": 0.0010000000002037268
+          },
+          "updates": {
+            "count": 0,
+            "throughput": 0,
+            "p50Ms": 0,
+            "p99Ms": 0
+          }
+        },
+        {
+          "operations": 15000,
+          "elapsedMs": 8.690749999999753,
+          "throughput": 1725973.0172885456,
+          "p50Ms": 0.0005420000015874393,
+          "p99Ms": 0.0010000000002037268,
+          "reads": {
+            "count": 15000,
+            "throughput": 1725973.0172885456,
+            "p50Ms": 0.0005420000015874393,
+            "p99Ms": 0.0010000000002037268
+          },
+          "updates": {
+            "count": 0,
+            "throughput": 0,
+            "p50Ms": 0,
+            "p99Ms": 0
+          }
+        }
+      ],
+      "aggregate": {
+        "medianThroughput": 1682337.2644318957,
+        "medianP50Ms": 0.0005829999990965007,
+        "medianP99Ms": 0.0010000000002037268,
+        "reads": {
+          "count": 15000,
+          "medianThroughput": 1682337.2644318957,
+          "medianP50Ms": 0.0005829999990965007,
+          "medianP99Ms": 0.0010000000002037268
+        },
+        "updates": {
+          "count": 0,
+          "medianThroughput": 0,
+          "medianP50Ms": 0,
+          "medianP99Ms": 0
+        }
       }
     },
     {
@@ -623,30 +1439,78 @@
       "runs": [
         {
           "operations": 15000,
-          "elapsedMs": 33.30050000000119,
-          "throughput": 450443.6870317102,
-          "p50Ms": 0.0007919999989098869,
-          "p99Ms": 0.0012909999986732146
-        },
-        {
-          "operations": 15000,
-          "elapsedMs": 26.251000000000204,
-          "throughput": 571406.8035503365,
+          "elapsedMs": 26.155625000001237,
+          "throughput": 573490.4059833895,
           "p50Ms": 0.0006670000002486631,
-          "p99Ms": 0.0011249999988649506
+          "p99Ms": 0.0012919999990117503,
+          "reads": {
+            "count": 15000,
+            "throughput": 573490.4059833895,
+            "p50Ms": 0.0006670000002486631,
+            "p99Ms": 0.0012919999990117503
+          },
+          "updates": {
+            "count": 0,
+            "throughput": 0,
+            "p50Ms": 0,
+            "p99Ms": 0
+          }
         },
         {
           "operations": 15000,
-          "elapsedMs": 29.82116599999972,
-          "throughput": 502998.4407719048,
-          "p50Ms": 0.0007499999992433004,
-          "p99Ms": 0.0012499999993451638
+          "elapsedMs": 26.351208000000042,
+          "throughput": 569233.8658629986,
+          "p50Ms": 0.0007079999995767139,
+          "p99Ms": 0.0010419999998703133,
+          "reads": {
+            "count": 15000,
+            "throughput": 569233.8658629986,
+            "p50Ms": 0.0007079999995767139,
+            "p99Ms": 0.0010419999998703133
+          },
+          "updates": {
+            "count": 0,
+            "throughput": 0,
+            "p50Ms": 0,
+            "p99Ms": 0
+          }
+        },
+        {
+          "operations": 15000,
+          "elapsedMs": 25.87579100000039,
+          "throughput": 579692.4237021304,
+          "p50Ms": 0.0006670000002486631,
+          "p99Ms": 0.0012499999993451638,
+          "reads": {
+            "count": 15000,
+            "throughput": 579692.4237021304,
+            "p50Ms": 0.0006670000002486631,
+            "p99Ms": 0.0012499999993451638
+          },
+          "updates": {
+            "count": 0,
+            "throughput": 0,
+            "p50Ms": 0,
+            "p99Ms": 0
+          }
         }
       ],
       "aggregate": {
-        "medianThroughput": 502998.4407719048,
-        "medianP50Ms": 0.0007499999992433004,
-        "medianP99Ms": 0.0012499999993451638
+        "medianThroughput": 573490.4059833895,
+        "medianP50Ms": 0.0006670000002486631,
+        "medianP99Ms": 0.0012499999993451638,
+        "reads": {
+          "count": 15000,
+          "medianThroughput": 573490.4059833895,
+          "medianP50Ms": 0.0006670000002486631,
+          "medianP99Ms": 0.0012499999993451638
+        },
+        "updates": {
+          "count": 0,
+          "medianThroughput": 0,
+          "medianP50Ms": 0,
+          "medianP99Ms": 0
+        }
       }
     }
   ],
@@ -655,61 +1519,61 @@
       "scale": 10000,
       "implementation": "native",
       "samples": 20,
-      "meanMs": 0.0004292500000360633,
-      "p50Ms": 0.00016699999991942605,
-      "p99Ms": 0.005375000000185537,
-      "minMs": 0.00012500000002546585,
-      "maxMs": 0.005375000000185537
+      "meanMs": 0.0005955000000199106,
+      "p50Ms": 0.00016600000003563764,
+      "p99Ms": 0.008500000000140062,
+      "minMs": 0.00016599999980826396,
+      "maxMs": 0.008500000000140062
     },
     {
       "scale": 10000,
       "implementation": "koi",
       "samples": 20,
-      "meanMs": 0.001422999999977037,
-      "p50Ms": 0.0007920000000467553,
-      "p99Ms": 0.011209000000008018,
-      "minMs": 0.0007499999999254214,
-      "maxMs": 0.011209000000008018
+      "meanMs": 0.001347800000019106,
+      "p50Ms": 0.0008330000000569271,
+      "p99Ms": 0.009958000000096945,
+      "minMs": 0.0007080000000314612,
+      "maxMs": 0.009958000000096945
     },
     {
       "scale": 10000,
       "implementation": "lokijs",
       "samples": 20,
-      "meanMs": 0.012677149999990433,
-      "p50Ms": 0.007249999999885404,
-      "p99Ms": 0.0825839999999971,
-      "minMs": 0.006415999999944688,
-      "maxMs": 0.0825839999999971
+      "meanMs": 0.01200410000002421,
+      "p50Ms": 0.007333000000016909,
+      "p99Ms": 0.07641699999999219,
+      "minMs": 0.006374999999934516,
+      "maxMs": 0.07641699999999219
     },
     {
       "scale": 100000,
       "implementation": "native",
       "samples": 20,
-      "meanMs": 0.0003855000001749431,
+      "meanMs": 0.00043945000015810365,
       "p50Ms": 0.00008300000081362668,
-      "p99Ms": 0.006083000000216998,
-      "minMs": 0.00004199999966658652,
-      "maxMs": 0.006083000000216998
+      "p99Ms": 0.007166999999753898,
+      "minMs": 0.00004099999932805076,
+      "maxMs": 0.007166999999753898
     },
     {
       "scale": 100000,
       "implementation": "koi",
       "samples": 20,
-      "meanMs": 0.001374949999990349,
+      "meanMs": 0.0015437000000019907,
       "p50Ms": 0.0007500000010622898,
-      "p99Ms": 0.01224999999976717,
-      "minMs": 0.0007499999992433004,
-      "maxMs": 0.01224999999976717
+      "p99Ms": 0.015750000000480213,
+      "minMs": 0.0007079999995767139,
+      "maxMs": 0.015750000000480213
     },
     {
       "scale": 100000,
       "implementation": "lokijs",
       "samples": 20,
-      "meanMs": 0.012147850000292237,
-      "p50Ms": 0.006375000000844011,
-      "p99Ms": 0.08649999999943248,
-      "minMs": 0.0059999999994033715,
-      "maxMs": 0.08649999999943248
+      "meanMs": 0.012716749999981403,
+      "p50Ms": 0.006500000001324224,
+      "p99Ms": 0.09275000000161526,
+      "minMs": 0.005917000000408734,
+      "maxMs": 0.09275000000161526
     }
   ],
   "bulkLoad": [
@@ -719,28 +1583,28 @@
       "runs": [
         {
           "rows": 10000,
-          "elapsedMs": 0.9340839999999844,
-          "throughput": 10705675.292586286,
-          "p50Ms": 0.000041999999893960194,
-          "p99Ms": 0.00012499999979809218
-        },
-        {
-          "rows": 10000,
-          "elapsedMs": 0.8765000000000782,
-          "throughput": 11409013.120364072,
+          "elapsedMs": 0.8251660000000811,
+          "throughput": 12118773.67705288,
           "p50Ms": 0.000041999999893960194,
           "p99Ms": 0.00008400000001529406
         },
         {
           "rows": 10000,
-          "elapsedMs": 0.6240000000000236,
-          "throughput": 16025641.025640419,
+          "elapsedMs": 0.8201660000001993,
+          "throughput": 12192653.682300374,
+          "p50Ms": 0.000041999999893960194,
+          "p99Ms": 0.00008400000001529406
+        },
+        {
+          "rows": 10000,
+          "elapsedMs": 0.5938749999997981,
+          "throughput": 16838560.30309981,
           "p50Ms": 0.00004100000001017179,
-          "p99Ms": 0.00008300000013150566
+          "p99Ms": 0.00004200000012133387
         }
       ],
       "aggregate": {
-        "medianThroughput": 11409013.120364072,
+        "medianThroughput": 12192653.682300374,
         "medianP50Ms": 0.000041999999893960194,
         "medianP99Ms": 0.00008400000001529406
       }
@@ -751,30 +1615,30 @@
       "runs": [
         {
           "rows": 10000,
-          "elapsedMs": 3.5286250000001473,
-          "throughput": 2833965.071380377,
-          "p50Ms": 0.0002919999999448919,
-          "p99Ms": 0.0004590000000916916
-        },
-        {
-          "rows": 10000,
-          "elapsedMs": 3.571416999999883,
-          "throughput": 2800009.072029485,
+          "elapsedMs": 3.5045410000000174,
+          "throughput": 2853440.721623731,
           "p50Ms": 0.00029200000017226557,
-          "p99Ms": 0.0004590000000916916
+          "p99Ms": 0.0004170000001977314
         },
         {
           "rows": 10000,
-          "elapsedMs": 3.503750000000082,
-          "throughput": 2854084.909025977,
-          "p50Ms": 0.0002919999999448919,
-          "p99Ms": 0.0004999999998744897
+          "elapsedMs": 3.799833999999919,
+          "throughput": 2631693.910839319,
+          "p50Ms": 0.0003329999999550637,
+          "p99Ms": 0.00045799999998052954
+        },
+        {
+          "rows": 10000,
+          "elapsedMs": 3.4571670000000267,
+          "throughput": 2892541.7834891756,
+          "p50Ms": 0.00029200000017226557,
+          "p99Ms": 0.0004170000001977314
         }
       ],
       "aggregate": {
-        "medianThroughput": 2833965.071380377,
-        "medianP50Ms": 0.0002919999999448919,
-        "medianP99Ms": 0.0004590000000916916
+        "medianThroughput": 2853440.721623731,
+        "medianP50Ms": 0.00029200000017226557,
+        "medianP99Ms": 0.0004170000001977314
       }
     },
     {
@@ -783,30 +1647,30 @@
       "runs": [
         {
           "rows": 10000,
-          "elapsedMs": 17.66537500000004,
-          "throughput": 566079.1237095152,
+          "elapsedMs": 18.469749999999976,
+          "throughput": 541425.84496271,
+          "p50Ms": 0.0017079999997804407,
+          "p99Ms": 0.002124999999978172
+        },
+        {
+          "rows": 10000,
+          "elapsedMs": 18.668124999999918,
+          "throughput": 535672.4363052017,
           "p50Ms": 0.0016669999999976426,
           "p99Ms": 0.002250000000003638
         },
         {
           "rows": 10000,
-          "elapsedMs": 18.471917000000076,
-          "throughput": 541362.3285552852,
+          "elapsedMs": 17.224334,
+          "throughput": 580573.9716844786,
           "p50Ms": 0.0016669999999976426,
-          "p99Ms": 0.002291999999897598
-        },
-        {
-          "rows": 10000,
-          "elapsedMs": 18.367540999999846,
-          "throughput": 544438.6921472006,
-          "p50Ms": 0.0016669999999976426,
-          "p99Ms": 0.0022910000000138098
+          "p99Ms": 0.002167000000099506
         }
       ],
       "aggregate": {
-        "medianThroughput": 544438.6921472006,
+        "medianThroughput": 541425.84496271,
         "medianP50Ms": 0.0016669999999976426,
-        "medianP99Ms": 0.0022910000000138098
+        "medianP99Ms": 0.002167000000099506
       }
     },
     {
@@ -815,30 +1679,30 @@
       "runs": [
         {
           "rows": 100000,
-          "elapsedMs": 7.948166999998648,
-          "throughput": 12581517.22277816,
+          "elapsedMs": 6.59349999999904,
+          "throughput": 15166451.808601588,
           "p50Ms": 0.00004199999966658652,
-          "p99Ms": 0.00016700000014679972
+          "p99Ms": 0.0001249999986612238
         },
         {
           "rows": 100000,
-          "elapsedMs": 6.218417000000045,
-          "throughput": 16081263.125325833,
+          "elapsedMs": 5.6134579999998095,
+          "throughput": 17814331.201908592,
           "p50Ms": 0.000041000001147040166,
           "p99Ms": 0.0001250000004802132
         },
         {
           "rows": 100000,
-          "elapsedMs": 6.4302499999994325,
-          "throughput": 15551494.88744743,
+          "elapsedMs": 6.183582999999999,
+          "throughput": 16171853.76180768,
           "p50Ms": 0.000041000001147040166,
-          "p99Ms": 0.00016700000014679972
+          "p99Ms": 0.0001250000004802132
         }
       ],
       "aggregate": {
-        "medianThroughput": 15551494.88744743,
+        "medianThroughput": 16171853.76180768,
         "medianP50Ms": 0.000041000001147040166,
-        "medianP99Ms": 0.00016700000014679972
+        "medianP99Ms": 0.0001250000004802132
       }
     },
     {
@@ -847,28 +1711,28 @@
       "runs": [
         {
           "rows": 100000,
-          "elapsedMs": 47.501540999999634,
-          "throughput": 2105194.860941475,
+          "elapsedMs": 44.96354199999951,
+          "throughput": 2224024.0771067613,
           "p50Ms": 0.0003329999999550637,
-          "p99Ms": 0.0006250000005820766
+          "p99Ms": 0.0006249999987630872
         },
         {
           "rows": 100000,
-          "elapsedMs": 43.36187500000051,
-          "throughput": 2306173.337753472,
+          "elapsedMs": 45.24729099999968,
+          "throughput": 2210077.062956116,
           "p50Ms": 0.0002920000006270129,
           "p99Ms": 0.0005839999994350364
         },
         {
           "rows": 100000,
-          "elapsedMs": 43.25370800000019,
-          "throughput": 2311940.516174927,
+          "elapsedMs": 43.10699999999997,
+          "throughput": 2319808.847750947,
           "p50Ms": 0.0002920000006270129,
           "p99Ms": 0.0005830000009154901
         }
       ],
       "aggregate": {
-        "medianThroughput": 2306173.337753472,
+        "medianThroughput": 2224024.0771067613,
         "medianP50Ms": 0.0002920000006270129,
         "medianP99Ms": 0.0005839999994350364
       }
@@ -879,30 +1743,30 @@
       "runs": [
         {
           "rows": 100000,
-          "elapsedMs": 232.4293749999997,
-          "throughput": 430238.21752306534,
-          "p50Ms": 0.002125000000887667,
-          "p99Ms": 0.003208000000086031
+          "elapsedMs": 212.56904100000065,
+          "throughput": 470435.39138890733,
+          "p50Ms": 0.001958000000740867,
+          "p99Ms": 0.0027090000003227033
         },
         {
           "rows": 100000,
-          "elapsedMs": 213.08908300000076,
-          "throughput": 469287.29802642984,
-          "p50Ms": 0.0019589999992604135,
-          "p99Ms": 0.00279200000113633
+          "elapsedMs": 225.16529199999968,
+          "throughput": 444118.18141137017,
+          "p50Ms": 0.001958000000740867,
+          "p99Ms": 0.0026250000009895302
         },
         {
           "rows": 100000,
-          "elapsedMs": 235.37645800000064,
-          "throughput": 424851.32476587663,
-          "p50Ms": 0.0020419999982550507,
-          "p99Ms": 0.0028750000001309672
+          "elapsedMs": 207.85770799999955,
+          "throughput": 481098.3482989248,
+          "p50Ms": 0.0019579999989218777,
+          "p99Ms": 0.0025420000001759036
         }
       ],
       "aggregate": {
-        "medianThroughput": 430238.21752306534,
-        "medianP50Ms": 0.0020419999982550507,
-        "medianP99Ms": 0.0028750000001309672
+        "medianThroughput": 470435.39138890733,
+        "medianP50Ms": 0.001958000000740867,
+        "medianP99Ms": 0.0026250000009895302
       }
     }
   ],
@@ -915,28 +1779,28 @@
       "runs": [
         {
           "operations": 2500,
-          "elapsedMs": 0.18566600000008293,
-          "throughput": 13465039.371769108,
-          "p50Ms": 0.000041999999893960194,
-          "p99Ms": 0.00012500000002546585
-        },
-        {
-          "operations": 2500,
-          "elapsedMs": 0.18337499999984175,
-          "throughput": 13633265.167019263,
+          "elapsedMs": 0.19554200000015953,
+          "throughput": 12784977.140450442,
           "p50Ms": 0.000041999999893960194,
           "p99Ms": 0.00008400000001529406
         },
         {
           "operations": 2500,
-          "elapsedMs": 0.172458000000006,
-          "throughput": 14496283.152999066,
+          "elapsedMs": 0.18250000000011823,
+          "throughput": 13698630.136977427,
+          "p50Ms": 0.000041999999893960194,
+          "p99Ms": 0.00008400000001529406
+        },
+        {
+          "operations": 2500,
+          "elapsedMs": 0.18083400000000438,
+          "throughput": 13824833.825497082,
           "p50Ms": 0.000041999999893960194,
           "p99Ms": 0.00008400000001529406
         }
       ],
       "aggregate": {
-        "medianThroughput": 13633265.167019263,
+        "medianThroughput": 13698630.136977427,
         "medianP50Ms": 0.000041999999893960194,
         "medianP99Ms": 0.00008400000001529406
       }
@@ -949,30 +1813,30 @@
       "runs": [
         {
           "operations": 2500,
-          "elapsedMs": 0.9225000000001273,
-          "throughput": 2710027.1002706285,
-          "p50Ms": 0.0003329999999550637,
-          "p99Ms": 0.0005839999998897838
+          "elapsedMs": 0.9735000000000582,
+          "throughput": 2568053.415510889,
+          "p50Ms": 0.00033300000018243736,
+          "p99Ms": 0.0006659999999101274
         },
         {
           "operations": 2500,
-          "elapsedMs": 0.9302920000000086,
-          "throughput": 2687328.279722901,
+          "elapsedMs": 0.8787079999999605,
+          "throughput": 2845086.1947314837,
           "p50Ms": 0.0003329999999550637,
-          "p99Ms": 0.0005419999999958236
+          "p99Ms": 0.00045799999998052954
         },
         {
           "operations": 2500,
-          "elapsedMs": 1.2483749999998963,
-          "throughput": 2002603.384399886,
-          "p50Ms": 0.00033400000006622577,
-          "p99Ms": 0.0010839999999916472
+          "elapsedMs": 5.194291999999905,
+          "throughput": 481297.54738471494,
+          "p50Ms": 0.00033300000018243736,
+          "p99Ms": 0.0007500000001527951
         }
       ],
       "aggregate": {
-        "medianThroughput": 2687328.279722901,
-        "medianP50Ms": 0.0003329999999550637,
-        "medianP99Ms": 0.0005839999998897838
+        "medianThroughput": 2568053.415510889,
+        "medianP50Ms": 0.00033300000018243736,
+        "medianP99Ms": 0.0006659999999101274
       }
     },
     {
@@ -983,30 +1847,30 @@
       "runs": [
         {
           "operations": 2500,
-          "elapsedMs": 5.223250000000007,
-          "throughput": 478629.20595414663,
-          "p50Ms": 0.002040999999962878,
-          "p99Ms": 0.0027499999998781277
+          "elapsedMs": 4.737333999999919,
+          "throughput": 527722.9766784532,
+          "p50Ms": 0.0018330000000332802,
+          "p99Ms": 0.00237499999980173
         },
         {
           "operations": 2500,
-          "elapsedMs": 5.449291000000358,
-          "throughput": 458775.2792060171,
-          "p50Ms": 0.002124999999978172,
-          "p99Ms": 0.0029169999997975538
+          "elapsedMs": 4.805249999999887,
+          "throughput": 520264.2942614971,
+          "p50Ms": 0.0018749999999272404,
+          "p99Ms": 0.002375000000029104
         },
         {
           "operations": 2500,
-          "elapsedMs": 5.134542000000238,
-          "throughput": 486898.34458455775,
-          "p50Ms": 0.0019580000002861198,
-          "p99Ms": 0.0028330000000096334
+          "elapsedMs": 4.781957999999577,
+          "throughput": 522798.4018262438,
+          "p50Ms": 0.0018329999998059066,
+          "p99Ms": 0.002415999999811902
         }
       ],
       "aggregate": {
-        "medianThroughput": 478629.20595414663,
-        "medianP50Ms": 0.002040999999962878,
-        "medianP99Ms": 0.0028330000000096334
+        "medianThroughput": 522798.4018262438,
+        "medianP50Ms": 0.0018330000000332802,
+        "medianP99Ms": 0.002375000000029104
       }
     },
     {
@@ -1017,30 +1881,30 @@
       "runs": [
         {
           "operations": 2500,
-          "elapsedMs": 0.22299999999995634,
-          "throughput": 11210762.331840761,
-          "p50Ms": 0.00004199999966658652,
-          "p99Ms": 0.00016599999980826396
+          "elapsedMs": 0.23408399999971152,
+          "throughput": 10679926.863873998,
+          "p50Ms": 0.00004200000148557592,
+          "p99Ms": 0.00016699999832781032
         },
         {
           "operations": 2500,
-          "elapsedMs": 0.2172499999996944,
-          "throughput": 11507479.861926429,
+          "elapsedMs": 0.21466700000019046,
+          "throughput": 11645944.64914394,
           "p50Ms": 0.00004199999966658652,
           "p99Ms": 0.0001250000004802132
         },
         {
           "operations": 2500,
-          "elapsedMs": 0.2541250000012951,
-          "throughput": 9837678.307869194,
-          "p50Ms": 0.00004200000148557592,
-          "p99Ms": 0.00020799999947485048
+          "elapsedMs": 0.22808400000030815,
+          "throughput": 10960874.063926546,
+          "p50Ms": 0.00004199999966658652,
+          "p99Ms": 0.0001250000004802132
         }
       ],
       "aggregate": {
-        "medianThroughput": 11210762.331840761,
+        "medianThroughput": 10960874.063926546,
         "medianP50Ms": 0.00004199999966658652,
-        "medianP99Ms": 0.00016599999980826396
+        "medianP99Ms": 0.0001250000004802132
       }
     },
     {
@@ -1051,30 +1915,30 @@
       "runs": [
         {
           "operations": 2500,
-          "elapsedMs": 1.0773750000007567,
-          "throughput": 2320454.809140962,
-          "p50Ms": 0.0003749999996216502,
-          "p99Ms": 0.0006670000002486631
-        },
-        {
-          "operations": 2500,
-          "elapsedMs": 0.9745829999992566,
-          "throughput": 2565199.6802754686,
-          "p50Ms": 0.0003329999999550637,
-          "p99Ms": 0.0006250000005820766
-        },
-        {
-          "operations": 2500,
-          "elapsedMs": 1.0217499999998836,
-          "throughput": 2446782.4810377145,
+          "elapsedMs": 1.047958999999537,
+          "throughput": 2385589.512567863,
           "p50Ms": 0.00033400000029359944,
           "p99Ms": 0.0006250000005820766
+        },
+        {
+          "operations": 2500,
+          "elapsedMs": 2.976249999999709,
+          "throughput": 839983.2003360754,
+          "p50Ms": 0.0003749999996216502,
+          "p99Ms": 0.0007089999999152496
+        },
+        {
+          "operations": 2500,
+          "elapsedMs": 1.0362920000006852,
+          "throughput": 2412447.4568927935,
+          "p50Ms": 0.00033400000029359944,
+          "p99Ms": 0.0006670000002486631
         }
       ],
       "aggregate": {
-        "medianThroughput": 2446782.4810377145,
+        "medianThroughput": 2385589.512567863,
         "medianP50Ms": 0.00033400000029359944,
-        "medianP99Ms": 0.0006250000005820766
+        "medianP99Ms": 0.0006670000002486631
       }
     },
     {
@@ -1085,30 +1949,30 @@
       "runs": [
         {
           "operations": 2500,
-          "elapsedMs": 5.53637499999968,
-          "throughput": 451559.0074733277,
-          "p50Ms": 0.002166999998735264,
+          "elapsedMs": 5.453000000001339,
+          "throughput": 458463.2312487413,
+          "p50Ms": 0.002125000000887667,
+          "p99Ms": 0.0027079999999841675
+        },
+        {
+          "operations": 2500,
+          "elapsedMs": 5.6947089999994205,
+          "throughput": 439003.9947607954,
+          "p50Ms": 0.0022080000017012935,
           "p99Ms": 0.002749999999650754
         },
         {
           "operations": 2500,
-          "elapsedMs": 6.118875000000116,
-          "throughput": 408571.83714325796,
-          "p50Ms": 0.002375000000029104,
-          "p99Ms": 0.002999999998792191
-        },
-        {
-          "operations": 2500,
-          "elapsedMs": 5.756499999999505,
-          "throughput": 434291.6702858013,
-          "p50Ms": 0.00225000000136788,
-          "p99Ms": 0.0028750000001309672
+          "elapsedMs": 5.904833000000508,
+          "throughput": 423381.9991183129,
+          "p50Ms": 0.0022920000010344665,
+          "p99Ms": 0.0029589999994641403
         }
       ],
       "aggregate": {
-        "medianThroughput": 434291.6702858013,
-        "medianP50Ms": 0.00225000000136788,
-        "medianP99Ms": 0.0028750000001309672
+        "medianThroughput": 439003.9947607954,
+        "medianP50Ms": 0.0022080000017012935,
+        "medianP99Ms": 0.002749999999650754
       }
     }
   ],
@@ -1120,30 +1984,30 @@
       "runs": [
         {
           "rounds": 5,
-          "elapsedMs": 9.715375999999651,
-          "p50RoundMs": 1.8867089999998825,
-          "p99RoundMs": 2.0860419999999067,
+          "elapsedMs": 6.284708000000592,
+          "p50RoundMs": 1.062750000000051,
+          "p99RoundMs": 2.2474170000000413,
           "validated": true
         },
         {
           "rounds": 5,
-          "elapsedMs": 9.677168000000165,
-          "p50RoundMs": 1.9417090000001735,
-          "p99RoundMs": 2.0357920000001286,
+          "elapsedMs": 4.722417999999379,
+          "p50RoundMs": 0.9385419999998703,
+          "p99RoundMs": 0.9850839999999152,
           "validated": true
         },
         {
           "rounds": 5,
-          "elapsedMs": 10.635334000000057,
-          "p50RoundMs": 1.887749999999869,
-          "p99RoundMs": 3.0934579999998277,
+          "elapsedMs": 4.573167000000012,
+          "p50RoundMs": 0.9122499999998581,
+          "p99RoundMs": 0.9255419999999503,
           "validated": true
         }
       ],
       "aggregate": {
-        "medianElapsedMs": 9.715375999999651,
-        "medianP50RoundMs": 1.887749999999869,
-        "medianP99RoundMs": 2.0860419999999067
+        "medianElapsedMs": 4.722417999999379,
+        "medianP50RoundMs": 0.9385419999998703,
+        "medianP99RoundMs": 0.9850839999999152
       }
     },
     {
@@ -1153,30 +2017,30 @@
       "runs": [
         {
           "rounds": 5,
-          "elapsedMs": 21.209249999999884,
-          "p50RoundMs": 4.067500000000109,
-          "p99RoundMs": 4.967666000000008,
+          "elapsedMs": 10.327749999999469,
+          "p50RoundMs": 2.0083749999998872,
+          "p99RoundMs": 2.3925420000000486,
           "validated": true
         },
         {
           "rounds": 5,
-          "elapsedMs": 19.97033400000055,
-          "p50RoundMs": 3.9768340000000535,
-          "p99RoundMs": 4.061750000000302,
+          "elapsedMs": 10.115084000000024,
+          "p50RoundMs": 2.013459000000239,
+          "p99RoundMs": 2.08587499999976,
           "validated": true
         },
         {
           "rounds": 5,
-          "elapsedMs": 20.525916000000052,
-          "p50RoundMs": 3.8893750000002,
-          "p99RoundMs": 5.022665999999845,
+          "elapsedMs": 9.827582999999777,
+          "p50RoundMs": 1.9572499999999309,
+          "p99RoundMs": 2.0052919999998267,
           "validated": true
         }
       ],
       "aggregate": {
-        "medianElapsedMs": 20.525916000000052,
-        "medianP50RoundMs": 3.9768340000000535,
-        "medianP99RoundMs": 4.967666000000008
+        "medianElapsedMs": 10.115084000000024,
+        "medianP50RoundMs": 2.0083749999998872,
+        "medianP99RoundMs": 2.08587499999976
       }
     },
     {
@@ -1186,30 +2050,30 @@
       "runs": [
         {
           "rounds": 5,
-          "elapsedMs": 46.700582000000395,
-          "p50RoundMs": 8.592040999999881,
-          "p99RoundMs": 12.264708000000155,
+          "elapsedMs": 22.107959000000392,
+          "p50RoundMs": 4.120959000000312,
+          "p99RoundMs": 5.772082999999839,
           "validated": true
         },
         {
           "rounds": 5,
-          "elapsedMs": 44.24649999999974,
-          "p50RoundMs": 8.63537499999984,
-          "p99RoundMs": 10.132458999999926,
+          "elapsedMs": 22.79870800000026,
+          "p50RoundMs": 4.493832999999995,
+          "p99RoundMs": 5.3762499999998,
           "validated": true
         },
         {
           "rounds": 5,
-          "elapsedMs": 48.17133299999978,
-          "p50RoundMs": 8.856707999999799,
-          "p99RoundMs": 12.147249999999985,
+          "elapsedMs": 22.44879200000014,
+          "p50RoundMs": 4.026292000000012,
+          "p99RoundMs": 6.489000000000033,
           "validated": true
         }
       ],
       "aggregate": {
-        "medianElapsedMs": 46.700582000000395,
-        "medianP50RoundMs": 8.63537499999984,
-        "medianP99RoundMs": 12.147249999999985
+        "medianElapsedMs": 22.44879200000014,
+        "medianP50RoundMs": 4.120959000000312,
+        "medianP99RoundMs": 5.772082999999839
       }
     },
     {
@@ -1219,30 +2083,30 @@
       "runs": [
         {
           "rounds": 5,
-          "elapsedMs": 136.22749999999905,
-          "p50RoundMs": 27.54320800000096,
-          "p99RoundMs": 28.114541999999346,
+          "elapsedMs": 61.512957999997525,
+          "p50RoundMs": 12.330708999999842,
+          "p99RoundMs": 12.764208000000508,
           "validated": true
         },
         {
           "rounds": 5,
-          "elapsedMs": 135.89187499999753,
-          "p50RoundMs": 26.68420800000058,
-          "p99RoundMs": 29.919583000000785,
+          "elapsedMs": 61.72858399999677,
+          "p50RoundMs": 12.166708999999173,
+          "p99RoundMs": 13.10254199999872,
           "validated": true
         },
         {
           "rounds": 5,
-          "elapsedMs": 127.68475199999375,
-          "p50RoundMs": 25.359208999998373,
-          "p99RoundMs": 26.032916999996814,
+          "elapsedMs": 62.534083999998984,
+          "p50RoundMs": 12.572000000000116,
+          "p99RoundMs": 13.11108299999978,
           "validated": true
         }
       ],
       "aggregate": {
-        "medianElapsedMs": 135.89187499999753,
-        "medianP50RoundMs": 26.68420800000058,
-        "medianP99RoundMs": 28.114541999999346
+        "medianElapsedMs": 61.72858399999677,
+        "medianP50RoundMs": 12.330708999999842,
+        "medianP99RoundMs": 13.10254199999872
       }
     },
     {
@@ -1252,30 +2116,30 @@
       "runs": [
         {
           "rounds": 5,
-          "elapsedMs": 263.7624990000004,
-          "p50RoundMs": 52.30162500000006,
-          "p99RoundMs": 54.65654100000029,
+          "elapsedMs": 135.27999900000032,
+          "p50RoundMs": 27.01416600000084,
+          "p99RoundMs": 29.794332999999824,
           "validated": true
         },
         {
           "rounds": 5,
-          "elapsedMs": 272.9413339999992,
-          "p50RoundMs": 52.90808399999878,
-          "p99RoundMs": 61.65350000000035,
+          "elapsedMs": 137.8952079999981,
+          "p50RoundMs": 27.256624999999985,
+          "p99RoundMs": 30.84558300000026,
           "validated": true
         },
         {
           "rounds": 5,
-          "elapsedMs": 284.29554199999984,
-          "p50RoundMs": 56.43000000000029,
-          "p99RoundMs": 58.84204200000022,
+          "elapsedMs": 140.73287399999754,
+          "p50RoundMs": 28.458083000001352,
+          "p99RoundMs": 30.37104199999885,
           "validated": true
         }
       ],
       "aggregate": {
-        "medianElapsedMs": 272.9413339999992,
-        "medianP50RoundMs": 52.90808399999878,
-        "medianP99RoundMs": 58.84204200000022
+        "medianElapsedMs": 137.8952079999981,
+        "medianP50RoundMs": 27.256624999999985,
+        "medianP99RoundMs": 30.37104199999885
       }
     },
     {
@@ -1285,30 +2149,30 @@
       "runs": [
         {
           "rounds": 5,
-          "elapsedMs": 497.9675000000061,
-          "p50RoundMs": 96.68670800000109,
-          "p99RoundMs": 111.24716700000135,
+          "elapsedMs": 252.7275000000045,
+          "p50RoundMs": 47.53887500000201,
+          "p99RoundMs": 63.69429200000013,
           "validated": true
         },
         {
           "rounds": 5,
-          "elapsedMs": 548.5897490000025,
-          "p50RoundMs": 109.03870800000004,
-          "p99RoundMs": 121.86783300000025,
+          "elapsedMs": 255.01862399999663,
+          "p50RoundMs": 47.606667000000016,
+          "p99RoundMs": 60.99016599999959,
           "validated": true
         },
         {
           "rounds": 5,
-          "elapsedMs": 551.4871249999997,
-          "p50RoundMs": 104.98233299999993,
-          "p99RoundMs": 132.5908750000017,
+          "elapsedMs": 249.40124999999898,
+          "p50RoundMs": 47.80500000000029,
+          "p99RoundMs": 60.98833400000149,
           "validated": true
         }
       ],
       "aggregate": {
-        "medianElapsedMs": 548.5897490000025,
-        "medianP50RoundMs": 104.98233299999993,
-        "medianP99RoundMs": 121.86783300000025
+        "medianElapsedMs": 252.7275000000045,
+        "medianP50RoundMs": 47.606667000000016,
+        "medianP99RoundMs": 60.99016599999959
       }
     }
   ],

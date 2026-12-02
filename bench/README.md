@@ -32,7 +32,9 @@ and the report; it is not a failure. Commands are run from the repository root.
 - Cold-start first write, bulk load, serial inserts after load (batches of 50
   repeated 50× per timed run to exceed browser timer resolution), and five
   order-backfill rounds (mark a top-50 order done and re-query the amount-desc
-  top 50 with the next order backfilling).
+  top 50 with the next order backfilling). Each timed backfill round includes
+  only the update and the post-update top-50 re-query; the pre-update top-50
+  fetch/validation and the post-timing assertions run outside the timer.
 - Implementations: raw `Map`/array baseline (no validation or read copies),
   KoiDB.js through its public API, and LokiJS 1.5.12 with
   `indices: ["id"]`, `clone: true`, `disableMeta: true`.
@@ -42,6 +44,10 @@ and the report; it is not a failure. Commands are run from the repository root.
   warmups.
 - Per-operation latency uses `performance.now()`; p50/p99 use nearest-rank.
   Timed point workloads exclude dataset construction.
+- Point workloads record read and update statistics separately: count,
+  wall-clock throughput (type count / run elapsed), p50, and p99. Overall
+  totals are retained, aggregates are medians across repetitions, and YCSB C
+  has zero updates, which the report renders as `—`.
 - All measured workloads run single-threaded on the main thread/event loop;
   no workers are used.
 - Node and Chromium replay the same seed, deterministic dataset, and operation
@@ -63,5 +69,6 @@ Correctness checks are not reduced.
   rerunning the report after new results replaces it.
 
 The candidate targets used in the report are 2,000,000 point reads/s,
-200,000 mixed writes/s (YCSB A is the disclosed proxy), and a 10 KiB
+200,000 updates/s measured against YCSB A's update throughput (YCSB A is a
+50/50 read/update mix, so its reads are excluded from that gap), and a 10 KiB
 (10,240-byte) gzip budget for the core, matching the spec's 10 KB target. Bundle sizes are measured with esbuild minification and gzip level 9.
