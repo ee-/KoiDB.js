@@ -13,6 +13,9 @@ npm run bench:browser
 npm run bench:report
 # or all three:
 npm run bench
+
+# Five independent rounds per runtime, release summary:
+npm run bench:release
 ```
 
 `bench:browser` uses Playwright Chromium (required) and tries WebKit. If WebKit
@@ -56,6 +59,9 @@ and the report; it is not a failure. Commands are run from the repository root.
   throughput prebuilds 8 dataset-loaded fresh stores outside the timer and
   times one loop that inserts all 2,500 serial records into each (20,000
   inserts); the latency pass is one 2,500-insert store.
+- Clock resolution is the smallest positive delta across 10,000 consecutive
+  `performance.now()` pairs and is recorded as `clockResolutionMs`; 0 means the
+  runtime quantized every observed pair to 0 ms.
 - Timer-pair overhead is calibrated before timing (warmup plus empty
   `performance.now()` pairs, median) and recorded as `timerOverheadMs` in the
   JSON metadata.
@@ -84,8 +90,22 @@ to target under ~10 minutes per runtime. Correctness checks are not reduced.
 - `bench/results/v0.1-chrome.json` — same in Chromium.
 - `bench/results/v0.1-webkit.json` — only when WebKit runs.
 - `bench/results/gaps.json` — optional-runtime measurement gaps.
+- `bench/results/release/baseline.json` and `baseline.md` — five-round release
+  aggregate, per-round raw data, spreads, retained memory, core size, and
+  browser versions. `KOIDB_RELEASE_SMOKE=1` writes `smoke.json` and `smoke.md`
+  instead and never claims a baseline. `KOIDB_RELEASE_ROUNDS` sets rounds per
+  runtime; the default browser channel is Google Chrome Stable.
 - `bench/REPORT.md` — generated only from the JSON by `bench/report.ts`;
   rerunning the report after new results replaces it.
+
+`bench/REFERENCE.md` records the pre-registered release host, commands,
+measurement definitions, and baseline status. The release runner validates that
+every round uses the canonical seed, scales, and workload/implementation matrix,
+and that browser rounds all report the same version.
+
+The differential scenario tests are separate from the benchmark suite:
+`npm run test:seeds` replays the default seeds in Node, and `KOIDB_SEEDS` can
+override the seed list for both `test:seeds` and `test:browser`.
 
 The candidate targets used in the report are 2,000,000 point reads/s,
 200,000 updates/s measured against YCSB A's update throughput (YCSB A is a

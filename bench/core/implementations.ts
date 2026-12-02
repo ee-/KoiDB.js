@@ -44,7 +44,7 @@ class NativeStore implements BenchStore {
   }
 }
 
-class KoiStore implements BenchStore {
+export class KoiStore implements BenchStore {
   readonly #collection: Collection<BenchRecord>;
 
   constructor() {
