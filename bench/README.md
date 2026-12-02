@@ -42,12 +42,19 @@ and the report; it is not a failure. Commands are run from the repository root.
   hit flags, top-50 key arrays, and sorted state digests are compared with an
   independent reference. Timed runs start from fresh instances and discard
   warmups.
-- Per-operation latency uses `performance.now()`; p50/p99 use nearest-rank.
-  Timed point workloads exclude dataset construction.
+- Throughput and latency are measured in separate passes for point,
+  bulk-load, and serial-insert workloads. Each timed repetition times the
+  full operation loop between one `performance.now()` pair for throughput,
+  then replays the same operations on a second fresh store with per-operation
+  timers for p50/p99. Throughput never includes per-operation timers, and the
+  latency pass's elapsed time is not used for throughput.
+- Timer-pair overhead is calibrated before timing (warmup plus empty
+  `performance.now()` pairs, median) and recorded as `timerOverheadMs` in the
+  JSON metadata.
 - Point workloads record read and update statistics separately: count,
-  wall-clock throughput (type count / run elapsed), p50, and p99. Overall
-  totals are retained, aggregates are medians across repetitions, and YCSB C
-  has zero updates, which the report renders as `—`.
+  wall-clock throughput, p50, and p99. Overall totals are retained,
+  aggregates are medians across repetitions, and YCSB C has zero updates,
+  which the report renders as `—`.
 - All measured workloads run single-threaded on the main thread/event loop;
   no workers are used.
 - Node and Chromium replay the same seed, deterministic dataset, and operation
@@ -61,7 +68,8 @@ Correctness checks are not reduced.
 
 ## Output
 
-- `bench/results/v0.1-node.json` — per-run aggregates and environment.
+- `bench/results/v0.1-node.json` — per-run aggregates, timer calibration,
+  and environment.
 - `bench/results/v0.1-chrome.json` — same in Chromium.
 - `bench/results/v0.1-webkit.json` — only when WebKit runs.
 - `bench/results/gaps.json` — optional-runtime measurement gaps.
