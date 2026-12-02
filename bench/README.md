@@ -47,7 +47,9 @@ and the report; it is not a failure. Commands are run from the repository root.
   full operation loop between one `performance.now()` pair for throughput,
   then replays the same operations on a second fresh store with per-operation
   timers for p50/p99. Throughput never includes per-operation timers, and the
-  latency pass's elapsed time is not used for throughput.
+  latency pass's elapsed time is not used for throughput. Serial-insert
+  throughput passes that finish below clock resolution are retried on a fresh
+  store so a measurable elapsed time is used.
 - Timer-pair overhead is calibrated before timing (warmup plus empty
   `performance.now()` pairs, median) and recorded as `timerOverheadMs` in the
   JSON metadata.
