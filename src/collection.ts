@@ -1,9 +1,9 @@
-import type { Collection, Key } from "./types.js";
+import type { Collection, Key, Scalar } from "./types.js";
 import { copyRecord, validateKey, validateRecord } from "./validate.js";
 
 export class CollectionImpl<T extends { readonly id: Key }> implements Collection<T> {
   readonly #name: string;
-  readonly #records = new Map<Key, T>();
+  readonly #records = new Map<Key, Record<string, Scalar>>();
 
   constructor(name: string) {
     this.#name = name;
@@ -18,12 +18,14 @@ export class CollectionImpl<T extends { readonly id: Key }> implements Collectio
         `Collection "${this.#name}" already has a record with key ${label}`,
       );
     }
-    this.#records.set(id, copyRecord<T>(record));
+    this.#records.set(id, copyRecord(record));
   }
 
   get(id: T["id"]): T | undefined {
     validateKey(id);
     const stored = this.#records.get(id);
-    return stored === undefined ? undefined : copyRecord<T>(stored);
+    if (stored === undefined) return undefined;
+    // Stored records were validated against the public type before write.
+    return copyRecord(stored) as T;
   }
 }
