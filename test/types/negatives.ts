@@ -70,6 +70,23 @@ const query: Query<Order> = orders
   .orderBy("amount", "desc")
   .limit(10);
 const queried: Order[] = query.exec();
+const unsubscribe: () => void = query.subscribe(
+  (rows: Order[]) => {
+    void rows;
+  },
+  (error: unknown) => {
+    void error;
+  },
+);
+unsubscribe();
+
+// @ts-expect-error listener rows must be Order[]
+query.subscribe((rows: string[]) => {
+  void rows;
+});
+
+// @ts-expect-error onError must be a function
+query.subscribe(() => undefined, "nope");
 
 // @ts-expect-error unknown condition fields are rejected
 orders.where({ missing: 1 });

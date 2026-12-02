@@ -6,6 +6,10 @@ import {
 } from "../../test/scenario/run.js";
 import { runBackfillScenario } from "../../test/scenario/backfill.js";
 import { runBatchDifferential } from "../../test/scenario/batch.js";
+import {
+  SUBSCRIPTION_SEEDS,
+  runSubscriptionDifferential,
+} from "../../test/scenario/subscriptions.js";
 
 interface WindowResult {
   ok: boolean;
@@ -237,6 +241,33 @@ check("atomic batch replay", () => {
     assert(result.aborts > 0, `seed ${seed} ran no aborted batches`);
     assert(result.crossCollectionBatches > 0, `seed ${seed} ran no cross-collection batches`);
     assert(result.noopBatches > 0, `seed ${seed} ran no no-op batches`);
+  }
+});
+
+check("query subscriptions deliver ordered changes", () => {
+  const rows = createDb().createCollection<Row>("rows");
+  rows.insert({ id: "a", status: "open", amount: 1 });
+  const seen: string[] = [];
+  const unsubscribe = rows
+    .where({ status: "open" })
+    .orderBy("amount", "asc")
+    .subscribe((delivered) => {
+      seen.push(delivered.map((row) => String(row.id)).join(","));
+    });
+  rows.insert({ id: "b", status: "open", amount: 0 });
+  unsubscribe();
+  unsubscribe();
+  rows.insert({ id: "c", status: "open", amount: 2 });
+  deepEqual(seen, ["a", "b,a"], "subscription delivery failed");
+});
+
+check("query subscription replay", () => {
+  for (const seed of SUBSCRIPTION_SEEDS) {
+    const result = runSubscriptionDifferential(seed);
+    assert(result.steps === 160, `seed ${seed} ran ${result.steps} steps`);
+    assert(result.notifications > 0, `seed ${seed} ran no notifications`);
+    assert(result.aborts > 0, `seed ${seed} ran no aborted steps`);
+    assert(result.noops > 0, `seed ${seed} ran no no-op steps`);
   }
 });
 
