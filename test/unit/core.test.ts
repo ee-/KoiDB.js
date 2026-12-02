@@ -1,0 +1,194 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createDb, type Key, type Scalar } from "../../src/index.js";
+
+type Row = { readonly id: Key; [field: string]: Scalar };
+
+test("rejects invalid collection names and duplicate collections", () => {
+  const db = createDb();
+  db.createCollection("orders");
+
+  assert.throws(() => db.createCollection(""), /non-empty/);
+  assert.throws(() => db.createCollection(42 as unknown as string), /non-empty/);
+  assert.throws(() => db.createCollection("orders"), /already exists/);
+
+  const other = createDb();
+  assert.doesNotThrow(() => other.createCollection("orders"));
+});
+
+test("isolates databases and collections", () => {
+  const dbA = createDb();
+  const dbB = createDb();
+  const orders = dbA.createCollection<Row>("orders");
+  const returns = dbA.createCollection<Row>("returns");
+  const foreign = dbB.createCollection<Row>("orders");
+
+  orders.insert({ id: "shared", status: "a" });
+  returns.insert({ id: "shared", status: "b" });
+
+  assert.equal(orders.get("shared")?.status, "a");
+  assert.equal(returns.get("shared")?.status, "b");
+  assert.equal(foreign.get("shared"), undefined);
+});
+
+test("inserts and reads by string or numeric key", () => {
+  const rows = createDb().createCollection<Row>("rows");
+  rows.insert({ id: "1", kind: "string" });
+  rows.insert({ id: 1, kind: "number" });
+  rows.insert({ id: 0, kind: "zero" });
+  rows.insert({ id: Number.MAX_SAFE_INTEGER, kind: "max" });
+
+  assert.equal(rows.get("1")?.kind, "string");
+  assert.equal(rows.get(1)?.kind, "number");
+  assert.equal(rows.get(0)?.kind, "zero");
+  assert.equal(rows.get(Number.MAX_SAFE_INTEGER)?.kind, "max");
+  assert.equal(rows.get("missing"), undefined);
+});
+
+test("rejects duplicate keys without replacing the stored record", () => {
+  const rows = createDb().createCollection<Row>("rows");
+  rows.insert({ id: "dup", status: "first" });
+
+  assert.throws(() => rows.insert({ id: "dup", status: "second" }), /already has a record/);
+  assert.deepEqual(rows.get("dup"), { id: "dup", status: "first" });
+});
+
+test("rejects invalid read keys", () => {
+  const rows = createDb().createCollection<Row>("rows");
+  const invalidKeys: unknown[] = [
+    "",
+    -1.5,
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+    Number.MAX_SAFE_INTEGER + 1,
+    true,
+    false,
+    null,
+    undefined,
+    {},
+    [],
+    Symbol("key"),
+    1n,
+  ];
+
+  for (const key of invalidKeys) {
+    assert.throws(() => rows.get(key as Key), /Key must be/, String(key));
+  }
+});
+
+test("rejects invalid records", () => {
+  class RowClass {
+    readonly id = "class";
+    readonly status = "open";
+  }
+  const accessor = { status: "open" };
+  Object.defineProperty(accessor, "id", { enumerable: true, get: () => "accessor" });
+  const nonEnumerable = { id: "hidden" };
+  Object.defineProperty(nonEnumerable, "secret", { value: 1, enumerable: false });
+  const inherited = Object.create({ status: "inherited" }) as Record<string, unknown>;
+  inherited.id = "inherited";
+
+  const invalidRecords: Array<[string, unknown]> = [
+    ["null", null],
+    ["undefined", undefined],
+    ["array", ["array"]],
+    ["class instance", new RowClass()],
+    ["date", new Date()],
+    ["inherited prototype", inherited],
+    ["nested object", { id: "nested", meta: { source: "web" } }],
+    ["nested array", { id: "tags", tags: ["a"] }],
+    ["undefined value", { id: "undefined", value: undefined }],
+    ["function value", { id: "function", value: () => 1 }],
+    ["symbol value", { id: "symbol", value: Symbol("value") }],
+    ["bigint value", { id: "bigint", value: 1n }],
+    ["NaN value", { id: "nan", value: Number.NaN }],
+    ["infinite value", { id: "infinite", value: Number.POSITIVE_INFINITY }],
+    ["accessor", accessor],
+    ["non-enumerable", nonEnumerable],
+    ["symbol key", { id: "symbol-key", [Symbol("extra")]: 1 }],
+    ["missing id", { status: "open" }],
+    ["empty string id", { id: "" }],
+    ["fractional id", { id: 1.5 }],
+    ["unsafe integer id", { id: Number.MAX_SAFE_INTEGER + 1 }],
+    ["NaN id", { id: Number.NaN }],
+    ["boolean id", { id: true }],
+    ["null id", { id: null }],
+    ["object id", { id: {} }],
+  ];
+
+  const db = createDb();
+  const rows = db.createCollection<Row>("rows");
+  rows.insert({ id: "kept", status: "intact" });
+
+  for (const [label, record] of invalidRecords) {
+    assert.throws(() => rows.insert(record as Row), Error, label);
+  }
+
+  assert.deepEqual(rows.get("kept"), { id: "kept", status: "intact" });
+  assert.equal(rows.get("nested"), undefined);
+  assert.equal(rows.get("accessor"), undefined);
+
+  assert.throws(
+    () => rows.insert({ id: "kept", nested: { value: 1 } } as unknown as Row),
+    /plain object|must be a string|must be an/,
+  );
+  assert.deepEqual(rows.get("kept"), { id: "kept", status: "intact" });
+});
+
+test("accepts null-prototype records and scalar values", () => {
+  const rows = createDb().createCollection<Row>("rows");
+  const bare = Object.create(null) as Record<string, Scalar>;
+  bare.id = "bare";
+  bare.text = "text";
+  bare.count = 1;
+  bare.flag = true;
+  bare.empty = null;
+
+  rows.insert(bare as Row);
+
+  assert.deepEqual(rows.get("bare"), {
+    id: "bare",
+    text: "text",
+    count: 1,
+    flag: true,
+    empty: null,
+  });
+});
+
+test("copies insert input and get output", () => {
+  const rows = createDb().createCollection<Row>("rows");
+  const input = { id: "copy", status: "open" };
+  rows.insert(input);
+
+  input.status = "closed";
+  const mutated: Record<string, unknown> = input;
+  mutated.extra = "leaked";
+  assert.deepEqual(rows.get("copy"), { id: "copy", status: "open" });
+
+  const first = rows.get("copy")!;
+  first.status = "changed";
+  first.extra = "leaked";
+  const second = rows.get("copy")!;
+  assert.deepEqual(second, { id: "copy", status: "open" });
+  assert.notEqual(first, second);
+});
+
+test("insert is visible only after a successful write", () => {
+  const rows = createDb().createCollection<Row>("rows");
+  assert.equal(rows.get("later"), undefined);
+
+  rows.insert({ id: "later", status: "stored" });
+  assert.deepEqual(rows.get("later"), { id: "later", status: "stored" });
+});
+
+test("keeps an own __proto__ field as data", () => {
+  const rows = createDb().createCollection<Row>("rows");
+  const parsed = JSON.parse('{"id":"proto","__proto__":"data"}') as Row;
+  rows.insert(parsed);
+
+  const stored = rows.get("proto")!;
+  assert.equal(Object.getPrototypeOf(stored), Object.prototype);
+  assert.equal(Object.getOwnPropertyDescriptor(stored, "__proto__")?.value, "data");
+  assert.equal(({} as Record<string, unknown>).data, undefined);
+});
