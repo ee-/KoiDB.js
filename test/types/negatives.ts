@@ -1,4 +1,4 @@
-import { createDb, type Key, type Query } from "../../src/index.js";
+import { createDb, type Key, type Query, type Transaction } from "../../src/index.js";
 
 interface Order {
   readonly id: string;
@@ -115,6 +115,24 @@ interface OptionalScalarRow {
   count?: number;
   note?: string | null;
 }
+
+const version: number = db.version;
+const runBatch = (tx: Transaction): number =>
+  tx.collection<Order>("orders").where({ status: "open" }).exec().length;
+const batched: number = db.batch(runBatch);
+db.batch((tx) => {
+  const txOrders = tx.collection<Order>("orders");
+  txOrders.insert({ id: "a", status: "open", amount: 1, paid: false, note: null });
+  // @ts-expect-error amount must be a number inside a transaction
+  txOrders.insert({ id: "b", status: "open", amount: "1", paid: false, note: null });
+  // @ts-expect-error a transaction patch must not include the id
+  txOrders.update("a", { id: "b" });
+  // @ts-expect-error a transaction get expects the order's string key
+  txOrders.get(1);
+  return true;
+});
+void version;
+void batched;
 
 const optionalScalars = db.createCollection<OptionalScalarRow>("optional-scalars");
 optionalScalars.insert({ id: "minimal" });

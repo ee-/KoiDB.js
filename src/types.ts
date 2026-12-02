@@ -23,6 +23,17 @@ export interface Collection<T extends CollectionRecord<T>> {
   where(conditions: Partial<T>): Query<T>;
 }
 
+/**
+ * Batch reads and writes expose the same surface as a collection.
+ */
+export type TransactionCollection<T extends CollectionRecord<T>> = Collection<T>;
+
+export interface Transaction {
+  collection<T extends CollectionRecord<T>>(name: string): TransactionCollection<T>;
+}
+
 export interface Database {
   createCollection<T extends CollectionRecord<T>>(name: string): Collection<T>;
+  readonly version: number;
+  batch<R>(fn: (tx: Transaction) => R): R;
 }
