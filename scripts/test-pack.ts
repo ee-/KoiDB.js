@@ -186,6 +186,20 @@ rangeCopy.amount = -1;
 if (orders.range("amount", { gte: 2, lte: 9 }).orderBy("amount", "asc").exec()[0].amount !== 2) {
   throw new Error("range result copy leaked");
 }
+const topIds = [];
+const stopTop = orders.where({ status: "queued" }).orderBy("amount", "desc").limit(2).subscribe((rows) => {
+  topIds.push(rows.map((record) => record.id).join(","));
+});
+if (topIds.length !== 1 || topIds[0] !== "q-c,q-a") {
+  throw new Error("top-K initial snapshot failed: " + topIds.join("|"));
+}
+orders.update("q-c", { amount: 0 });
+if (topIds.length !== 2 || topIds[1] !== "q-a,q-b") {
+  throw new Error("top-K backfill failed: " + topIds.join("|"));
+}
+stopTop();
+orders.update("q-c", { amount: 5 });
+if (topIds.length !== 2) throw new Error("top-K unsubscribe did not stop notifications");
 const stock = db.createCollection("stock");
 stock.insert({ id: "s1", quantity: 10 });
 const versionBeforeBatch = db.version;
@@ -310,6 +324,10 @@ const stop: () => void = query.subscribe(
   },
 );
 stop();
+const stopTop: () => void = query.limit(2).subscribe((rows: Order[]) => {
+  void rows;
+});
+stopTop();
 const bounds: Range<number> = { gte: 1, lt: 10 };
 const ranged: Query<Order> = orders
   .range("amount", bounds)

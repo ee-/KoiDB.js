@@ -11,6 +11,11 @@ import {
   SUBSCRIPTION_SEEDS,
   runSubscriptionDifferential,
 } from "../../test/scenario/subscriptions.js";
+import {
+  TOP_K_SEEDS,
+  TOP_K_STEPS,
+  runTopKDifferential,
+} from "../../test/scenario/top-k.js";
 
 interface WindowResult {
   ok: boolean;
@@ -278,6 +283,16 @@ check("query subscription replay", () => {
     assert(result.notifications > 0, `seed ${seed} ran no notifications`);
     assert(result.aborts > 0, `seed ${seed} ran no aborted steps`);
     assert(result.noops > 0, `seed ${seed} ran no no-op steps`);
+  }
+});
+
+check("incremental top-K replay", () => {
+  for (const seed of TOP_K_SEEDS) {
+    const result = runTopKDifferential(seed);
+    assert(result.steps === TOP_K_STEPS + 1, `seed ${seed} ran ${result.steps} steps`);
+    assert(result.notifications > 0, `seed ${seed} ran no notifications`);
+    assert(result.rebuilds > 0, `seed ${seed} ran no incremental rebuilds`);
+    assert(result.fallbacks > 0, `seed ${seed} ran no forced fallbacks`);
   }
 });
 

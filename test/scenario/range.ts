@@ -102,7 +102,7 @@ function copyRow(row: RangeRow): RangeRow {
   return { ...row } as RangeRow;
 }
 
-class ModelCollection {
+export class ModelCollection {
   rows: RangeRow[] = [];
 
   insert(record: RangeRow): void {
