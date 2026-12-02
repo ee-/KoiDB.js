@@ -249,9 +249,16 @@ or wholly after the export. Store the serialized backup outside the site (for
 example, a downloaded file or another device):
 
 ```ts
+const db = await openOfflineDb({ name: "orders" });
 const backup = await db.exportBackup();
 const json = JSON.stringify(backup);
 // Save `json` off-site before clearing site data.
+
+// Restore to a new database name while the source is still open.
+const restored = await restoreBackup(json, { name: "orders-restored" });
+await db.close();
+const orders = restored.collection<Order>("orders");
+// Use `restored` from here on. The old handle is closed.
 ```
 
 The backup contains the format name and version, database id, source name,
@@ -259,30 +266,37 @@ collection order, per-collection sequence counters, committed version, creation
 time, every record in persisted order, and a SHA-256 checksum over canonical
 content. It is self-contained and does not reference the source site.
 
-`restoreBackup(backup, { name })` validates the entire backup before touching
-storage, creates a new database under an unused name, writes metadata and all
+`restoreBackup(backup, { name })` validates the entire backup before opening
+IndexedDB, creates a new database under an unused name, writes metadata and all
 records in one strict transaction, verifies the result, and returns an opened
 handle. The restored database keeps the source id, collections, values, order,
-sequence counters, version, and creation time. The caller switches explicitly:
+sequence counters, version, and creation time; only the database name changes.
+
+Restore never overwrites an existing database (`already_exists`) and never
+modifies the source database. Truncated JSON, a bad checksum, an unknown or
+too-new backup format, invalid metadata, records, duplicate ids or sequences,
+inconsistent version/counter data, and quota failures leave the source
+untouched and leave no destination database behind; retry with the same name
+works. Duplicates are rejected as `corruption`; restore never merges or
+deduplicates records. Errors extend `OfflineError` with the same stable codes as
+other offline operations, including `corruption`, `format_too_new`, `quota`, and
+`permission`. Web Crypto (`crypto.subtle`) is required for the SHA-256 checksum.
+
+To recover after clearing site data, or on a new device or profile, persist
+storage there and restore the saved JSON. Reusing the original name is allowed
+only when no database with that name exists:
 
 ```ts
 const restored = await restoreBackup(json, { name: "orders" });
-await db.close();
-// Use `restored` from here on. The old handle is closed.
 ```
 
-Restore never overwrites an existing database (`already_exists`) and never
-modifies the source database. Truncated JSON, a bad checksum, an unknown backup
-format or version, invalid metadata or records, and quota failures leave the
-source untouched and leave no destination database behind; retry with the same
-name works. Errors extend `OfflineError` with the same stable codes as other
-offline operations, including `corruption`, `format_too_new`, `quota`, and
-`permission`. Web Crypto (`crypto.subtle`) is required for the SHA-256 checksum.
-
-To recover after clearing site data, restore the saved JSON in the same
-browser profile before creating a database with the old name. To recover on a
-new device or profile, open the app, persist storage there, then restore; the
-source name may be reused because no local database exists yet. Without a
+A process kill during schema creation or the strict write can leave an empty
+destination database: its stores exist but it has no metadata, so a same-name
+retry reports `already_exists`. Remove that abandoned database with the
+browser's site-data or IndexedDB tooling, then retry; it contains no records.
+A kill after the strict write completes leaves a complete database instead;
+open it normally or restore under another name. Ordinary validation, quota, and
+transaction-abort failures are cleaned up by `restoreBackup` itself. Without a
 backup, clearing site data or losing the device loses the only offline copy.
 The accepted format is documented in `docs/adr/0003-backup-format.md`.
 

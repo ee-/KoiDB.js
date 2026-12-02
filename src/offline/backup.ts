@@ -98,7 +98,36 @@ const DATABASE_KEYS = [
 ] as const;
 const RECORD_KEYS = ["collection", "sequence", "id", "value"] as const;
 const CHECKSUM_KEYS = ["algorithm", "value"] as const;
-const CHECKSUM_PATTERN = /^[0-9a-f]{64}$/i;
+const CHECKSUM_PATTERN = /^[0-9a-f]{64}$/;
+const ISO_TIMESTAMP_PATTERN =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+
+function isIsoTimestamp(value: unknown): value is string {
+  if (typeof value !== "string" || !ISO_TIMESTAMP_PATTERN.test(value)) {
+    return false;
+  }
+  const time = Date.parse(value);
+  return !Number.isNaN(time) && new Date(time).toISOString() === value;
+}
+
+function assertVersionConsistency(
+  meta: StoredMeta,
+  records: readonly CommittedRecord[],
+): void {
+  const hasSequences = meta.collections.some(
+    (collection) => meta.sequences[collection] > 0,
+  );
+  if (meta.version === 0 && (records.length > 0 || hasSequences)) {
+    throw corruption(
+      "Backup version is inconsistent with its records and sequence counters",
+    );
+  }
+  if (meta.version > 0 && records.length === 0 && !hasSequences) {
+    throw corruption(
+      "Backup version is inconsistent with its records and sequence counters",
+    );
+  }
+}
 
 function corruption(message: string, cause?: unknown): OfflineCorruptionError {
   return cause === undefined
@@ -242,6 +271,7 @@ export async function createBackup(
   meta: StoredMeta,
   records: readonly CommittedRecord[],
 ): Promise<OfflineBackup> {
+  assertVersionConsistency(meta, records);
   const exportedAt = new Date().toISOString();
   const value = await sha256Hex(canonicalJson(backupContent(meta, records, exportedAt)));
   return {
@@ -331,14 +361,17 @@ export async function validateBackup(input: unknown): Promise<ValidatedBackup> {
   }
 
   const exportedAt = top.exportedAt;
-  if (typeof exportedAt !== "string" || exportedAt.length === 0) {
-    throw corruption("Backup export timestamp is missing");
+  if (!isIsoTimestamp(exportedAt)) {
+    throw corruption("Backup export timestamp is not a valid ISO-8601 timestamp");
   }
 
   const databaseValue = plainObject(top.database, "Backup database");
   assertExactKeys(databaseValue, DATABASE_KEYS, "Backup database");
   if (typeof databaseValue.name !== "string" || databaseValue.name.length === 0) {
     throw corruption("Backup database name is missing");
+  }
+  if (!isIsoTimestamp(databaseValue.createdAt)) {
+    throw corruption("Backup creation time is not a valid ISO-8601 timestamp");
   }
   const meta = parseMeta(
     {
@@ -409,6 +442,7 @@ export async function validateBackup(input: unknown): Promise<ValidatedBackup> {
     meta.collections,
     meta.sequences,
   );
+  assertVersionConsistency(meta, records);
 
   const checksum = plainObject(top.checksum, "Backup checksum");
   assertExactKeys(checksum, CHECKSUM_KEYS, "Backup checksum");

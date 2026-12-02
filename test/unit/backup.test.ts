@@ -86,10 +86,27 @@ async function rejectsWithCode(
   });
 }
 
+const CANONICAL_FIXTURE =
+  '{"database":{"collections":["orders","stock"],"createdAt":"2026-12-03T00:00:00.000Z","dbId":"db-1","name":"main","sequences":{"orders":2,"stock":1},"version":1},"exportedAt":"2026-12-03T00:00:00.000Z","format":"koidb-backup","formatVersion":1,"records":[{"collection":"orders","id":"a","sequence":0,"value":{"amount":1,"id":"a"}},{"collection":"orders","id":2,"sequence":1,"value":{"amount":2,"id":2}},{"collection":"stock","id":"s","sequence":0,"value":{"id":"s","quantity":3}}]}';
+const CANONICAL_FIXTURE_SHA256 =
+  "14635b44653f84ffabe8b8300c9cd2008b2e7512321b9d852ad66918bc5930f2";
+
 test("canonical JSON sorts object keys and preserves array order", () => {
   assert.equal(
     canonicalJson({ b: 1, a: [{ d: 2, c: 3 }] }),
     '{"a":[{"c":3,"d":2}],"b":1}',
+  );
+});
+
+test("known-answer canonical backup checksum vector", () => {
+  assert.equal(canonicalJson(baseContent()), CANONICAL_FIXTURE);
+  assert.equal(
+    createHash("sha256").update(CANONICAL_FIXTURE).digest("hex"),
+    CANONICAL_FIXTURE_SHA256,
+  );
+  assert.equal(
+    (sign(baseContent()).checksum as Json).value,
+    CANONICAL_FIXTURE_SHA256,
   );
 });
 
@@ -139,6 +156,81 @@ test("backup format and version failures are typed", async () => {
     validateBackup('{"format":"koidb-backup"'),
     "corruption",
   );
+});
+
+test("timestamps must be canonical ISO-8601 UTC with milliseconds", async () => {
+  const invalidTimestamps = [
+    "2026-12-03",
+    "2026-12-03T00:00:00Z",
+    "2026-12-03T00:00:00.000+00:00",
+    "2026-02-30T00:00:00.000Z",
+    "2026-12-03T00:00:00.000z",
+    "not-a-date",
+  ];
+  for (const timestamp of invalidTimestamps) {
+    await rejectsWithCode(
+      validateBackup(
+        signed((content) => {
+          content.exportedAt = timestamp;
+        }),
+      ),
+      "corruption",
+    );
+  }
+  await rejectsWithCode(
+    validateBackup(
+      signed((content) => {
+        databaseOf(content).createdAt = "2026-12-03";
+      }),
+    ),
+    "corruption",
+  );
+});
+
+test("checksum hex must be lowercase", async () => {
+  const uppercase = sign(baseContent());
+  const checksum = uppercase.checksum as Json;
+  const value = checksum.value;
+  if (typeof value !== "string") throw new Error("checksum value is not a string");
+  checksum.value = value.toUpperCase();
+  assert.notEqual(checksum.value, value);
+  await rejectsWithCode(validateBackup(uppercase), "corruption");
+});
+
+test("version must agree with records and sequence counters", async () => {
+  await rejectsWithCode(
+    validateBackup(
+      signed((content) => {
+        databaseOf(content).version = 0;
+      }),
+    ),
+    "corruption",
+  );
+  await rejectsWithCode(
+    validateBackup(
+      signed((content) => {
+        databaseOf(content).version = 0;
+        content.records = [];
+      }),
+    ),
+    "corruption",
+  );
+  await rejectsWithCode(
+    validateBackup(
+      signed((content) => {
+        content.records = [];
+        databaseOf(content).sequences = { orders: 0, stock: 0 };
+      }),
+    ),
+    "corruption",
+  );
+  const emptyWithCounters = await validateBackup(
+    signed((content) => {
+      content.records = [];
+    }),
+  );
+  assert.equal(emptyWithCounters.records.length, 0);
+  assert.deepEqual(emptyWithCounters.meta.sequences, { orders: 2, stock: 1 });
 });
 
 test("checksum and content structure are both required", async () => {

@@ -3415,6 +3415,7 @@ async function main(): Promise<void> {
         assert.ok(backupJson.length > 0, "backup JSON is empty");
         assert.ok(backupSourceHandle !== 0, "backup source handle is missing");
         const source = backupSourceHandle;
+        const restoredName = "backup-restored";
         const sourceMeta = expectMeta(
           await call(page, "readMeta", "backup-source"),
         );
@@ -3457,7 +3458,7 @@ async function main(): Promise<void> {
           const restored = expectCreated(
             await call(restoredPage, "restore", {
               backup: backupJson,
-              name: "backup-source",
+              name: restoredName,
             }),
           );
           restoredHandle = restored.handle;
@@ -3480,21 +3481,26 @@ async function main(): Promise<void> {
           assert.deepEqual([...reads[0].stores].sort(), ["meta", "records"]);
           expectNull(await call(restoredPage, "removeCompletionProbe"));
 
-          assert.equal(restored.info.name, "backup-source");
+          assert.equal(restored.info.name, restoredName);
           assert.equal(restored.info.formatVersion, 1);
           assert.equal(restored.info.dbId, backupView.database.dbId);
           assert.equal(restored.info.version, backupView.database.version);
           assert.deepEqual(restored.info.collections, backupView.database.collections);
 
           const restoredMeta = expectMeta(
-            await call(restoredPage, "readMeta", "backup-source"),
+            await call(restoredPage, "readMeta", restoredName),
           );
-          assert.deepEqual(restoredMeta, sourceMeta);
+          assert.equal(restoredMeta.name, restoredName);
+          assert.deepEqual({ ...restoredMeta, name: sourceMeta.name }, sourceMeta);
+          assert.deepEqual(restoredMeta.sequences, sourceMeta.sequences);
+          assert.equal(restoredMeta.dbId, sourceMeta.dbId);
+          assert.equal(restoredMeta.version, sourceMeta.version);
+          assert.equal(restoredMeta.createdAt, sourceMeta.createdAt);
           const restoredRecords = parseLoadedRecords(
             expectOk(
               await callArgs(restoredPage, "loadRecords", [
                 {
-                  name: "backup-source",
+                  name: restoredName,
                   collections: sourceCollections,
                   sequences: sourceSequences,
                 },
@@ -3761,6 +3767,78 @@ async function main(): Promise<void> {
         backupSourceHandle = reopened.handle;
       });
 
+      await check("invalid backups are rejected before IndexedDB opens", async () => {
+        assert.ok(backupJson.length > 0, "backup JSON is empty");
+        const target = "validation-no-open";
+        const noOpenPage = await openPage(
+          activeContext,
+          server.url,
+          `(() => {
+            const original = IDBFactory.prototype.open;
+            let opens = 0;
+            Object.defineProperty(window, "__offlineIdbOpens", {
+              get: () => opens,
+              configurable: true,
+            });
+            IDBFactory.prototype.open = function(...args) {
+              opens += 1;
+              return original.apply(this, args);
+            };
+          })();`,
+        );
+        try {
+          const checksumBackup = JSON.parse(backupJson) as unknown;
+          if (!isRecord(checksumBackup) || !isRecord(checksumBackup.checksum)) {
+            throw new Error("backup checksum is missing");
+          }
+          const checksumValue = checksumBackup.checksum.value;
+          if (typeof checksumValue !== "string") {
+            throw new Error("backup checksum is malformed");
+          }
+          checksumBackup.checksum.value = `${
+            checksumValue[0] === "0" ? "1" : "0"
+          }${checksumValue.slice(1)}`;
+
+          const tooNew = JSON.parse(backupJson) as unknown;
+          if (!isRecord(tooNew)) throw new Error("backup is malformed");
+          tooNew.formatVersion = 2;
+
+          const badTimestamp = JSON.parse(backupJson) as unknown;
+          if (!isRecord(badTimestamp)) throw new Error("backup is malformed");
+          badTimestamp.exportedAt = "yesterday";
+
+          const truncated = backupJson.slice(
+            0,
+            Math.floor(backupJson.length / 2),
+          );
+          const cases: Array<{
+            readonly backup: unknown;
+            readonly code: string;
+            readonly name: string;
+          }> = [
+            { backup: truncated, code: "corruption", name: "OfflineCorruptionError" },
+            { backup: checksumBackup, code: "corruption", name: "OfflineCorruptionError" },
+            { backup: tooNew, code: "format_too_new", name: "OfflineFormatTooNewError" },
+            { backup: badTimestamp, code: "corruption", name: "OfflineCorruptionError" },
+          ];
+          for (const entry of cases) {
+            expectError(
+              await call(noOpenPage, "restore", {
+                backup: entry.backup,
+                name: target,
+              }),
+              entry.code,
+              entry.name,
+            );
+            assert.equal(await idbOpens(noOpenPage), 0);
+            const names = parseStringArray(await call(noOpenPage, "listDbs"));
+            assert.ok(!names.includes(`koidb:${target}`));
+          }
+        } finally {
+          await noOpenPage.close();
+        }
+      });
+
       await check("restore refuses an existing database without changing it", async () => {
         assert.ok(backupJson.length > 0, "backup JSON is empty");
         const existing = expectCreated(
@@ -3807,6 +3885,103 @@ async function main(): Promise<void> {
           { id: "keep", status: "open", amount: 1 },
         );
         expectNull(await call(page, "close", reopened.handle));
+      });
+
+      await check("a hard-killed restore leaves an empty target until removed", async () => {
+        assert.ok(backupView !== undefined, "backup export did not run");
+        assert.ok(backupJson.length > 0, "backup JSON is empty");
+        const target = "restore-hard-kill";
+        const fresh = await launchSeededProfile(
+          options.channel,
+          new URL(server.url).origin,
+        );
+        let context = fresh.context;
+        let restorePage: Page | undefined;
+        try {
+          restorePage = await openPage(context, server.url);
+          const grant: unknown = await restorePage.evaluate(async () => ({
+            granted: await navigator.storage.persist(),
+            persisted: await navigator.storage.persisted(),
+          }));
+          if (!isRecord(grant) || grant.granted !== true || grant.persisted !== true) {
+            throw new Error("hard-kill profile did not grant persistent storage");
+          }
+          expectNull(await call(restorePage, "installMidTransactionBlock"));
+          let blocked = false;
+          const blockedSignal = new Promise<void>((resolve) => {
+            const listener = (message: ConsoleMessage): void => {
+              if (message.text() === "__koidb_mid_transaction_blocked__") {
+                blocked = true;
+                restorePage?.off("console", listener);
+                resolve();
+              }
+            };
+            restorePage?.on("console", listener);
+          });
+          const pending = call(restorePage, "restore", {
+            backup: backupJson,
+            name: target,
+          });
+          await Promise.race([blockedSignal, delay(5_000)]);
+          assert.ok(blocked, "restore never wrote a record before the kill");
+          killBrowserForProfile(fresh.profile);
+          await pending.catch(() => {});
+          await Promise.race([context.close().catch(() => {}), delay(5_000)]);
+
+          context = await launchWithRetry(fresh.profile, options.channel);
+          restorePage = await openPage(context, server.url);
+          const names = parseStringArray(await call(restorePage, "listDbs"));
+          assert.ok(
+            names.includes(`koidb:${target}`),
+            "killed restore did not leave the schema-only target",
+          );
+          assert.equal(
+            expectOk(await call(restorePage, "readMeta", target)),
+            null,
+            "killed restore wrote metadata",
+          );
+          expectError(
+            await call(restorePage, "restore", {
+              backup: backupJson,
+              name: target,
+            }),
+            "already_exists",
+            "OfflineAlreadyExistsError",
+          );
+
+          await restorePage.evaluate(
+            (name) =>
+              new Promise<void>((resolve, reject) => {
+                const request = indexedDB.deleteDatabase(name);
+                request.onsuccess = () => resolve();
+                request.onerror = () => reject(request.error);
+                request.onblocked = () => reject(new Error("deletion is blocked"));
+              }),
+            `koidb:${target}`,
+          );
+          const restored = expectCreated(
+            await call(restorePage, "restore", {
+              backup: backupJson,
+              name: target,
+            }),
+          );
+          assert.equal(restored.info.name, target);
+          assert.equal(restored.info.dbId, backupView.database.dbId);
+          assert.equal(restored.info.version, backupView.database.version);
+          assert.deepEqual(
+            expectOk(
+              await callArgs(restorePage, "read", [restored.handle, "orders", 7]),
+            ),
+            { id: 7, status: "open", amount: 7 },
+          );
+          expectNull(await call(restorePage, "close", restored.handle));
+        } finally {
+          if (restorePage !== undefined) {
+            await restorePage.close().catch(() => {});
+          }
+          await context.close().catch(() => {});
+          await rm(fresh.profile, { recursive: true, force: true });
+        }
       });
 
       await check("exported error classes expose stable codes", async () => {

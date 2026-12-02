@@ -22,14 +22,14 @@ committed point, never a mix of commits.
 {
   format: "koidb-backup",
   formatVersion: 1,
-  exportedAt: string,                 // ISO-8601
+  exportedAt: string,                 // canonical ISO-8601 UTC, millisecond precision
   database: {
     dbId: string,
     name: string,                     // source database name
     collections: string[],            // meta.collections order
     sequences: { [collection: string]: number },
     version: number,                  // committed version
-    createdAt: string
+    createdAt: string                 // canonical ISO-8601 UTC, millisecond precision
   },
   records: [
     { collection: string, sequence: number, id: string | number, value: Row }
@@ -46,11 +46,12 @@ committed point, never a mix of commits.
 ### Checksum
 
 `checksum.value` is the lowercase hexadecimal SHA-256 of the canonical JSON of
-every other field, computed with Web Crypto (`crypto.subtle.digest`). Canonical
-JSON sorts object keys lexicographically at every level, preserves array order,
-and uses JSON number/string/boolean/null forms. The checksum authenticates
-content integrity; it is not a signature and does not prove who created the
-backup.
+every other field, computed with Web Crypto (`crypto.subtle.digest`). Uppercase
+hex is rejected. Canonical JSON sorts object keys lexicographically at every
+level, preserves array order, and uses JSON number/string/boolean/null forms.
+JSON cannot distinguish `-0` from `0`; both checksum as `0`, matching a backup
+stored as JSON text. The checksum authenticates content integrity; it is not a
+signature and does not prove who created the backup.
 
 If Web Crypto is unavailable, export and restore report `capability`. The
 format remains readable as JSON without Web Crypto.
@@ -61,10 +62,17 @@ format remains readable as JSON without Web Crypto.
 touching IndexedDB:
 
 - format name and backup version (`format_too_new` when the version is newer);
+- canonical ISO-8601 `exportedAt` and `createdAt`, including calendar validity;
 - metadata shape, collection list, and exact per-collection sequence counters;
 - record wrapper shape, key triplets, valid ids, row scalars, id/key equality,
   duplicate ids and sequences, sequence bounds, and collection/sequence order;
-- checksum over canonical content (checked last).
+- version/record/counter consistency: version 0 implies no records and all
+  counters 0, while a positive version requires a record or a used counter;
+- lowercase hexadecimal checksum over canonical content (checked last).
+
+Duplicate ids or sequences within one collection are `corruption`; restore
+never merges or deduplicates records. Invalid backups are rejected before any
+IndexedDB open or destination creation.
 
 Only then does it acquire the database lock, require an unused destination name,
 create the v1 schema, and write metadata and all records in one
@@ -82,12 +90,24 @@ retry with the same name works. Existing databases are never overwritten
 (`already_exists`). The caller switches explicitly by closing the old handle
 and using the returned handle.
 
+A process kill during schema creation or the strict write can leave a
+destination with the v1 stores but no metadata; IndexedDB rolls the transaction
+back but cannot remove the previously created schema. A same-name retry then
+reports `already_exists`. That database contains no records or metadata. Users
+must remove it with browser site-data or IndexedDB tooling before retrying. It
+is not user data and is not deleted automatically, because the restore call
+cannot prove it created a database found in a later browser session. A kill
+after the strict write completes leaves a complete database that can be opened
+normally.
+
 ## Consequences
 
 - Backup size is proportional to the database; it is not incremental.
 - The checksum covers the whole export, so it grows linearly with the backup.
 - Restore requires an unused database name and enough storage for a second full
   copy until the old database is deleted.
+- A hard kill during restore can leave a stores-only destination that requires
+  manual removal before the same name can be retried.
 - The format is unreleased; version 1 is the only supported backup version.
 - Restored metadata and records remain compatible with ADR 0002, including
   sequence gaps and collection order.
