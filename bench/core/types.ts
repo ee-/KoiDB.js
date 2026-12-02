@@ -159,6 +159,7 @@ export interface BenchMeta {
   readonly serialInsertRepetitions: number;
   readonly serialInsertCount: number;
   readonly serialInsertBatches: number;
+  readonly serialThroughputStores: number;
   readonly orderRounds: number;
   readonly orderRepetitions: number;
   readonly percentileMethod: string;
