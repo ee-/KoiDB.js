@@ -1,7 +1,31 @@
+# Dependencies and build artifacts
 node_modules/
-dist/
-*.tgz
+/dist/
+/*.tgz
+*.tsbuildinfo
+
+# Test and benchmark artifacts
+/coverage/
+/test-results/
+/playwright-report/
+/bench/.tmp-*
+
+# Local npm state
+/.npm/
+npm-debug.log*
+
+# Local environment files
+.env
+.env.*
+!.env.example
+!.env.*.example
+
+# OS metadata
 .DS_Store
-coverage/
-test-results/
-bench/.tmp-*
+Thumbs.db
+
+# Internal research, drafts, and brainstorming
+/.scratch/
+/docs/research/
+/docs/drafts/
+/docs/brainstorming/
