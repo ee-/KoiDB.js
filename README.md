@@ -472,13 +472,13 @@ Release documentation is part of the package and the repository:
 
 - [`docs/SUPPORT.md`](docs/SUPPORT.md) — tested browser/Node matrix, known
   limits, error handling, and the release owner.
-- [`docs/RELEASE-GATES.md`](docs/RELEASE-GATES.md) — one row per release gate
+- [`docs/RELEASE-GATES.md`](https://github.com/ee-/KoiDB.js/blob/main/docs/RELEASE-GATES.md) — one row per release gate
   with the rerunnable command, measured result, evidence link, and verdict.
 - [`MIGRATION.md`](MIGRATION.md) — 1.0 API/format, backup and restore, downgrade
   and unknown-format rules.
 - [`CHANGELOG.md`](CHANGELOG.md), [`SECURITY.md`](SECURITY.md), and
   [`LICENSE`](LICENSE).
-- [`rehearsal/`](rehearsal/) — a small offline application and Playwright driver
+- [`rehearsal/`](https://github.com/ee-/KoiDB.js/tree/main/rehearsal) — a small offline application and Playwright driver
   that runs from the packed tarball, not `src/`. See its README for the exact
   path and the #16 upgrade slot.
 

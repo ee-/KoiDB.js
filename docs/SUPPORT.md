@@ -3,7 +3,7 @@
 ## Release owner
 
 **@ee-** (Tian Wang) is the release owner for KoiDB.js 1.0. The owner approves
-the gates in [`RELEASE-GATES.md`](RELEASE-GATES.md), assigns the version, and
+the gates in [`RELEASE-GATES.md`](https://github.com/ee-/KoiDB.js/blob/main/docs/RELEASE-GATES.md), assigns the version, and
 makes the tag and npm publication decision. Security reports go to
 **wangtianyou@gmail.com** as described in [`SECURITY.md`](../SECURITY.md).
 
@@ -71,7 +71,7 @@ with `permission` or `capability` and do not create a database.
 - **The interactive p99 release gate is pending.** Issue #15 covers incremental
   maintenance of the top 50 over 100,000 orders and the five-round p99 evidence.
   No 1.0 release claim should be made until that gate and the upgrade gate are
-  recorded in [`RELEASE-GATES.md`](RELEASE-GATES.md).
+  recorded in [`RELEASE-GATES.md`](https://github.com/ee-/KoiDB.js/blob/main/docs/RELEASE-GATES.md).
 
 ## Error handling guide
 

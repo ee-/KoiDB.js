@@ -7,7 +7,7 @@ All notable changes to KoiDB.js are recorded here. The format follows
 ## 1.0.0 — Unreleased
 
 The 1.0.0 release is prepared but not released until the gates in
-[`docs/RELEASE-GATES.md`](docs/RELEASE-GATES.md) pass and the release owner
+[`docs/RELEASE-GATES.md`](https://github.com/ee-/KoiDB.js/blob/main/docs/RELEASE-GATES.md) pass and the release owner
 approves. The current candidate package is `1.0.0-rc.2`; no 1.0.0 tag or npm
 publication has been made from this tree.
 
