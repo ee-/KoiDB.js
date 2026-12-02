@@ -42,6 +42,12 @@ and the report; it is not a failure. Commands are run from the repository root.
   warmups.
 - Per-operation latency uses `performance.now()`; p50/p99 use nearest-rank.
   Timed point workloads exclude dataset construction.
+- All measured workloads run single-threaded on the main thread/event loop;
+  no workers are used.
+- Node and Chromium replay the same seed, deterministic dataset, and operation
+  sequence from the shared `bench/core` code. Chromium's `performance.now()`
+  resolution can report `0` for sub-resolution operations; the report labels
+  those columns explicitly.
 
 The whole suite is intentionally bounded (roughly 1.3M measured point
 operations plus setup and validation) to target under ~10 minutes per runtime.
@@ -57,5 +63,5 @@ Correctness checks are not reduced.
   rerunning the report after new results replaces it.
 
 The candidate targets used in the report are 2,000,000 point reads/s,
-200,000 mixed writes/s (YCSB A is the disclosed proxy), and ≤10 KB gzip for the
-core. Bundle sizes are measured with esbuild minification and gzip level 9.
+200,000 mixed writes/s (YCSB A is the disclosed proxy), and a 10 KiB
+(10,240-byte) gzip budget for the core, matching the spec's 10 KB target. Bundle sizes are measured with esbuild minification and gzip level 9.
