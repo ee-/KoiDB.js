@@ -3,6 +3,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { measureSizes } from "./size.js";
+import { machineSnapshot, type MachineSnapshot } from "./machine.js";
 import type { SizeInfo } from "./core/types.js";
 
 // Reproducible five-process gate for ticket #15.
@@ -41,6 +42,17 @@ interface RoundReport {
     readonly os: string;
     readonly arch: string;
     readonly cpu: string;
+  };
+  readonly runtime: {
+    readonly node: string;
+    readonly v8: string;
+    readonly platform: string;
+    readonly release: string;
+    readonly arch: string;
+  };
+  readonly machine: {
+    readonly start: MachineSnapshot;
+    readonly end: MachineSnapshot;
   };
   readonly seed: number;
   readonly rows: number;
@@ -148,14 +160,64 @@ await rm(scratch, { recursive: true, force: true });
 await mkdir(scratch, { recursive: true });
 await mkdir(outDirectory, { recursive: true });
 
-const rounds: RoundReport[] = [];
-for (let round = 1; round <= roundsRequested; round += 1) {
-  const file = join(scratch, `round-${round}.json`);
-  const env: NodeJS.ProcessEnv = { ...process.env, KOIDB_TOP50_OUT: file };
-  env.NODE_OPTIONS = `${env.NODE_OPTIONS ?? ""} --expose-gc`.trim();
-  await run("npx", ["tsx", "bench/top50-round.ts", String(round)], env);
-  rounds.push(JSON.parse(await readFile(file, "utf8")) as RoundReport);
+const preflight = machineSnapshot([process.pid]);
+const preflightHeavy = preflight.heavy.filter((process) => process.kind !== "other");
+if (preflightHeavy.length > 0) {
+  throw new Error(
+    `quiet preflight found other node/chrome/playwright work: ${JSON.stringify(preflightHeavy)}`,
+  );
 }
+
+const monitorSamples: MachineSnapshot[] = [];
+const monitor = setInterval(() => {
+  try {
+    monitorSamples.push(machineSnapshot([process.pid]));
+  } catch {
+    // A transient ps failure does not invalidate the gate; per-round evidence remains.
+  }
+}, 2_000);
+
+const rounds: RoundReport[] = [];
+try {
+  for (let round = 1; round <= roundsRequested; round += 1) {
+    const file = join(scratch, `round-${round}.json`);
+    const env: NodeJS.ProcessEnv = { ...process.env, KOIDB_TOP50_OUT: file };
+    env.NODE_OPTIONS = `${env.NODE_OPTIONS ?? ""} --expose-gc`.trim();
+    await run("npx", ["tsx", "bench/top50-round.ts", String(round)], env);
+    rounds.push(JSON.parse(await readFile(file, "utf8")) as RoundReport);
+    const roundHeavy = monitorSamples
+      .flatMap((sample) => sample.heavy)
+      .filter((process) => process.kind !== "other");
+    if (roundHeavy.length > 0) {
+      throw new Error(
+        `quiet gate saw other node/chrome/playwright work: ${JSON.stringify(roundHeavy)}`,
+      );
+    }
+  }
+} finally {
+  clearInterval(monitor);
+}
+
+const postflight = machineSnapshot([process.pid]);
+const postflightHeavy = postflight.heavy.filter((process) => process.kind !== "other");
+if (postflightHeavy.length > 0) {
+  throw new Error(
+    `quiet postflight found other node/chrome/playwright work: ${JSON.stringify(postflightHeavy)}`,
+  );
+}
+
+const monitoredHeavy = monitorSamples
+  .flatMap((sample) => sample.heavy)
+  .filter((process) => process.kind !== "other");
+const quiet = {
+  preflight,
+  postflight,
+  monitor: {
+    intervalMs: 2_000,
+    samples: monitorSamples.length,
+    heavy: monitoredHeavy,
+  },
+};
 
 const gate = summarizeScenario(rounds, (round) => round.gate);
 const fullReexec = summarizeScenario(rounds, (round) => round.fullReexec);
@@ -230,6 +292,8 @@ const summary = {
   limit: rounds[0]?.limit ?? 0,
   roundsRequested,
   environment: rounds[0]?.environment ?? null,
+  runtime: rounds[0]?.runtime ?? null,
+  quiet,
   scenarios: {
     gate,
     fullReexec,
@@ -279,6 +343,7 @@ const markdown: string[] = [
   "| Field | Value |",
   "| --- | --- |",
   `| Node | ${environment?.node ?? "unknown"} |`,
+  `| V8 | ${summary.runtime?.v8 ?? "unknown"} |`,
   `| OS / arch | ${environment?.os ?? "unknown"} / ${environment?.arch ?? "unknown"} |`,
   `| CPU | ${environment?.cpu ?? "unknown"} |`,
   `| Rows | ${summary.rows} |`,
@@ -287,10 +352,26 @@ const markdown: string[] = [
   `| Seed / spec gate trace | ${summary.seed}, deterministic updates of one current top-${summary.limit} row |`,
   `| Write trace | deterministic random row + arbitrary 0–999 amount |`,
   "",
+  "## Quiet-machine evidence",
+  "",
+  `Preflight load: ${quiet.preflight.loadavg.map((value) => value.toFixed(2)).join(" / ")}; postflight load: ${quiet.postflight.loadavg.map((value) => value.toFixed(2)).join(" / ")}.`,
+  "",
+  "| Round | Load start | Load end | Node/Chrome/Playwright start | Node/Chrome/Playwright end | Other active start→end | Heavy start→end |",
+  "| ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+  ...rounds.map((round) => {
+    const { start, end } = round.machine;
+    return `| ${round.round} | ${start.loadavg.map((value) => value.toFixed(2)).join(" / ")} | ${end.loadavg.map((value) => value.toFixed(2)).join(" / ")} | ${start.nodeProcesses}/${start.chromeProcesses}/${start.playwrightProcesses} | ${end.nodeProcesses}/${end.chromeProcesses}/${end.playwrightProcesses} | ${start.active.length}→${end.active.length} | ${start.heavy.length}→${end.heavy.length} |`;
+  }),
+  "",
+  `Quiet monitor: ${quiet.monitor.samples} samples at ${quiet.monitor.intervalMs} ms; other node/chrome/playwright heavy: ${quiet.monitor.heavy.length}. Preflight/postflight heavy outside the benchmark tree: ${quiet.preflight.heavy.filter((process) => process.kind !== "other").length}/${quiet.postflight.heavy.filter((process) => process.kind !== "other").length}.`,
+  "",
+  "Process counts include idle development helpers; `active` and `heavy` exclude the benchmark process tree. The gate aborts if another node/chrome/playwright process reaches the heavy threshold.",
+  "",
   "## Method",
   "",
   "- Gate dataset: 100,000 rows, 50% `status: pending`, 1,000 duplicated amount values, string ids with key-ascending tie order.",
-  "- Each round starts a fresh OS process, fills the dataset, builds the subscription and shared amount index, then runs 100 warmup updates followed by 1,000 timed updates.",
+  "- Each round starts a fresh OS process, captures load/process/runtime evidence at start and end, fills the dataset, builds the subscription and shared amount index, then runs 100 warmup updates followed by 1,000 timed updates.",
+  "- A preflight/postflight `ps` snapshot plus a 2 s monitor excludes the benchmark process tree and records other node/chrome/playwright work; the gate aborts if another such process is heavy.",
   "- Each timed interval starts before `orders.update(id, { amount })` and ends in the subscriber callback. Validation against full `query.exec()` runs every 10 updates and against an independent array model every 50 updates, outside the timed interval.",
   "- The full re-execution comparison uses the same process after unsubscribing the incremental subscription and disabling the range index; it shares the already-maintained index write cost and runs 300 timed updates after 50 warmups.",
   "- The multiple-subscriber comparison uses five independent subscriptions on the same query; latency ends at the last subscriber callback. Match-rate scenarios use 25%, 50%, and 75% boolean match fields.",

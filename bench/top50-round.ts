@@ -9,6 +9,7 @@ import {
 } from "../src/index.js";
 import { setRangeIndexEnabled } from "../src/range-index.js";
 import { topKStats } from "../src/top-k.js";
+import { machineSnapshot, type MachineSnapshot } from "./machine.js";
 
 // One fresh OS process per round. Invoked by bench/top50.ts.
 // All timings cover one in-memory update through synchronous delivery.
@@ -39,6 +40,8 @@ const round = Number(process.argv[2] ?? "1");
 const out = process.env.KOIDB_TOP50_OUT;
 if (out === undefined) throw new Error("KOIDB_TOP50_OUT is required");
 
+const machineStart = machineSnapshot([process.pid]);
+
 interface Capture {
   latest: Row[] | undefined;
   deliveries: number;
@@ -66,6 +69,17 @@ interface RoundReport {
     readonly os: string;
     readonly arch: string;
     readonly cpu: string;
+  };
+  readonly runtime: {
+    readonly node: string;
+    readonly v8: string;
+    readonly platform: string;
+    readonly release: string;
+    readonly arch: string;
+  };
+  readonly machine: {
+    readonly start: MachineSnapshot;
+    readonly end: MachineSnapshot;
   };
   readonly seed: number;
   readonly rows: number;
@@ -487,6 +501,7 @@ const unorderedLimitEarlyStop = {
     unorderedIterations,
 };
 
+const machineEnd = machineSnapshot([process.pid]);
 const report: RoundReport = {
   round,
   environment: {
@@ -494,6 +509,17 @@ const report: RoundReport = {
     os: `${platform()} ${release()}`,
     arch: arch(),
     cpu: cpus()[0]?.model ?? "unknown",
+  },
+  runtime: {
+    node: process.versions.node,
+    v8: process.versions.v8,
+    platform: platform(),
+    release: release(),
+    arch: arch(),
+  },
+  machine: {
+    start: machineStart,
+    end: machineEnd,
   },
   seed: 20261202,
   rows: ROWS,
