@@ -197,6 +197,36 @@ test("commit delta treats an identical last-key reinsert as a no-op", () => {
   );
 });
 
+test("commit delta reports the version before a listener writes", () => {
+  const db = new RecordingDatabase();
+  const orders = db.createCollection<Order>("orders");
+  let wrote = false;
+
+  const unsubscribe = orders.where({}).subscribe((rows) => {
+    if (!wrote && rows.length === 1) {
+      wrote = true;
+      orders.insert({ id: "b", status: "open" });
+    }
+  });
+
+  orders.insert({ id: "a", status: "open" });
+
+  assert.equal(db.version, 2);
+  assert.equal(db.commits.length, 2);
+  const first = db.commits.find((delta) => delta.version === 1);
+  const nested = db.commits.find((delta) => delta.version === 2);
+  assert.ok(first !== undefined);
+  assert.ok(nested !== undefined);
+  assert.deepEqual(changesById(first, "orders"), {
+    a: { before: undefined, after: { id: "a", status: "open" } },
+  });
+  assert.deepEqual(changesById(nested, "orders"), {
+    b: { before: undefined, after: { id: "b", status: "open" } },
+  });
+
+  unsubscribe();
+});
+
 test("commit delta records a direct delete with before and undefined after", () => {
   const db = new RecordingDatabase();
   const orders = db.createCollection<Order>("orders");

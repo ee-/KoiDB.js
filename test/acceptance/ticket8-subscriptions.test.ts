@@ -1,7 +1,10 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { setImmediate as tick } from "node:timers/promises";
 import { createDb } from "../../src/index.js";
 import type { Collection, Database, Key } from "../../src/index.js";
+
+type Any = any;
 
 interface Order {
   readonly id: string | number;
@@ -340,6 +343,111 @@ describe("subscriptions: listeners and unsubscribe", () => {
     healthy();
   });
 
+  it("isolates async listener rejections with and without onError", async () => {
+    const { orders } = setup();
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+
+    try {
+      const errors: unknown[] = [];
+      let failingCalls = 0;
+      const failing = orders.where({}).subscribe(
+        async () => {
+          failingCalls += 1;
+          await Promise.resolve();
+          throw new Error("async listener failed");
+        },
+        (error) => errors.push(error),
+      );
+
+      let quietCalls = 0;
+      const quiet = orders.where({}).subscribe(async () => {
+        quietCalls += 1;
+        await Promise.resolve();
+        throw new Error("async listener swallowed");
+      });
+
+      const good: Key[][] = [];
+      const healthy = orders.where({}).subscribe((rows) => good.push(ids(rows)));
+
+      await tick();
+      assert.equal(failingCalls, 1);
+      assert.equal(quietCalls, 1);
+      assert.equal(good.length, 1);
+      assert.equal(errors.length, 1);
+      assert.equal((errors[0] as Error).message, "async listener failed");
+      assert.deepEqual(unhandled, []);
+
+      orders.insert({ id: "o4", status: "open" });
+      await tick();
+      assert.equal(failingCalls, 2);
+      assert.equal(quietCalls, 2);
+      assert.equal(good.length, 2);
+      assert.equal(errors.length, 2);
+      assert.deepEqual(unhandled, []);
+
+      failing();
+      quiet();
+      healthy();
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  });
+
+  it("neutralises async onError rejections", async () => {
+    const { orders } = setup();
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+
+    try {
+      const failing = orders.where({}).subscribe(
+        () => {
+          throw new Error("sync listener failed");
+        },
+        async () => {
+          await Promise.resolve();
+          throw new Error("async onError failed");
+        },
+      );
+      const good: Key[][] = [];
+      const healthy = orders.where({}).subscribe((rows) => good.push(ids(rows)));
+
+      await tick();
+      assert.equal(good.length, 1);
+      assert.deepEqual(unhandled, []);
+
+      orders.insert({ id: "o4", status: "open" });
+      await tick();
+      assert.equal(good.length, 2);
+      assert.deepEqual(unhandled, []);
+
+      failing();
+      healthy();
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  });
+
+  it("rejects invalid listener and onError values before registering", () => {
+    const { orders } = setup();
+    const query = orders.where({});
+
+    assert.throws(() => query.subscribe(null as Any), /listener must be a function/);
+    assert.throws(
+      () => query.subscribe(() => undefined, "nope" as Any),
+      /onError must be a function/,
+    );
+
+    orders.insert({ id: "o4", status: "open" });
+    assert.deepEqual(ids(orders.where({}).exec()), ["o1", "o2", "o3", "o4"]);
+  });
+
   it("suppresses queued notifications after unsubscribe during delivery", () => {
     const { orders } = emptySetup();
     const aSeen: Key[][] = [];
@@ -448,6 +556,50 @@ describe("subscriptions: ordering and reentrancy", () => {
 
     ub();
     ut();
+  });
+
+  it("rejects subscribing a collection-bound query inside a batch and poisons it", () => {
+    const { db, orders } = setup();
+    const before = orders.where({}).exec();
+    const version = db.version;
+
+    assert.throws(
+      () =>
+        db.batch((tx) => {
+          tx.collection<Order>("orders").insert({ id: "o4", status: "open" });
+          try {
+            orders.where({}).subscribe(() => undefined);
+          } catch {
+            // Swallowing the guard must not allow the batch to commit.
+          }
+        }),
+      /Subscriptions are not allowed inside db.batch/,
+    );
+
+    assert.deepEqual(orders.where({}).exec(), before);
+    assert.equal(db.version, version);
+  });
+
+  it("poisons the batch when a transaction-query subscribe error is caught", () => {
+    const { db, orders } = setup();
+    const before = orders.where({}).exec();
+    const version = db.version;
+
+    assert.throws(
+      () =>
+        db.batch((tx) => {
+          tx.collection<Order>("orders").insert({ id: "o4", status: "open" });
+          try {
+            tx.collection<Order>("orders").where({}).subscribe(() => undefined);
+          } catch {
+            // Swallowing the rejection must not allow the batch to commit.
+          }
+        }),
+      /Cannot subscribe to a query created inside db.batch/,
+    );
+
+    assert.deepEqual(orders.where({}).exec(), before);
+    assert.equal(db.version, version);
   });
 
   it("rejects subscriptions on queries created inside a batch", () => {
