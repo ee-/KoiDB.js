@@ -3410,7 +3410,7 @@ async function main(): Promise<void> {
         backupJson = JSON.stringify(finalBackup);
       });
 
-      await check("restore in a fresh profile matches reads, order, counters, version, and queries", async () => {
+      await check("fresh-profile restore matches the source under a different and original name", async () => {
         assert.ok(backupView !== undefined, "backup export did not run");
         assert.ok(backupJson.length > 0, "backup JSON is empty");
         assert.ok(backupSourceHandle !== 0, "backup source handle is missing");
@@ -3573,6 +3573,75 @@ async function main(): Promise<void> {
           );
           assert.equal(restoredWrite.version, sourceWrite.version);
           assert.equal(sourceWrite.version, backupView.database.version + 1);
+
+          expectNull(await call(restoredPage, "close", restoredHandle));
+          restoredHandle = undefined;
+          const sameName = expectCreated(
+            await call(restoredPage, "restore", {
+              backup: backupJson,
+              name: "backup-source",
+            }),
+          );
+          restoredHandle = sameName.handle;
+          assert.equal(sameName.info.name, "backup-source");
+          assert.equal(sameName.info.formatVersion, 1);
+          assert.equal(sameName.info.dbId, sourceMeta.dbId);
+          assert.equal(sameName.info.version, sourceMeta.version);
+          assert.deepEqual(sameName.info.collections, sourceMeta.collections);
+          assert.deepEqual(
+            expectMeta(await call(restoredPage, "readMeta", "backup-source")),
+            sourceMeta,
+          );
+          assert.deepEqual(
+            parseLoadedRecords(
+              expectOk(
+                await callArgs(restoredPage, "loadRecords", [
+                  {
+                    name: "backup-source",
+                    collections: sourceCollections,
+                    sequences: sourceSequences,
+                  },
+                ]),
+              ),
+            ),
+            sourceRecords,
+          );
+          assert.deepEqual(
+            expectOk(
+              await callArgs(restoredPage, "read", [sameName.handle, "orders", 7]),
+            ),
+            { id: 7, status: "open", amount: 7 },
+          );
+          assert.deepEqual(
+            expectOk(
+              await callArgs(restoredPage, "read", [sameName.handle, "orders", "7"]),
+            ),
+            { id: "7", status: "open", amount: 70 },
+          );
+          assert.deepEqual(
+            expectOk(
+              await callArgs(restoredPage, "query", [
+                sameName.handle,
+                {
+                  collection: "stock",
+                  conditions: {},
+                  orderBy: "quantity",
+                  direction: "asc",
+                },
+              ]),
+            ),
+            expectOk(
+              await callArgs(page, "query", [
+                source,
+                {
+                  collection: "stock",
+                  conditions: {},
+                  orderBy: "quantity",
+                  direction: "asc",
+                },
+              ]),
+            ),
+          );
         } finally {
           if (restoredPage !== undefined) {
             if (restoredHandle !== undefined) {
@@ -3939,6 +4008,11 @@ async function main(): Promise<void> {
             expectOk(await call(restorePage, "readMeta", target)),
             null,
             "killed restore wrote metadata",
+          );
+          assert.equal(
+            expectNumberValue(await call(restorePage, "recordCount", target)),
+            0,
+            "killed restore left a partial record",
           );
           expectError(
             await call(restorePage, "restore", {

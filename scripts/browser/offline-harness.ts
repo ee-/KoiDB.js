@@ -316,6 +316,7 @@ export interface OfflineTestApi {
     readonly collections: readonly string[];
     readonly sequences: Readonly<Record<string, number>>;
   }): Promise<OfflineCallResult<readonly OfflineLoadedRecord[]>>;
+  recordCount(name: string): Promise<OfflineCallResult<number>>;
   readMeta(name: string): Promise<OfflineCallResult<unknown>>;
   bumpMetaVersion(name: string): Promise<OfflineCallResult<null>>;
   listDbs(): Promise<readonly string[]>;
@@ -592,6 +593,23 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
         request.collections,
         request.sequences,
       );
+    } finally {
+      db.close();
+    }
+  }
+
+  async function countRecords(name: string): Promise<number> {
+    const db = await openExistingRaw(name);
+    if (db === null) throw new Error(`Fixture database "${name}" is missing`);
+    try {
+      if (!db.objectStoreNames.contains("records")) {
+        throw new Error(`Fixture database "${name}" has no record store`);
+      }
+      const transaction = db.transaction("records", "readonly");
+      const done = transactionDone(transaction);
+      const count = await requestValue(transaction.objectStore("records").count());
+      await done;
+      return count;
     } finally {
       db.close();
     }
@@ -1504,6 +1522,10 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
 
     loadRecords(request) {
       return capture(() => loadRecords(request));
+    },
+
+    recordCount(name) {
+      return capture(() => countRecords(name));
     },
 
     readMeta(name) {

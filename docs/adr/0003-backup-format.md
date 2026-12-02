@@ -56,6 +56,13 @@ signature and does not prove who created the backup.
 If Web Crypto is unavailable, export and restore report `capability`. The
 format remains readable as JSON without Web Crypto.
 
+Standard `JSON.parse` keeps the last value when one object contains the same
+key twice. The checksum covers the parsed content, so duplicate object keys
+that parsing already collapsed cannot be detected. This caveat applies to
+object fields such as `database` or a record's `value`; duplicate record ids
+and sequence numbers are array-level structural checks and are rejected
+separately.
+
 ### Restore
 
 `restoreBackup(backup, { name })` first validates the complete backup without
@@ -84,9 +91,9 @@ The restored database keeps the source `dbId`, collections, sequence counters,
 committed version, creation time, values, and order. The destination `name` is
 the only changed field; the same name may be used in a fresh browser profile.
 
-On any failure after the destination was created, only that destination is
-deleted, its lock is released, and the original typed error is rethrown, so a
-retry with the same name works. Existing databases are never overwritten
+On any caught failure, only a destination created by that call is deleted, its
+lock is released, and the original typed error is rethrown, so a retry with the
+same name works. Existing databases are never overwritten
 (`already_exists`). The caller switches explicitly by closing the old handle
 and using the returned handle.
 
