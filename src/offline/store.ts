@@ -1,5 +1,6 @@
 import type { Key, Row } from "../types.js";
 import { isValidKey, snapshotRecord } from "../validate.js";
+import { RECORD_CHECKSUM_ALGORITHM, recordChecksum } from "./checksum.js";
 import {
   OfflineBusyError,
   OfflineCapabilityError,
@@ -9,7 +10,8 @@ import {
   toOfflineError,
 } from "./errors.js";
 
-export const FORMAT_VERSION = 1;
+export const FORMAT_VERSION = 2;
+export const LEGACY_FORMAT_VERSION = 1;
 export const META_STORE = "meta";
 export const RECORD_STORE = "records";
 export const META_KEY = "database";
@@ -22,6 +24,11 @@ export interface StoredMeta {
   readonly sequences: Readonly<Record<string, number>>;
   readonly version: number;
   readonly createdAt: string;
+}
+
+export interface StoredRecordValueV2 {
+  readonly row: Row;
+  readonly checksum: string;
 }
 
 export interface CommittedRecord {
@@ -61,7 +68,26 @@ export function createMeta(name: string, collections: readonly string[]): Stored
   };
 }
 
-export function parseMeta(value: unknown, expectedName: string): StoredMeta {
+export function readFormatVersion(value: unknown): number {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new OfflineCorruptionError("Database metadata is not an object");
+  }
+  const formatVersion = (value as Record<string, unknown>).formatVersion;
+  if (
+    typeof formatVersion !== "number" ||
+    !Number.isSafeInteger(formatVersion) ||
+    formatVersion < 1
+  ) {
+    throw new OfflineCorruptionError("Database format version is invalid");
+  }
+  return formatVersion;
+}
+
+export function parseMeta(
+  value: unknown,
+  expectedName: string,
+  expectedFormatVersion = FORMAT_VERSION,
+): StoredMeta {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     throw new OfflineCorruptionError("Database metadata is not an object");
   }
@@ -81,7 +107,7 @@ export function parseMeta(value: unknown, expectedName: string): StoredMeta {
       `Database format version ${formatVersion} is newer than supported version ${FORMAT_VERSION}`,
     );
   }
-  if (formatVersion !== FORMAT_VERSION) {
+  if (formatVersion !== expectedFormatVersion) {
     throw new OfflineCorruptionError("Database format version is not supported");
   }
 
@@ -345,12 +371,57 @@ export function deleteDatabase(name: string): Promise<void> {
   });
 }
 
-export function parseCommittedRecords(
+function parseRecordValue(
+  value: unknown,
+  formatVersion: number,
+): Row & { id: Key } {
+  if (formatVersion === LEGACY_FORMAT_VERSION) {
+    try {
+      return snapshotRecord(value);
+    } catch (error) {
+      throw new OfflineCorruptionError("Database record value is invalid", {
+        cause: error,
+      });
+    }
+  }
+  if (formatVersion !== FORMAT_VERSION) {
+    throw new OfflineCorruptionError("Database record format is not supported");
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new OfflineCorruptionError("Database record envelope is invalid");
+  }
+  const keys = Reflect.ownKeys(value);
+  if (
+    keys.length !== 2 ||
+    !keys.includes("row") ||
+    !keys.includes("checksum")
+  ) {
+    throw new OfflineCorruptionError("Database record envelope has unexpected fields");
+  }
+  const envelope = value as Record<string, unknown>;
+  const checksum = envelope.checksum;
+  if (
+    typeof checksum !== "string" ||
+    !/^[0-9a-f]{64}$/.test(checksum)
+  ) {
+    throw new OfflineCorruptionError("Database record checksum is invalid");
+  }
+  try {
+    return snapshotRecord(envelope.row);
+  } catch (error) {
+    throw new OfflineCorruptionError("Database record value is invalid", {
+      cause: error,
+    });
+  }
+}
+
+export async function parseCommittedRecords(
   keys: readonly unknown[],
   values: readonly unknown[],
   collections: readonly string[],
   sequences: Readonly<Record<string, number>>,
-): CommittedRecord[] {
+  formatVersion = FORMAT_VERSION,
+): Promise<CommittedRecord[]> {
   if (keys.length !== values.length) {
     throw new OfflineCorruptionError("Database record keys and values do not match");
   }
@@ -412,13 +483,20 @@ export function parseCommittedRecords(
       );
     }
 
-    let row: Row & { id: Key };
-    try {
-      row = snapshotRecord(values[index]);
-    } catch (error) {
-      throw new OfflineCorruptionError("Database record value is invalid", {
-        cause: error,
-      });
+    const row = parseRecordValue(values[index], formatVersion);
+    if (formatVersion === FORMAT_VERSION) {
+      const checksum = (values[index] as StoredRecordValueV2).checksum;
+      let expected: string;
+      try {
+        expected = await recordChecksum(collection, sequence, id, row);
+      } catch (error) {
+        throw new OfflineCorruptionError("Database record checksum could not be verified", {
+          cause: error,
+        });
+      }
+      if (checksum !== expected) {
+        throw new OfflineCorruptionError("Database record checksum does not match");
+      }
     }
     if (row.id !== id) {
       throw new OfflineCorruptionError("Database record id does not match its key");
@@ -458,6 +536,7 @@ export async function readCommittedRecords(
   db: IDBDatabase,
   collections: readonly string[],
   sequences: Readonly<Record<string, number>>,
+  formatVersion = FORMAT_VERSION,
 ): Promise<readonly CommittedRecord[]> {
   if (!db.objectStoreNames.contains(RECORD_STORE)) {
     throw new OfflineCorruptionError("Database record store is missing");
@@ -472,7 +551,13 @@ export async function readCommittedRecords(
       requestResult(store.getAll()),
     ]);
     await done;
-    return parseCommittedRecords(keys, values, collections, sequences);
+    return await parseCommittedRecords(
+      keys,
+      values,
+      collections,
+      sequences,
+      formatVersion,
+    );
   } catch (error) {
     done.catch(() => {});
     throw error;

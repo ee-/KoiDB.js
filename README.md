@@ -237,8 +237,53 @@ an existing database; `openOfflineDb` never creates one. Errors extend
 second window receives `busy` and can retry after the owner exits.
 
 Records are keyed by `[collection, sequence, id]` so persisted insertion order
-does not depend on ids. The v1 format and ordering rules are documented in
+does not depend on ids. The current database format is **v2**: each record value
+is `{ row, checksum }`, where the lowercase SHA-256 checksum covers canonical
+`{collection, sequence, id, value}`. The v1 candidate format has the same key but
+stores the row directly and has no per-record checksum. `openOfflineDb`
+validates and migrates v1 in place to v2; see `MIGRATION.md` and
 `docs/adr/0002-offline-format.md`.
+
+Downgrade is refused: a v1 client opening a v2 database reports
+`OfflineFormatTooNewError` / `format_too_new` before reads or writes and must not
+delete, recreate, or downgrade it. Current clients read v1 only to migrate and
+never write it. `FORMAT_VERSION` (2), `LEGACY_FORMAT_VERSION` (1),
+`BACKUP_FORMAT_VERSION` (2), and `OFFLINE_ERROR_CODES` are exported from
+`koidb/offline`; error codes are `capability`, `permission`, `busy`,
+`not_found`, `already_exists`, `format_too_new`, `corruption`, `quota`, and
+`conflict`.
+
+### Upgrade and recovery
+
+Opening a v1 database first writes a complete v1 recovery backup to the
+separate IndexedDB database `koidb:recovery:${name}` (store `backup`, key
+`"backup"`), then rewrites records and metadata in one strict transaction and
+verifies the result. The copy is kept until verification and then deleted. A
+quota failure, transaction abort, page exit, or browser exit before `complete`
+leaves the v1 database intact and the copy available. A cleanup interruption
+after v2 is committed leaves a verified v2 database; the next v2 open clears the
+stale copy.
+
+```ts
+import {
+  clearMigrationRecovery,
+  readMigrationRecovery,
+  restoreBackup,
+} from "koidb/offline";
+
+const recovery = await readMigrationRecovery("orders");
+if (recovery) {
+  const restored = await restoreBackup(recovery, { name: "orders-recovered" });
+  // Compare records, order, sequences and version before switching.
+  await restored.close();
+}
+await clearMigrationRecovery("orders");
+```
+
+`readMigrationRecovery` returns a standard v1 backup or `null`; `restoreBackup`
+accepts it and writes a v2 database under a new name. Recovery never overwrites
+an existing database. Migration needs enough space for the recovery copy and
+requires Web Crypto for checksums.
 
 ### Backup and restore
 
@@ -261,10 +306,14 @@ const orders = restored.collection<Order>("orders");
 // Use `restored` from here on. The old handle is closed.
 ```
 
-The backup contains the format name and version, database id, source name,
-collection order, per-collection sequence counters, committed version, creation
-time, every record in persisted order, and a SHA-256 checksum over canonical
-content. It is self-contained and does not reference the source site.
+The current backup is format **v2**. It contains the format name/version,
+database format version, database id, source name, collection order,
+per-collection sequence counters, committed version, creation time, every record
+in persisted order with its per-record SHA-256 checksum, and a top-level
+SHA-256 checksum over canonical content. It is self-contained and does not
+reference the source site. Legacy rc.1 v1 backups are accepted as read-only
+input and are restored as v2; v2 backups are refused by v1 clients as
+`format_too_new`.
 
 `restoreBackup(backup, { name })` validates the entire backup before opening
 IndexedDB, creates a new database under an unused name, writes metadata and all
@@ -314,6 +363,8 @@ npm run test:acceptance # node:test acceptance suite (tsx)
 npm run test:browser    # esbuild + Playwright Chromium run
 npm run test:offline    # build + Playwright Chromium offline suite
 npm run test:fault      # seeded interruption/quota scenarios only
+npm run test:upgrade    # real rc.1 fixture migration/recovery/downgrade only
+npm run test:upgrade:chrome # same upgrade suite with Chrome Stable
 npm run test:chrome     # offline suite with installed Chrome Stable (optional)
 npm run test:chrome:required # same, but fail if Chrome Stable is missing
 npm run test:seeds      # differential seeds + order backfill in Node
@@ -377,7 +428,9 @@ KOIDB_FAULT_SEED=all npm run test:fault
 ```
 
 The same seeds run inside `npm run test:offline`, `npm run test:chrome:required`,
-and the packed-tarball offline suite.
+and the packed-tarball offline suite. `npm run test:upgrade` replays the real
+rc.1 fixture migration, backup restore, recovery failures, and real v1-client
+downgrade refusal; it is also included in the normal and packed offline suites.
 
 ## Scenario replay
 

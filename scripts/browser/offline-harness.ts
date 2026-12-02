@@ -34,6 +34,8 @@ interface OfflineApi {
   probeOfflineSupport(): Promise<OfflineSupport>;
   createOfflineDb(options: OfflineDbOptions): Promise<OfflineDatabase>;
   openOfflineDb(options: { readonly name: string }): Promise<OfflineDatabase>;
+  readMigrationRecovery(name: string): Promise<OfflineBackup | null>;
+  clearMigrationRecovery(name: string): Promise<void>;
   restoreBackup(
     backup: OfflineBackup | string,
     options: RestoreBackupOptions,
@@ -45,6 +47,7 @@ interface OfflineStoreApi {
     db: IDBDatabase,
     collections: readonly string[],
     sequences: Readonly<Record<string, number>>,
+    formatVersion?: number,
   ): Promise<readonly CommittedRecord[]>;
 }
 
@@ -249,7 +252,13 @@ function applyRanges(
   return next;
 }
 
-export type CommitFailureMode = "none" | "quota" | "abort" | "async-quota";
+export type CommitFailureMode =
+  | "none"
+  | "quota"
+  | "abort"
+  | "async-quota"
+  | "abort-after-meta";
+export type RecoveryFailureMode = "none" | "open" | "write" | "cleanup";
 
 // Harness-only interruption points used by the seeded fault suite. The
 // production entry never installs these hooks; they patch this page's IDB
@@ -273,6 +282,8 @@ export interface OfflineTestApi {
     readonly name: string;
   }): Promise<OfflineCallResult<{ readonly handle: number; readonly info: OfflineInfo }>>;
   exportBackup(handle: number): Promise<OfflineCallResult<OfflineBackup>>;
+  recovery(name: string): Promise<OfflineCallResult<OfflineBackup | null>>;
+  clearRecovery(name: string): Promise<OfflineCallResult<null>>;
   resetTransactions(): Promise<OfflineCallResult<null>>;
   transactions(): Promise<OfflineCallResult<readonly OfflineTransactionFact[]>>;
   close(handle: number): Promise<OfflineCallResult<null>>;
@@ -327,6 +338,7 @@ export interface OfflineTestApi {
     readonly name: string;
     readonly collections: readonly string[];
     readonly sequences: Readonly<Record<string, number>>;
+    readonly formatVersion?: number;
   }): Promise<OfflineCallResult<readonly OfflineLoadedRecord[]>>;
   recordCount(name: string): Promise<OfflineCallResult<number>>;
   readMeta(name: string): Promise<OfflineCallResult<unknown>>;
@@ -374,6 +386,7 @@ export interface OfflineTestApi {
   installCommitFailureInjection(): Promise<OfflineCallResult<null>>;
   setCommitFailureMode(mode: CommitFailureMode): Promise<OfflineCallResult<null>>;
   removeCommitFailureInjection(): Promise<OfflineCallResult<null>>;
+  setRecoveryFailure(mode: RecoveryFailureMode): Promise<OfflineCallResult<null>>;
   installMidTransactionBlock(): Promise<OfflineCallResult<null>>;
   isMidTransactionBlocked(): Promise<OfflineCallResult<boolean>>;
   removeMidTransactionBlock(): Promise<OfflineCallResult<null>>;
@@ -624,6 +637,7 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
     readonly name: string;
     readonly collections: readonly string[];
     readonly sequences: Readonly<Record<string, number>>;
+    readonly formatVersion?: number;
   }): Promise<readonly OfflineLoadedRecord[]> {
     const db = await openExistingRaw(request.name);
     if (db === null) throw new Error(`Fixture database "${request.name}" is missing`);
@@ -632,6 +646,7 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
         db,
         request.collections,
         request.sequences,
+        request.formatVersion ?? 2,
       );
     } finally {
       db.close();
@@ -923,6 +938,16 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
           }
         };
       }
+      if (failureMode === "abort-after-meta" && this.name === "meta") {
+        failureMode = "none";
+        request.onsuccess = () => {
+          try {
+            this.transaction.abort();
+          } catch {
+            // The transaction may already be aborting.
+          }
+        };
+      }
       if (failureMode === "async-quota" && this.name === "records") {
         failureMode = "none";
         request.onsuccess = () => {
@@ -966,6 +991,63 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
     failureInstalled = false;
     failureMode = "none";
     forcedTransactionErrors = new WeakMap<IDBTransaction, DOMException>();
+  }
+
+  let recoveryFailureMode: RecoveryFailureMode = "none";
+  let recoveryFailureInstalled = false;
+
+  function setRecoveryFailure(mode: RecoveryFailureMode): void {
+    if (!recoveryFailureInstalled) {
+      const factoryPrototype = IDBFactory.prototype;
+      const originalOpen: unknown = Reflect.get(factoryPrototype, "open");
+      const originalDelete: unknown = Reflect.get(factoryPrototype, "deleteDatabase");
+      const storePrototype = IDBObjectStore.prototype;
+      const originalPut: unknown = Reflect.get(storePrototype, "put");
+      if (
+        typeof originalOpen !== "function" ||
+        typeof originalDelete !== "function" ||
+        typeof originalPut !== "function"
+      ) {
+        throw new Error("Migration recovery injection points are not available");
+      }
+      const recoveryName = (value: unknown): boolean =>
+        typeof value === "string" && value.startsWith("koidb:recovery:");
+      Object.defineProperty(factoryPrototype, "open", {
+        value: function (this: IDBFactory, ...args: unknown[]): IDBOpenDBRequest {
+          if (recoveryFailureMode === "open" && recoveryName(args[0])) {
+            throw new DOMException("recovery open quota", "QuotaExceededError");
+          }
+          return Reflect.apply(originalOpen, this, args) as IDBOpenDBRequest;
+        },
+        configurable: true,
+        writable: true,
+      });
+      Object.defineProperty(factoryPrototype, "deleteDatabase", {
+        value: function (this: IDBFactory, ...args: unknown[]): IDBOpenDBRequest {
+          if (recoveryFailureMode === "cleanup" && recoveryName(args[0])) {
+            throw new DOMException("recovery cleanup quota", "QuotaExceededError");
+          }
+          return Reflect.apply(originalDelete, this, args) as IDBOpenDBRequest;
+        },
+        configurable: true,
+        writable: true,
+      });
+      Object.defineProperty(storePrototype, "put", {
+        value: function (this: IDBObjectStore, ...args: unknown[]): IDBRequest<IDBValidKey> {
+          if (
+            recoveryFailureMode === "write" &&
+            this.name === "backup"
+          ) {
+            throw new DOMException("recovery write quota", "QuotaExceededError");
+          }
+          return Reflect.apply(originalPut, this, args) as IDBRequest<IDBValidKey>;
+        },
+        configurable: true,
+        writable: true,
+      });
+      recoveryFailureInstalled = true;
+    }
+    recoveryFailureMode = mode;
   }
 
   let midBlockOriginal: unknown;
@@ -1550,6 +1632,17 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
       return capture(() => getDb(handle).exportBackup());
     },
 
+    recovery(name) {
+      return capture(() => api.readMigrationRecovery(name));
+    },
+
+    clearRecovery(name) {
+      return capture(async () => {
+        await api.clearMigrationRecovery(name);
+        return null;
+      });
+    },
+
     resetTransactions() {
       return capture(() => {
         completionTransactions = [];
@@ -1816,6 +1909,13 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
     removeCommitFailureInjection() {
       return capture(() => {
         removeCommitFailureInjection();
+        return null;
+      });
+    },
+
+    setRecoveryFailure(mode) {
+      return capture(() => {
+        setRecoveryFailure(mode);
         return null;
       });
     },
