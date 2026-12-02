@@ -14,7 +14,7 @@ import type {
   OfflineSupport,
 } from "../../src/offline/index.js";
 import type { CommittedRecord } from "../../src/offline/store.js";
-import type { Key, Row } from "../../src/types.js";
+import type { Key, Row, Scalar } from "../../src/types.js";
 
 interface OfflineApi {
   readonly OfflineError: typeof OfflineError;
@@ -81,6 +81,50 @@ export interface OfflineSeedRecord {
   readonly value: unknown;
 }
 
+export type TestRecord = { readonly id: Key; [field: string]: Scalar };
+
+export type OfflineBatchOperation =
+  | {
+      readonly kind: "insert";
+      readonly collection: string;
+      readonly record: TestRecord;
+    }
+  | {
+      readonly kind: "update";
+      readonly collection: string;
+      readonly id: Key;
+      readonly patch: Record<string, Scalar>;
+    }
+  | { readonly kind: "delete"; readonly collection: string; readonly id: Key }
+  | { readonly kind: "get"; readonly collection: string; readonly id: Key }
+  | {
+      readonly kind: "query";
+      readonly collection: string;
+      readonly conditions: Record<string, Scalar>;
+    }
+  | { readonly kind: "throw" };
+
+export interface OfflineBatchResult {
+  readonly version: number;
+  readonly reads: readonly unknown[];
+  readonly completeFired: boolean;
+}
+
+export interface OfflineStartedBatch {
+  readonly pending: number;
+  readonly before: unknown;
+}
+
+export interface OfflineQueryRequest {
+  readonly collection: string;
+  readonly conditions?: Record<string, Scalar>;
+  readonly orderBy?: string;
+  readonly direction?: "asc" | "desc";
+  readonly limit?: number;
+}
+
+export type CommitFailureMode = "none" | "quota" | "abort";
+
 export interface OfflineTestApi {
   probe(): Promise<OfflineSupport>;
   create(options: {
@@ -114,8 +158,39 @@ export interface OfflineTestApi {
     readonly sequences: Readonly<Record<string, number>>;
   }): Promise<OfflineCallResult<readonly OfflineLoadedRecord[]>>;
   readMeta(name: string): Promise<OfflineCallResult<unknown>>;
+  bumpMetaVersion(name: string): Promise<OfflineCallResult<null>>;
   listDbs(): Promise<readonly string[]>;
   errorClassFacts(): Promise<readonly OfflineErrorClassFact[]>;
+  read(
+    handle: number,
+    collection: string,
+    id: Key,
+  ): Promise<OfflineCallResult<unknown>>;
+  query(
+    handle: number,
+    request: OfflineQueryRequest,
+  ): Promise<OfflineCallResult<readonly unknown[]>>;
+  version(handle: number): Promise<OfflineCallResult<number>>;
+  batch(
+    handle: number,
+    operations: readonly OfflineBatchOperation[],
+  ): Promise<OfflineCallResult<OfflineBatchResult>>;
+  startBatch(
+    handle: number,
+    operations: readonly OfflineBatchOperation[],
+    observe?: { readonly collection: string; readonly id: Key },
+  ): Promise<OfflineCallResult<OfflineStartedBatch>>;
+  startBatchBlocking(
+    handle: number,
+    operations: readonly OfflineBatchOperation[],
+  ): Promise<OfflineCallResult<number>>;
+  awaitBatch(pending: number): Promise<OfflineCallResult<OfflineBatchResult>>;
+  batchThenable(handle: number): Promise<OfflineCallResult<null>>;
+  installCompletionProbe(): Promise<OfflineCallResult<null>>;
+  removeCompletionProbe(): Promise<OfflineCallResult<null>>;
+  installCommitFailureInjection(): Promise<OfflineCallResult<null>>;
+  setCommitFailureMode(mode: CommitFailureMode): Promise<OfflineCallResult<null>>;
+  removeCommitFailureInjection(): Promise<OfflineCallResult<null>>;
 }
 
 declare global {
@@ -346,6 +421,250 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
     }
   }
 
+  async function bumpMetaVersion(name: string): Promise<void> {
+    const db = await openExistingRaw(name);
+    if (db === null) throw new Error(`Fixture database "${name}" is missing`);
+    try {
+      const transaction = db.transaction("meta", "readwrite");
+      const done = transactionDone(transaction);
+      const store = transaction.objectStore("meta");
+      const request = store.get("database");
+      request.onsuccess = () => {
+        const meta = request.result;
+        if (typeof meta !== "object" || meta === null) {
+          try {
+            transaction.abort();
+          } catch {
+            // The transaction may already be aborting.
+          }
+          return;
+        }
+        const version = Reflect.get(meta, "version");
+        if (typeof version !== "number") {
+          try {
+            transaction.abort();
+          } catch {
+            // The transaction may already be aborting.
+          }
+          return;
+        }
+        store.put({ ...meta, version: version + 1 }, "database");
+      };
+      await done;
+    } finally {
+      db.close();
+    }
+  }
+
+  function getDb(handle: number): OfflineDatabase {
+    const db = handles.get(handle);
+    if (db === undefined) throw new Error(`Unknown offline handle ${handle}`);
+    return db;
+  }
+
+  let completionOriginal: unknown;
+  let completionInstalled = false;
+
+  function installCompletionProbe(): void {
+    if (completionInstalled) return;
+    const prototype = IDBDatabase.prototype;
+    const original: unknown = Reflect.get(prototype, "transaction");
+    if (typeof original !== "function") {
+      throw new Error("IDBDatabase.transaction is not available");
+    }
+    completionOriginal = original;
+    const replacement = function (
+      this: IDBDatabase,
+      ...args: unknown[]
+    ): IDBTransaction {
+      const transaction: IDBTransaction = Reflect.apply(original, this, args);
+      return new Proxy(transaction, {
+        get(proxyTarget, property) {
+          if (property === "oncomplete") {
+            return Reflect.get(proxyTarget, property, proxyTarget);
+          }
+          const value: unknown = Reflect.get(proxyTarget, property, proxyTarget);
+          return typeof value === "function" ? value.bind(proxyTarget) : value;
+        },
+        set(proxyTarget, property, value) {
+          if (property === "oncomplete" && typeof value === "function") {
+            const wrapped = function (event: Event) {
+              Reflect.set(target, "__offlineCompleteFired", true);
+              return Reflect.apply(value, proxyTarget, [event]);
+            };
+            return Reflect.set(proxyTarget, property, wrapped, proxyTarget);
+          }
+          return Reflect.set(proxyTarget, property, value, proxyTarget);
+        },
+      });
+    };
+    Object.defineProperty(prototype, "transaction", {
+      value: replacement,
+      configurable: true,
+      writable: true,
+    });
+    completionInstalled = true;
+  }
+
+  function removeCompletionProbe(): void {
+    if (!completionInstalled) return;
+    Object.defineProperty(IDBDatabase.prototype, "transaction", {
+      value: completionOriginal,
+      configurable: true,
+      writable: true,
+    });
+    completionInstalled = false;
+    Reflect.set(target, "__offlineCompleteFired", false);
+  }
+
+  let failureOriginal: unknown;
+  let failureInstalled = false;
+  let failureMode: CommitFailureMode = "none";
+
+  function installCommitFailureInjection(): void {
+    if (failureInstalled) return;
+    const prototype = IDBObjectStore.prototype;
+    const original: unknown = Reflect.get(prototype, "put");
+    if (typeof original !== "function") {
+      throw new Error("IDBObjectStore.put is not available");
+    }
+    failureOriginal = original;
+    const replacement = function (
+      this: IDBObjectStore,
+      ...args: unknown[]
+    ): IDBRequest<IDBValidKey> {
+      if (failureMode === "quota" && this.name === "meta") {
+        throw new DOMException("quota", "QuotaExceededError");
+      }
+      const request: IDBRequest<IDBValidKey> = Reflect.apply(original, this, args);
+      if (failureMode === "abort" && this.name === "records") {
+        failureMode = "none";
+        request.onsuccess = () => {
+          try {
+            this.transaction.abort();
+          } catch {
+            // The transaction may already be aborting.
+          }
+        };
+      }
+      return request;
+    };
+    Object.defineProperty(prototype, "put", {
+      value: replacement,
+      configurable: true,
+      writable: true,
+    });
+    failureInstalled = true;
+  }
+
+  function setCommitFailureMode(mode: CommitFailureMode): void {
+    failureMode = mode;
+  }
+
+  function removeCommitFailureInjection(): void {
+    if (!failureInstalled) return;
+    Object.defineProperty(IDBObjectStore.prototype, "put", {
+      value: failureOriginal,
+      configurable: true,
+      writable: true,
+    });
+    failureInstalled = false;
+    failureMode = "none";
+  }
+
+  async function executeBatch(
+    db: OfflineDatabase,
+    operations: readonly OfflineBatchOperation[],
+  ): Promise<OfflineBatchResult> {
+    const reads: unknown[] = [];
+    if (completionInstalled) {
+      Reflect.set(target, "__offlineCompleteFired", false);
+    }
+    const result = await db.batch((transaction) => {
+      for (const operation of operations) {
+        switch (operation.kind) {
+          case "insert":
+            transaction
+              .collection<TestRecord>(operation.collection)
+              .insert(operation.record);
+            break;
+          case "update":
+            transaction
+              .collection<TestRecord>(operation.collection)
+              .update(operation.id, operation.patch);
+            break;
+          case "delete":
+            transaction
+              .collection<TestRecord>(operation.collection)
+              .delete(operation.id);
+            break;
+          case "get":
+            reads.push(
+              transaction
+                .collection<TestRecord>(operation.collection)
+                .get(operation.id),
+            );
+            break;
+          case "query":
+            reads.push(
+              transaction
+                .collection<TestRecord>(operation.collection)
+                .where(operation.conditions)
+                .exec(),
+            );
+            break;
+          case "throw":
+            throw new Error("Harness-injected batch failure");
+        }
+      }
+    });
+    return {
+      version: result.version,
+      reads,
+      completeFired: Reflect.get(target, "__offlineCompleteFired") === true,
+    };
+  }
+
+  const pendingBatches = new Map<number, Promise<OfflineBatchResult>>();
+  let nextPending = 1;
+
+  function beginBatch(
+    db: OfflineDatabase,
+    operations: readonly OfflineBatchOperation[],
+  ): number {
+    const pending = nextPending;
+    nextPending += 1;
+    const promise = executeBatch(db, operations);
+    promise.catch(() => {});
+    pendingBatches.set(pending, promise);
+    return pending;
+  }
+
+  async function finishBatch(pending: number): Promise<OfflineBatchResult> {
+    const promise = pendingBatches.get(pending);
+    if (promise === undefined) {
+      throw new Error(`Unknown pending batch ${pending}`);
+    }
+    pendingBatches.delete(pending);
+    return await promise;
+  }
+
+  function runQuery(
+    handle: number,
+    request: OfflineQueryRequest,
+  ): readonly unknown[] {
+    let query = getDb(handle)
+      .collection<TestRecord>(request.collection)
+      .where(request.conditions ?? {});
+    if (request.orderBy !== undefined) {
+      query = query.orderBy(request.orderBy, request.direction ?? "asc");
+    }
+    if (request.limit !== undefined) {
+      query = query.limit(request.limit);
+    }
+    return query.exec();
+  }
+
   target.__koidbOffline = {
     probe() {
       return api.probeOfflineSupport();
@@ -408,6 +727,100 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
 
     readMeta(name) {
       return capture(() => readMeta(name));
+    },
+
+    bumpMetaVersion(name) {
+      return capture(async () => {
+        await bumpMetaVersion(name);
+        return null;
+      });
+    },
+
+    read(handle, collection, id) {
+      return capture(() => getDb(handle).collection<TestRecord>(collection).get(id));
+    },
+
+    query(handle, request) {
+      return capture(() => runQuery(handle, request));
+    },
+
+    version(handle) {
+      return capture(() => getDb(handle).version);
+    },
+
+    batch(handle, operations) {
+      return capture(() => executeBatch(getDb(handle), operations));
+    },
+
+    startBatch(handle, operations, observe) {
+      return capture(() => {
+        const db = getDb(handle);
+        const pending = beginBatch(db, operations);
+        const before =
+          observe === undefined
+            ? undefined
+            : db.collection<TestRecord>(observe.collection).get(observe.id);
+        return { pending, before };
+      });
+    },
+
+    startBatchBlocking(handle, operations) {
+      return capture(() => {
+        const db = getDb(handle);
+        const pending = beginBatch(db, operations);
+        const until = performance.now() + 2_000;
+        while (performance.now() < until) {
+          // Harness-only: keep the page task active so the batch callback
+          // cannot run before the test kills the browser.
+        }
+        return pending;
+      });
+    },
+
+    awaitBatch(pending) {
+      return capture(() => finishBatch(pending));
+    },
+
+    batchThenable(handle) {
+      return capture(async () => {
+        await getDb(handle).batch(() => Promise.resolve(null));
+        return null;
+      });
+    },
+
+    installCompletionProbe() {
+      return capture(() => {
+        installCompletionProbe();
+        return null;
+      });
+    },
+
+    removeCompletionProbe() {
+      return capture(() => {
+        removeCompletionProbe();
+        return null;
+      });
+    },
+
+    installCommitFailureInjection() {
+      return capture(() => {
+        installCommitFailureInjection();
+        return null;
+      });
+    },
+
+    setCommitFailureMode(mode) {
+      return capture(() => {
+        setCommitFailureMode(mode);
+        return null;
+      });
+    },
+
+    removeCommitFailureInjection() {
+      return capture(() => {
+        removeCommitFailureInjection();
+        return null;
+      });
     },
 
     async listDbs() {
