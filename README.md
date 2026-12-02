@@ -33,6 +33,9 @@ orders.get("o-1"); // { id: "o-1", ... }
 const pending = orders.where({ status: "open" }).orderBy("amount", "desc").limit(10);
 pending.exec(); // fresh copies of the current top 10
 
+const midRange = orders.range("amount", { gte: 10, lt: 100 }).orderBy("amount", "asc");
+midRange.exec(); // fresh copies ordered by amount, then key
+
 orders.update("o-1", { status: "paid" }); // true
 orders.delete("o-1"); // true
 orders.get("o-1"); // undefined
@@ -99,10 +102,26 @@ stop(); // idempotent; no further notifications
   O(1).
 - `collection.where(conditions)` starts an immutable query. Conditions are flat
   scalar equality tests, combined with AND, including repeated `where` calls.
+- `collection.range(field, bounds)` and `query.range(field, bounds)` add a
+  typed range condition. `bounds` is a flat object with at least one of `gt`,
+  `gte`, `lt`, or `lte`; each bound is one scalar. The object must be a plain
+  object with enumerable data properties. `gt` with `gte`, `lt` with `lte`,
+  empty bounds, unknown keys, accessors, and non-scalar values throw at the
+  call boundary. Contradictory bounds such as `{ gt: 10, lt: 2 }` are valid
+  and match nothing. Bounds are snapshotted when `range` is called. A record
+  whose field is missing never matches a range. `null` is a value, so it does
+  match: values rank missing, then `null`, `false`, `true`, numbers, and
+  strings. Bounds compare in that same order, so `{ gte: null }` includes
+  `null` and every present value, while `{ gt: null, lte: false }` matches only
+  `false`. Open and closed bounds are strict and inclusive respectively, and
+  repeated `range` or `where` calls are ANDed.
 - `query.orderBy(field, direction)` orders one field. Ascending ranks missing,
   `null`, booleans (`false` first), numbers, then strings by UTF-16 code unit.
   Descending reverses only that primary order; ties always use the key ascending,
-  with numeric keys before string keys.
+  with numeric keys before string keys. Without `orderBy`, a range query keeps
+  insertion order. An ordered range is served by a lazy per-collection field
+  index when `orderBy` names the same field; any other shape falls back to a
+  full scan. Both paths return the same ordered result.
 - `query.limit(n)` keeps at most a non-negative safe integer count after
   filtering and ordering. `query.exec()` reads current collection state and
   returns fresh record copies; queries can be reused and derived.
@@ -125,8 +144,9 @@ stop(); // idempotent; no further notifications
   queued notifications. Subscribing inside `db.batch` is rejected and poisons
   the batch; queries created inside a batch also reject subscription.
 
-The `Query<T>` interface is exported for annotating reusable queries and its
-`subscribe` method returns the unsubscribe function.
+The `Query<T>` interface is exported for annotating reusable queries and
+`Range<T>` for reusable bounds; `query.subscribe` returns the unsubscribe
+function.
 
 String and numeric keys are distinct: `"1"` and `1` address different records,
 including for update and delete.
@@ -172,6 +192,7 @@ Reads use `db.collection`; writes exist only in `db.batch`:
 const orders = reopened.collection<Order>("orders");
 orders.get("o-1");
 orders.where({ status: "open" }).orderBy("amount", "desc").limit(10).exec();
+orders.range("amount", { gte: 10, lt: 100 }).orderBy("amount", "asc").exec();
 
 const { version } = await reopened.batch((tx) => {
   tx.collection<Order>("orders").insert({ id: "o-2", status: "open", amount: 42 });
@@ -179,6 +200,9 @@ const { version } = await reopened.batch((tx) => {
 });
 await reopened.close();
 ```
+
+Offline range queries scan the committed rows, or the batch's staged rows inside
+`db.batch`; the in-memory secondary index is not used in the durable path.
 
 A batch callback runs synchronously and stages cross-collection writes.
 Data-changing batches use one `readwrite` IndexedDB transaction with

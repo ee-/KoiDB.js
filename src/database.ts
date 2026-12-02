@@ -6,6 +6,7 @@ import {
   type CommitDelta,
   type RowMap,
 } from "./internal.js";
+import { RangeIndex, type RangeIndexAccess } from "./range-index.js";
 import {
   SubscriptionStore,
   type QuerySubscriptionHost,
@@ -29,6 +30,7 @@ import {
 
 export class DatabaseImpl implements Database, QuerySubscriptionHost {
   #collections = new Map<string, RowMap>();
+  #rangeIndexes = new Map<string, Map<string, RangeIndex>>();
   #version = 0;
   #batchActive = false;
   #activeTransaction: TransactionImpl | undefined;
@@ -134,6 +136,27 @@ export class DatabaseImpl implements Database, QuerySubscriptionHost {
     return rows;
   }
 
+  rangeAccess(name: string): RangeIndexAccess {
+    return {
+      rows: () => this.rowsOf(name),
+      index: (field) => this.#rangeIndex(name, field),
+    };
+  }
+
+  #rangeIndex(name: string, field: string): RangeIndex {
+    let fields = this.#rangeIndexes.get(name);
+    if (fields === undefined) {
+      fields = new Map();
+      this.#rangeIndexes.set(name, fields);
+    }
+    let index = fields.get(field);
+    if (index === undefined) {
+      index = new RangeIndex(field);
+      fields.set(field, index);
+    }
+    return index;
+  }
+
   insertRecord(name: string, record: unknown): void {
     this.#assertDirectWrite();
     const snapshot = snapshotRecord(record);
@@ -195,6 +218,15 @@ export class DatabaseImpl implements Database, QuerySubscriptionHost {
         for (const [id, delta] of deltas) {
           if (delta.after === undefined) rows.delete(id);
           else rows.set(id, delta.after);
+        }
+      }
+    }
+    for (const [name, deltas] of changes) {
+      const indexes = this.#rangeIndexes.get(name);
+      if (indexes === undefined) continue;
+      for (const index of indexes.values()) {
+        for (const [id, delta] of deltas) {
+          index.applyDelta(id, delta.before, delta.after);
         }
       }
     }

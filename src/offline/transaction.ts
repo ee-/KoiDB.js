@@ -1,7 +1,7 @@
 import type { CommitChanges, RowDelta } from "../internal.js";
 import { applyPatch, rowsEqual } from "../internal.js";
 import { QueryImpl } from "../query.js";
-import type { CollectionRecord, Key, Query, Row } from "../types.js";
+import type { CollectionRecord, Key, Query, Range, Row } from "../types.js";
 import {
   copyRecord,
   duplicateKeyError,
@@ -416,6 +416,13 @@ class TransactionCollectionImpl<T extends CollectionRecord<T>>
   where(conditions: Partial<T>): Query<T> {
     return this.#transaction.query<T>(this.#name, conditions);
   }
+
+  range<K extends keyof T>(
+    field: K,
+    bounds: Range<Exclude<T[K], undefined>>,
+  ): Query<T> {
+    return this.#transaction.query<T>(this.#name, {}).range(field, bounds);
+  }
 }
 
 class TransactionQuery<T extends CollectionRecord<T>> implements Query<T> {
@@ -430,6 +437,15 @@ class TransactionQuery<T extends CollectionRecord<T>> implements Query<T> {
   where(conditions: Partial<T>): Query<T> {
     return this.#guard(
       () => new TransactionQuery(this.#transaction, this.#query.where(conditions)),
+    );
+  }
+
+  range<K extends keyof T>(
+    field: K,
+    bounds: Range<Exclude<T[K], undefined>>,
+  ): Query<T> {
+    return this.#guard(
+      () => new TransactionQuery(this.#transaction, this.#query.range(field, bounds)),
     );
   }
 
