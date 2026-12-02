@@ -163,8 +163,30 @@ await db.close();
 
 // Later, in another session:
 const reopened = await openOfflineDb({ name: "orders" });
+```
+
+Reads use `db.collection`; writes exist only in `db.batch`:
+
+```ts
+const orders = reopened.collection<Order>("orders");
+orders.get("o-1");
+orders.where({ status: "open" }).orderBy("amount", "desc").limit(10).exec();
+
+const { version } = await reopened.batch((tx) => {
+  tx.collection<Order>("orders").insert({ id: "o-2", status: "open", amount: 42 });
+  tx.collection<Stock>("inventory").update("s-1", { quantity: 7 });
+});
 await reopened.close();
 ```
+
+A batch callback runs synchronously and stages cross-collection writes.
+Data-changing batches use one `readwrite` IndexedDB transaction with
+`durability: "strict"` and resolve only after it fires `complete`; rejected
+batches change nothing. No-op batches—including update-same and a
+delete+reinsert that leaves the rows and order unchanged—resolve immediately
+without opening a transaction. `db.version` increments once per data-changing
+batch. After `close()`, collection handles and `batch` reject; open a new
+session to read again.
 
 Creating and opening require IndexedDB, Web Locks, persistent storage
 permission, and strict IndexedDB durability. `createOfflineDb` never overwrites

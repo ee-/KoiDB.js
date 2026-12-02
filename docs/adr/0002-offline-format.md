@@ -25,6 +25,12 @@ monotonic and never reused. Updates keep the existing sequence. Delete followed
 by reinsert receives a new, larger sequence, which places the record at the end
 of that collection's order.
 
+A batch is a no-op for a collection when its final rows and order match the base
+state. In that case no sequence is consumed and no record or meta operation is
+planned. This includes deleting and reinserting the last record with an
+identical row. A reinsert that changes the order or the row is a normal commit
+and consumes a new sequence.
+
 The `meta` record (key `"database"`) carries one sequence counter per
 collection:
 
@@ -76,7 +82,9 @@ database it created while still holding the exclusive lock.
 
 - Persisted order no longer depends on id ordering.
 - Deletes leave gaps in sequence numbers; that is expected and not compacted.
+- Delete+reinsert of the last unchanged record is a no-op and does not consume a
+  sequence, matching core batch semantics.
 - The sequence counters are part of the format and must be updated atomically
-  with record writes in ticket #10.
+  with record writes.
 - The format is unreleased, so no migration from the earlier
   `[collection, id]` layout is provided.

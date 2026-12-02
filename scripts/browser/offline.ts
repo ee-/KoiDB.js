@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { build } from "esbuild";
-import { chromium, type BrowserContext, type Page } from "playwright";
+import {
+  chromium,
+  type BrowserContext,
+  type ConsoleMessage,
+  type Page,
+} from "playwright";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -10,10 +15,16 @@ import { fileURLToPath } from "node:url";
 import { startStaticServer } from "../support/static-server.js";
 import { isRecord } from "../support/is-record.js";
 import type {
+  CommitFailureMode,
+  OfflineBatchOperation,
+  OfflineBatchResult,
+  OfflineCommitNotifications,
   OfflineErrorClassFact,
   OfflineInfo,
   OfflineLoadedRecord,
   OfflineSeedRecord,
+  OfflineStartedBatch,
+  OfflineTransactionFact,
 } from "./offline-harness.js";
 
 type Channel = "chromium" | "chrome";
@@ -267,6 +278,126 @@ function expectError(result: unknown, code: string, className: string): void {
   assert.ok(classNames.includes("OfflineError"), "error does not extend OfflineError");
 }
 
+function expectRejected(result: unknown): void {
+  if (!isRecord(result) || result.ok !== false) {
+    throw new Error(`Expected rejection, got ${describeResult(result)}`);
+  }
+  if (
+    typeof result.name !== "string" ||
+    typeof result.message !== "string" ||
+    !(result.code === null || typeof result.code === "string") ||
+    !Array.isArray(result.classes)
+  ) {
+    throw new Error(`Malformed rejection: ${describeResult(result)}`);
+  }
+}
+
+function expectBooleanValue(result: unknown): boolean {
+  const value = expectOk(result);
+  if (typeof value !== "boolean") throw new Error("Expected a boolean result");
+  return value;
+}
+
+function expectNotifications(result: unknown): OfflineCommitNotifications {
+  const value = expectOk(result);
+  if (!isRecord(value)) throw new Error("Malformed notifications result");
+  const count = value.count;
+  const lastVersion = value.lastVersion;
+  if (
+    typeof count !== "number" ||
+    !Number.isSafeInteger(count) ||
+    count < 0 ||
+    !(lastVersion === null || (typeof lastVersion === "number" && Number.isSafeInteger(lastVersion)))
+  ) {
+    throw new Error("Malformed notifications result");
+  }
+  return { count, lastVersion };
+}
+
+function expectNumberValue(result: unknown): number {
+  const value = expectOk(result);
+  if (typeof value !== "number" || !Number.isSafeInteger(value)) {
+    throw new Error("Expected a safe integer result");
+  }
+  return value;
+}
+
+function expectBatch(result: unknown): OfflineBatchResult {
+  const value = expectOk(result);
+  if (!isRecord(value)) throw new Error("Malformed batch result");
+  const version = value.version;
+  const reads = value.reads;
+  const completeFired = value.completeFired;
+  const transactionValues = value.transactions;
+  if (
+    typeof version !== "number" ||
+    !Number.isSafeInteger(version) ||
+    !Array.isArray(reads) ||
+    typeof completeFired !== "boolean" ||
+    !Array.isArray(transactionValues)
+  ) {
+    throw new Error("Malformed batch result");
+  }
+  const transactions: OfflineTransactionFact[] = [];
+  for (const entry of transactionValues) {
+    if (!isRecord(entry)) throw new Error("Malformed transaction fact");
+    const stores = entry.stores;
+    const mode = entry.mode;
+    const durability = entry.durability;
+    if (
+      !Array.isArray(stores) ||
+      !stores.every((store) => typeof store === "string") ||
+      typeof mode !== "string" ||
+      !(durability === null || typeof durability === "string")
+    ) {
+      throw new Error("Malformed transaction fact");
+    }
+    transactions.push({
+      stores: stores.filter((store): store is string => typeof store === "string"),
+      mode,
+      durability,
+    });
+  }
+  return { version, reads, completeFired, transactions };
+}
+
+function expectStrictCommit(result: OfflineBatchResult): void {
+  assert.equal(result.transactions.length, 1);
+  const transaction = result.transactions[0];
+  assert.deepEqual(transaction.stores, ["records", "meta"]);
+  assert.equal(transaction.mode, "readwrite");
+  assert.equal(transaction.durability, "strict");
+}
+
+function expectNoTransactions(result: OfflineBatchResult): void {
+  assert.equal(result.transactions.length, 0);
+}
+
+function expectStrictBatch(result: unknown): OfflineBatchResult {
+  const batch = expectBatch(result);
+  expectStrictCommit(batch);
+  return batch;
+}
+
+function expectStarted(result: unknown): OfflineStartedBatch {
+  const value = expectOk(result);
+  if (!isRecord(value)) throw new Error("Malformed started batch");
+  const pending = value.pending;
+  if (typeof pending !== "number" || !Number.isSafeInteger(pending)) {
+    throw new Error("Malformed started batch");
+  }
+  return { pending, before: value.before };
+}
+
+function expectArray(value: unknown): unknown[] {
+  if (!Array.isArray(value)) throw new Error("Expected an array");
+  return value;
+}
+
+function idsOf(rows: readonly unknown[]): unknown[] {
+  return rows.map((row) => (isRecord(row) ? row.id : undefined));
+}
+
 function parseInfo(value: unknown): OfflineInfo {
   if (!isRecord(value)) throw new Error("Malformed database info");
   const name = value.name;
@@ -438,6 +569,25 @@ async function call(page: Page, method: string, arg?: unknown): Promise<unknown>
       return fn.call(api, argument);
     },
     { method, arg },
+  );
+}
+
+async function callArgs(
+  page: Page,
+  method: string,
+  args: readonly unknown[],
+): Promise<unknown> {
+  return page.evaluate(
+    ({ method: name, args: parameters }) => {
+      const api = window.__koidbOffline;
+      if (api === undefined) throw new Error("Offline test API is not installed");
+      const fn: unknown = Reflect.get(api, name);
+      if (typeof fn !== "function") {
+        throw new Error(`Unknown offline test method: ${name}`);
+      }
+      return Reflect.apply(fn, api, parameters);
+    },
+    { method, args },
   );
 }
 
@@ -951,6 +1101,1275 @@ async function main(): Promise<void> {
         );
       });
 
+      expectNull(await callArgs(page, "installCompletionProbe", []));
+
+      await check("durable batch commits orders and stock atomically", async () => {
+        const created = expectCreated(
+          await call(page, "create", {
+            name: "durable",
+            collections: ["orders", "stock"],
+          }),
+        );
+        const handle = created.handle;
+        const batch = expectStrictBatch(
+          await callArgs(page, "batch", [
+            handle,
+            [
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "o1", status: "open", amount: 10 },
+              },
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "o2", status: "open", amount: 20 },
+              },
+              {
+                kind: "insert",
+                collection: "stock",
+                record: { id: "s1", quantity: 100 },
+              },
+              { kind: "get", collection: "orders", id: "o1" },
+              {
+                kind: "query",
+                collection: "orders",
+                conditions: { status: "open" },
+              },
+            ],
+          ]),
+        );
+        assert.equal(batch.version, 1);
+        assert.deepEqual(batch.reads[0], { id: "o1", status: "open", amount: 10 });
+        assert.deepEqual(batch.reads[1], [
+          { id: "o1", status: "open", amount: 10 },
+          { id: "o2", status: "open", amount: 20 },
+        ]);
+        assert.equal(expectNumberValue(await callArgs(page, "version", [handle])), 1);
+        assert.deepEqual(
+          expectOk(await callArgs(page, "read", [handle, "orders", "o1"])),
+          { id: "o1", status: "open", amount: 10 },
+        );
+        assert.deepEqual(
+          expectOk(await callArgs(page, "read", [handle, "stock", "s1"])),
+          { id: "s1", quantity: 100 },
+        );
+        const meta = expectMeta(await call(page, "readMeta", "durable"));
+        assert.equal(meta.version, 1);
+        assert.deepEqual(meta.sequences, { orders: 2, stock: 1 });
+
+        expectNull(await call(page, "close", handle));
+        const reopened = expectCreated(await call(page, "open", { name: "durable" }));
+        assert.equal(reopened.info.version, 1);
+        assert.deepEqual(
+          expectOk(await callArgs(page, "read", [reopened.handle, "orders", "o2"])),
+          { id: "o2", status: "open", amount: 20 },
+        );
+        assert.deepEqual(
+          expectOk(await callArgs(page, "read", [reopened.handle, "stock", "s1"])),
+          { id: "s1", quantity: 100 },
+        );
+        const ordered = expectArray(
+          expectOk(
+            await callArgs(page, "query", [
+              reopened.handle,
+              {
+                collection: "orders",
+                orderBy: "amount",
+                direction: "desc",
+              },
+            ]),
+          ),
+        );
+        assert.deepEqual(ordered, [
+          { id: "o2", status: "open", amount: 20 },
+          { id: "o1", status: "open", amount: 10 },
+        ]);
+        expectNull(await call(page, "close", reopened.handle));
+      });
+
+      await check("reads before commit resolution see old state", async () => {
+        const created = expectCreated(
+          await call(page, "create", {
+            name: "visibility",
+            collections: ["orders", "stock"],
+          }),
+        );
+        const handle = created.handle;
+        expectStrictBatch(
+          await callArgs(page, "batch", [
+            handle,
+            [
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "o1", status: "open" },
+              },
+              {
+                kind: "insert",
+                collection: "stock",
+                record: { id: "s1", quantity: 1 },
+              },
+            ],
+          ]),
+        );
+
+        const started = expectStarted(
+          await callArgs(page, "startBatch", [
+            handle,
+            [
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "o2", status: "open" },
+              },
+              {
+                kind: "insert",
+                collection: "stock",
+                record: { id: "s2", quantity: 2 },
+              },
+              { kind: "get", collection: "orders", id: "o2" },
+            ],
+            { collection: "orders", id: "o2" },
+          ]),
+        );
+        assert.equal(started.before, undefined);
+
+        const committed = expectStrictBatch(
+          await callArgs(page, "awaitBatch", [started.pending]),
+        );
+        assert.equal(committed.version, 2);
+        assert.deepEqual(committed.reads[0], { id: "o2", status: "open" });
+        assert.deepEqual(
+          expectOk(await callArgs(page, "read", [handle, "orders", "o2"])),
+          { id: "o2", status: "open" },
+        );
+        assert.deepEqual(
+          expectOk(await callArgs(page, "read", [handle, "stock", "s2"])),
+          { id: "s2", quantity: 2 },
+        );
+        expectNull(await call(page, "close", handle));
+      });
+
+      await check("sequence order survives reopen and delete-reinsert moves to the end", async () => {
+        const created = expectCreated(
+          await call(page, "create", {
+            name: "ordered-durable",
+            collections: ["orders"],
+          }),
+        );
+        const handle = created.handle;
+        const inserted = expectStrictBatch(
+          await callArgs(page, "batch", [
+            handle,
+            [
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "o1", status: "open", amount: 1 },
+              },
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "o2", status: "open", amount: 2 },
+              },
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "o3", status: "open", amount: 3 },
+              },
+            ],
+          ]),
+        );
+        assert.equal(inserted.version, 1);
+        const firstMeta = expectMeta(await call(page, "readMeta", "ordered-durable"));
+        assert.deepEqual(firstMeta.sequences, { orders: 3 });
+
+        expectNull(await call(page, "close", handle));
+        let reopened = expectCreated(
+          await call(page, "open", { name: "ordered-durable" }),
+        );
+        let rows = expectArray(
+          expectOk(
+            await callArgs(page, "query", [
+              reopened.handle,
+              { collection: "orders" },
+            ]),
+          ),
+        );
+        assert.deepEqual(idsOf(rows), ["o1", "o2", "o3"]);
+        assert.equal(reopened.info.version, 1);
+
+        const moved = expectStrictBatch(
+          await callArgs(page, "batch", [
+            reopened.handle,
+            [
+              { kind: "delete", collection: "orders", id: "o2" },
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "o2", status: "reopened", amount: 22 },
+              },
+            ],
+          ]),
+        );
+        assert.equal(moved.version, 2);
+        const movedMeta = expectMeta(
+          await call(page, "readMeta", "ordered-durable"),
+        );
+        assert.deepEqual(movedMeta.sequences, { orders: 4 });
+        rows = expectArray(
+          expectOk(
+            await callArgs(page, "query", [
+              reopened.handle,
+              { collection: "orders" },
+            ]),
+          ),
+        );
+        assert.deepEqual(idsOf(rows), ["o1", "o3", "o2"]);
+        assert.deepEqual(
+          expectOk(await callArgs(page, "read", [reopened.handle, "orders", "o2"])),
+          { id: "o2", status: "reopened", amount: 22 },
+        );
+
+        expectNull(await call(page, "close", reopened.handle));
+        reopened = expectCreated(
+          await call(page, "open", { name: "ordered-durable" }),
+        );
+        assert.equal(reopened.info.version, 2);
+        rows = expectArray(
+          expectOk(
+            await callArgs(page, "query", [
+              reopened.handle,
+              { collection: "orders" },
+            ]),
+          ),
+        );
+        assert.deepEqual(idsOf(rows), ["o1", "o3", "o2"]);
+        const reopenedMeta = expectMeta(
+          await call(page, "readMeta", "ordered-durable"),
+        );
+        assert.deepEqual(reopenedMeta.sequences, { orders: 4 });
+
+        const updated = expectStrictBatch(
+          await callArgs(page, "batch", [
+            reopened.handle,
+            [
+              {
+                kind: "update",
+                collection: "orders",
+                id: "o1",
+                patch: { status: "paid" },
+              },
+            ],
+          ]),
+        );
+        assert.equal(updated.version, 3);
+        rows = expectArray(
+          expectOk(
+            await callArgs(page, "query", [
+              reopened.handle,
+              { collection: "orders" },
+            ]),
+          ),
+        );
+        assert.deepEqual(idsOf(rows), ["o1", "o3", "o2"]);
+        expectNull(await call(page, "close", reopened.handle));
+        reopened = expectCreated(
+          await call(page, "open", { name: "ordered-durable" }),
+        );
+        assert.equal(reopened.info.version, 3);
+        rows = expectArray(
+          expectOk(
+            await callArgs(page, "query", [
+              reopened.handle,
+              { collection: "orders" },
+            ]),
+          ),
+        );
+        assert.deepEqual(idsOf(rows), ["o1", "o3", "o2"]);
+        assert.deepEqual(
+          expectOk(await callArgs(page, "read", [reopened.handle, "orders", "o1"])),
+          { id: "o1", status: "paid", amount: 1 },
+        );
+        expectNull(await call(page, "close", reopened.handle));
+      });
+
+      await check("delete-reinsert commits only when final rows or order change", async () => {
+        const created = expectCreated(
+          await call(page, "create", {
+            name: "reinsert-order",
+            collections: ["orders"],
+          }),
+        );
+        const handle = created.handle;
+        expectStrictBatch(
+          await callArgs(page, "batch", [
+            handle,
+            [
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "o1", status: "open" },
+              },
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "o2", status: "open" },
+              },
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "o3", status: "open" },
+              },
+            ],
+          ]),
+        );
+
+        const lastUnchanged = expectBatch(
+          await callArgs(page, "batch", [
+            handle,
+            [
+              { kind: "delete", collection: "orders", id: "o3" },
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "o3", status: "open" },
+              },
+            ],
+          ]),
+        );
+        expectNoTransactions(lastUnchanged);
+        assert.equal(lastUnchanged.version, 1);
+        let rows = expectArray(
+          expectOk(
+            await callArgs(page, "query", [handle, { collection: "orders" }]),
+          ),
+        );
+        assert.deepEqual(idsOf(rows), ["o1", "o2", "o3"]);
+        let meta = expectMeta(await call(page, "readMeta", "reinsert-order"));
+        assert.deepEqual(meta.sequences, { orders: 3 });
+
+        const firstMoved = expectStrictBatch(
+          await callArgs(page, "batch", [
+            handle,
+            [
+              { kind: "delete", collection: "orders", id: "o1" },
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "o1", status: "open" },
+              },
+            ],
+          ]),
+        );
+        assert.equal(firstMoved.version, 2);
+        rows = expectArray(
+          expectOk(
+            await callArgs(page, "query", [handle, { collection: "orders" }]),
+          ),
+        );
+        assert.deepEqual(idsOf(rows), ["o2", "o3", "o1"]);
+        meta = expectMeta(await call(page, "readMeta", "reinsert-order"));
+        assert.deepEqual(meta.sequences, { orders: 4 });
+        expectNull(await call(page, "close", handle));
+        const reopened = expectCreated(
+          await call(page, "open", { name: "reinsert-order" }),
+        );
+        rows = expectArray(
+          expectOk(
+            await callArgs(page, "query", [
+              reopened.handle,
+              { collection: "orders" },
+            ]),
+          ),
+        );
+        assert.deepEqual(idsOf(rows), ["o2", "o3", "o1"]);
+        assert.equal(reopened.info.version, 2);
+        expectNull(await call(page, "close", reopened.handle));
+      });
+
+      await check("invalid, duplicate, thrown, and thenable batches abort without changes", async () => {
+        const created = expectCreated(
+          await call(page, "create", {
+            name: "abort-batch",
+            collections: ["orders", "stock"],
+          }),
+        );
+        const handle = created.handle;
+        expectStrictBatch(
+          await callArgs(page, "batch", [
+            handle,
+            [
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "o1", status: "open", amount: 1 },
+              },
+              {
+                kind: "insert",
+                collection: "stock",
+                record: { id: "s1", quantity: 10 },
+              },
+            ],
+          ]),
+        );
+
+        const assertUnchanged = async (): Promise<void> => {
+          assert.equal(expectNumberValue(await callArgs(page, "version", [handle])), 1);
+          assert.deepEqual(
+            expectOk(await callArgs(page, "read", [handle, "orders", "o1"])),
+            { id: "o1", status: "open", amount: 1 },
+          );
+          assert.deepEqual(
+            expectOk(await callArgs(page, "read", [handle, "stock", "s1"])),
+            { id: "s1", quantity: 10 },
+          );
+          assert.equal(
+            expectOk(await callArgs(page, "read", [handle, "orders", "o2"])),
+            undefined,
+          );
+          const meta = expectMeta(await call(page, "readMeta", "abort-batch"));
+          assert.equal(meta.version, 1);
+        };
+
+        expectRejected(
+          await callArgs(page, "batch", [
+            handle,
+            [
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "o1", status: "duplicate" },
+              },
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "o2", status: "open" },
+              },
+            ],
+          ]),
+        );
+        await assertUnchanged();
+
+        expectRejected(
+          await callArgs(page, "batch", [
+            handle,
+            [
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "o2", status: "open" },
+              },
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "o2", status: "again" },
+              },
+            ],
+          ]),
+        );
+        await assertUnchanged();
+
+        expectRejected(
+          await callArgs(page, "batch", [
+            handle,
+            [
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "", status: "invalid" },
+              },
+              {
+                kind: "insert",
+                collection: "stock",
+                record: { id: "s2", quantity: 2 },
+              },
+            ],
+          ]),
+        );
+        await assertUnchanged();
+
+        expectRejected(
+          await callArgs(page, "batch", [
+            handle,
+            [
+              {
+                kind: "update",
+                collection: "orders",
+                id: "o1",
+                patch: { id: "renamed" },
+              },
+              {
+                kind: "insert",
+                collection: "stock",
+                record: { id: "s2", quantity: 2 },
+              },
+            ],
+          ]),
+        );
+        await assertUnchanged();
+
+        expectRejected(
+          await callArgs(page, "batch", [
+            handle,
+            [
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "o2", status: "open" },
+              },
+              { kind: "throw" },
+            ],
+          ]),
+        );
+        await assertUnchanged();
+
+        expectRejected(await callArgs(page, "batchThenable", [handle]));
+        await assertUnchanged();
+
+        expectNull(await call(page, "close", handle));
+        const reopened = expectCreated(
+          await call(page, "open", { name: "abort-batch" }),
+        );
+        assert.equal(reopened.info.version, 1);
+        assert.deepEqual(
+          expectOk(await callArgs(page, "read", [reopened.handle, "orders", "o1"])),
+          { id: "o1", status: "open", amount: 1 },
+        );
+        assert.equal(
+          expectOk(
+            await callArgs(page, "read", [reopened.handle, "orders", "o2"]),
+          ),
+          undefined,
+        );
+
+        const retried = expectStrictBatch(
+          await callArgs(page, "batch", [
+            reopened.handle,
+            [
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "o2", status: "open" },
+              },
+              {
+                kind: "insert",
+                collection: "stock",
+                record: { id: "s2", quantity: 2 },
+              },
+            ],
+          ]),
+        );
+        assert.equal(retried.version, 2);
+        expectNull(await call(page, "close", reopened.handle));
+      });
+
+      await check("injected quota and abort reject without changing state, then retry succeeds", async () => {
+        const created = expectCreated(
+          await call(page, "create", {
+            name: "injected-failure",
+            collections: ["orders", "stock"],
+          }),
+        );
+        let handle = created.handle;
+        expectStrictBatch(
+          await callArgs(page, "batch", [
+            handle,
+            [
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "o1", status: "open", amount: 1 },
+              },
+              {
+                kind: "insert",
+                collection: "stock",
+                record: { id: "s1", quantity: 100 },
+              },
+            ],
+          ]),
+        );
+        expectNull(await callArgs(page, "installCommitFailureInjection", []));
+
+        expectNull(await callArgs(page, "setCommitFailureMode", ["quota"]));
+        expectError(
+          await callArgs(page, "batch", [
+            handle,
+            [
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "o2", status: "open" },
+              },
+              {
+                kind: "update",
+                collection: "stock",
+                id: "s1",
+                patch: { quantity: 50 },
+              },
+            ],
+          ]),
+          "quota",
+          "OfflineQuotaError",
+        );
+        assert.equal(expectNumberValue(await callArgs(page, "version", [handle])), 1);
+        assert.equal(
+          expectOk(await callArgs(page, "read", [handle, "orders", "o2"])),
+          undefined,
+        );
+        assert.deepEqual(
+          expectOk(await callArgs(page, "read", [handle, "stock", "s1"])),
+          { id: "s1", quantity: 100 },
+        );
+        expectNull(await callArgs(page, "setCommitFailureMode", ["none"]));
+
+        expectNull(await call(page, "close", handle));
+        let reopened = expectCreated(
+          await call(page, "open", { name: "injected-failure" }),
+        );
+        handle = reopened.handle;
+        assert.equal(reopened.info.version, 1);
+        assert.deepEqual(
+          expectOk(await callArgs(page, "read", [handle, "stock", "s1"])),
+          { id: "s1", quantity: 100 },
+        );
+
+        let committed = expectStrictBatch(
+          await callArgs(page, "batch", [
+            handle,
+            [
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "o2", status: "open" },
+              },
+              {
+                kind: "update",
+                collection: "stock",
+                id: "s1",
+                patch: { quantity: 50 },
+              },
+            ],
+          ]),
+        );
+        assert.equal(committed.version, 2);
+        assert.deepEqual(
+          expectOk(await callArgs(page, "read", [handle, "stock", "s1"])),
+          { id: "s1", quantity: 50 },
+        );
+
+        expectNull(await callArgs(page, "setCommitFailureMode", ["abort"]));
+        expectError(
+          await callArgs(page, "batch", [
+            handle,
+            [
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "o3", status: "open" },
+              },
+              {
+                kind: "update",
+                collection: "stock",
+                id: "s1",
+                patch: { quantity: 25 },
+              },
+            ],
+          ]),
+          "corruption",
+          "OfflineCorruptionError",
+        );
+        assert.equal(expectNumberValue(await callArgs(page, "version", [handle])), 2);
+        assert.equal(
+          expectOk(await callArgs(page, "read", [handle, "orders", "o3"])),
+          undefined,
+        );
+        assert.deepEqual(
+          expectOk(await callArgs(page, "read", [handle, "stock", "s1"])),
+          { id: "s1", quantity: 50 },
+        );
+        expectNull(await callArgs(page, "setCommitFailureMode", ["none"]));
+
+        committed = expectStrictBatch(
+          await callArgs(page, "batch", [
+            handle,
+            [
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "o3", status: "open" },
+              },
+              {
+                kind: "update",
+                collection: "stock",
+                id: "s1",
+                patch: { quantity: 25 },
+              },
+            ],
+          ]),
+        );
+        assert.equal(committed.version, 3);
+        expectNull(await callArgs(page, "removeCommitFailureInjection", []));
+        expectNull(await call(page, "close", handle));
+      });
+
+      await check("async quota abort after a record put rejects without publishing", async () => {
+        const failurePage = await openPage(activeContext, server.url);
+        const created = expectCreated(
+          await call(failurePage, "create", {
+            name: "async-quota",
+            collections: ["orders", "stock"],
+          }),
+        );
+        const handle = created.handle;
+        expectBatch(
+          await callArgs(failurePage, "batch", [
+            handle,
+            [
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "o1", status: "open" },
+              },
+              {
+                kind: "insert",
+                collection: "stock",
+                record: { id: "s1", quantity: 100 },
+              },
+            ],
+          ]),
+        );
+        expectNull(await callArgs(failurePage, "observeCommits", [handle]));
+        expectNull(await callArgs(failurePage, "resetCommitNotifications", []));
+        expectNull(
+          await callArgs(failurePage, "installCommitFailureInjection", []),
+        );
+        expectNull(
+          await callArgs(failurePage, "setCommitFailureMode", ["async-quota"]),
+        );
+        expectError(
+          await callArgs(failurePage, "batch", [
+            handle,
+            [
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "o2", status: "open" },
+              },
+              {
+                kind: "update",
+                collection: "stock",
+                id: "s1",
+                patch: { quantity: 50 },
+              },
+            ],
+          ]),
+          "quota",
+          "OfflineQuotaError",
+        );
+        assert.equal(
+          expectNumberValue(await callArgs(failurePage, "version", [handle])),
+          1,
+        );
+        assert.equal(
+          expectOk(await callArgs(failurePage, "read", [handle, "orders", "o2"])),
+          undefined,
+        );
+        assert.deepEqual(
+          expectOk(await callArgs(failurePage, "read", [handle, "stock", "s1"])),
+          { id: "s1", quantity: 100 },
+        );
+        let notifications = expectNotifications(
+          await callArgs(failurePage, "commitNotifications", []),
+        );
+        assert.equal(notifications.count, 0);
+        assert.equal(notifications.lastVersion, null);
+
+        expectNull(
+          await callArgs(failurePage, "setCommitFailureMode", ["none"]),
+        );
+        const retried = expectBatch(
+          await callArgs(failurePage, "batch", [
+            handle,
+            [
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "o2", status: "open" },
+              },
+              {
+                kind: "update",
+                collection: "stock",
+                id: "s1",
+                patch: { quantity: 50 },
+              },
+            ],
+          ]),
+        );
+        assert.equal(retried.version, 2);
+        notifications = expectNotifications(
+          await callArgs(failurePage, "commitNotifications", []),
+        );
+        assert.equal(notifications.count, 1);
+        assert.equal(notifications.lastVersion, 2);
+        expectNull(
+          await callArgs(failurePage, "removeCommitFailureInjection", []),
+        );
+        expectNull(await call(failurePage, "close", handle));
+        await failurePage.close();
+      });
+
+      await check("meta version conflict rejects and writes no records", async () => {
+        const created = expectCreated(
+          await call(page, "create", {
+            name: "conflict-batch",
+            collections: ["orders"],
+          }),
+        );
+        const handle = created.handle;
+        expectStrictBatch(
+          await callArgs(page, "batch", [
+            handle,
+            [
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "o1", status: "open" },
+              },
+            ],
+          ]),
+        );
+        expectNull(await call(page, "bumpMetaVersion", "conflict-batch"));
+        const persisted = expectMeta(await call(page, "readMeta", "conflict-batch"));
+        assert.equal(persisted.version, 2);
+
+        expectError(
+          await callArgs(page, "batch", [
+            handle,
+            [
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "o2", status: "open" },
+              },
+            ],
+          ]),
+          "conflict",
+          "OfflineConflictError",
+        );
+        assert.equal(expectNumberValue(await callArgs(page, "version", [handle])), 1);
+        assert.equal(
+          expectOk(await callArgs(page, "read", [handle, "orders", "o2"])),
+          undefined,
+        );
+        assert.deepEqual(
+          expectOk(await callArgs(page, "read", [handle, "orders", "o1"])),
+          { id: "o1", status: "open" },
+        );
+
+        expectNull(await call(page, "close", handle));
+        const reopened = expectCreated(
+          await call(page, "open", { name: "conflict-batch" }),
+        );
+        assert.equal(reopened.info.version, 2);
+        assert.equal(
+          expectOk(
+            await callArgs(page, "read", [reopened.handle, "orders", "o2"]),
+          ),
+          undefined,
+        );
+        assert.deepEqual(
+          expectOk(
+            await callArgs(page, "read", [reopened.handle, "orders", "o1"]),
+          ),
+          { id: "o1", status: "open" },
+        );
+        expectNull(await call(page, "close", reopened.handle));
+      });
+
+      await check("commit resolves after the IDB complete event", async () => {
+        const created = expectCreated(
+          await call(page, "create", {
+            name: "completion-probe",
+            collections: ["orders", "stock"],
+          }),
+        );
+        const handle = created.handle;
+        const committed = expectStrictBatch(
+          await callArgs(page, "batch", [
+            handle,
+            [
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "o1", status: "open" },
+              },
+              {
+                kind: "insert",
+                collection: "stock",
+                record: { id: "s1", quantity: 1 },
+              },
+            ],
+          ]),
+        );
+        assert.equal(committed.version, 1);
+        assert.equal(committed.completeFired, true);
+        expectNull(await call(page, "close", handle));
+      });
+
+      await check("reads during commit stay old until complete publishes once", async () => {
+        const created = expectCreated(
+          await call(page, "create", {
+            name: "inflight-publish",
+            collections: ["orders", "stock"],
+          }),
+        );
+        const handle = created.handle;
+        expectStrictBatch(
+          await callArgs(page, "batch", [
+            handle,
+            [
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "o1", status: "open" },
+              },
+              {
+                kind: "insert",
+                collection: "stock",
+                record: { id: "s1", quantity: 1 },
+              },
+            ],
+          ]),
+        );
+        expectNull(await callArgs(page, "observeCommits", [handle]));
+        expectNull(await callArgs(page, "resetCommitNotifications", []));
+        expectNull(await callArgs(page, "armCompleteBlock", []));
+        const started = expectStarted(
+          await callArgs(page, "startBatch", [
+            handle,
+            [
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "o2", status: "open" },
+              },
+              {
+                kind: "insert",
+                collection: "stock",
+                record: { id: "s2", quantity: 2 },
+              },
+            ],
+          ]),
+        );
+
+        let blocked = false;
+        const deadline = Date.now() + 3_000;
+        while (Date.now() < deadline) {
+          blocked = expectBooleanValue(
+            await callArgs(page, "isCompleteBlocked", []),
+          );
+          if (blocked) break;
+          await delay(20);
+        }
+        assert.ok(blocked, "commit did not block before IDB completion handler");
+
+        assert.equal(expectNumberValue(await callArgs(page, "version", [handle])), 1);
+        assert.equal(
+          expectOk(await callArgs(page, "read", [handle, "orders", "o2"])),
+          undefined,
+        );
+        assert.equal(
+          expectOk(await callArgs(page, "read", [handle, "stock", "s2"])),
+          undefined,
+        );
+        let notifications = expectNotifications(
+          await callArgs(page, "commitNotifications", []),
+        );
+        assert.equal(notifications.count, 0);
+        assert.equal(notifications.lastVersion, null);
+
+        expectNull(await callArgs(page, "releaseCompleteBlock", []));
+        const committed = expectStrictBatch(
+          await callArgs(page, "awaitBatch", [started.pending]),
+        );
+        assert.equal(committed.version, 2);
+        assert.equal(committed.completeFired, true);
+        assert.equal(expectNumberValue(await callArgs(page, "version", [handle])), 2);
+        assert.deepEqual(
+          expectOk(await callArgs(page, "read", [handle, "orders", "o2"])),
+          { id: "o2", status: "open" },
+        );
+        assert.deepEqual(
+          expectOk(await callArgs(page, "read", [handle, "stock", "s2"])),
+          { id: "s2", quantity: 2 },
+        );
+        notifications = expectNotifications(
+          await callArgs(page, "commitNotifications", []),
+        );
+        assert.equal(notifications.count, 1);
+        assert.equal(notifications.lastVersion, 2);
+        expectNull(await call(page, "close", handle));
+      });
+
+      await check("commit bus notifies once and isolates listener errors", async () => {
+        const created = expectCreated(
+          await call(page, "create", {
+            name: "commit-observer",
+            collections: ["orders"],
+          }),
+        );
+        const handle = created.handle;
+        expectStrictBatch(
+          await callArgs(page, "batch", [
+            handle,
+            [
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "o1", status: "open" },
+              },
+            ],
+          ]),
+        );
+        expectNull(await callArgs(page, "observeCommits", [handle]));
+        expectNull(await callArgs(page, "resetCommitNotifications", []));
+
+        const noOp = expectBatch(await callArgs(page, "batch", [handle, []]));
+        expectNoTransactions(noOp);
+        let notifications = expectNotifications(
+          await callArgs(page, "commitNotifications", []),
+        );
+        assert.equal(notifications.count, 0);
+        assert.equal(notifications.lastVersion, null);
+
+        expectRejected(
+          await callArgs(page, "batch", [
+            handle,
+            [
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "o1", status: "duplicate" },
+              },
+            ],
+          ]),
+        );
+        notifications = expectNotifications(
+          await callArgs(page, "commitNotifications", []),
+        );
+        assert.equal(notifications.count, 0);
+
+        const committed = expectStrictBatch(
+          await callArgs(page, "batch", [
+            handle,
+            [
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "o2", status: "open" },
+              },
+            ],
+          ]),
+        );
+        assert.equal(committed.version, 2);
+        notifications = expectNotifications(
+          await callArgs(page, "commitNotifications", []),
+        );
+        assert.equal(notifications.count, 1);
+        assert.equal(notifications.lastVersion, 2);
+
+        const listenerDb = expectCreated(
+          await call(page, "create", {
+            name: "listener-isolation",
+            collections: ["orders"],
+          }),
+        );
+        expectNull(await callArgs(page, "observeCommits", [listenerDb.handle, true]));
+        expectNull(await callArgs(page, "resetCommitNotifications", []));
+        const isolated = expectStrictBatch(
+          await callArgs(page, "batch", [
+            listenerDb.handle,
+            [
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "o1", status: "open" },
+              },
+            ],
+          ]),
+        );
+        assert.equal(isolated.version, 1);
+        notifications = expectNotifications(
+          await callArgs(page, "commitNotifications", []),
+        );
+        assert.equal(notifications.count, 1);
+        assert.equal(notifications.lastVersion, 1);
+        expectNull(await call(page, "close", listenerDb.handle));
+        expectNull(await call(page, "close", handle));
+      });
+
+      await check("no-op batches do not bump version or consume sequences", async () => {
+        const created = expectCreated(
+          await call(page, "create", {
+            name: "noop-batch",
+            collections: ["orders"],
+          }),
+        );
+        const handle = created.handle;
+        const baseline = expectStrictBatch(
+          await callArgs(page, "batch", [
+            handle,
+            [
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "o1", status: "open" },
+              },
+            ],
+          ]),
+        );
+        assert.equal(baseline.version, 1);
+
+        const noOp = async (operations: readonly OfflineBatchOperation[]): Promise<void> => {
+          const batch = expectBatch(
+            await callArgs(page, "batch", [handle, operations]),
+          );
+          expectNoTransactions(batch);
+          assert.equal(batch.version, 1);
+        };
+
+        await noOp([]);
+        await noOp([
+          {
+            kind: "update",
+            collection: "orders",
+            id: "o1",
+            patch: { status: "open" },
+          },
+        ]);
+        await noOp([
+          {
+            kind: "update",
+            collection: "orders",
+            id: "missing",
+            patch: { status: "open" },
+          },
+        ]);
+        await noOp([
+          {
+            kind: "insert",
+            collection: "orders",
+            record: { id: "o2", status: "open" },
+          },
+          { kind: "delete", collection: "orders", id: "o2" },
+        ]);
+        await noOp([
+          { kind: "delete", collection: "orders", id: "o1" },
+          {
+            kind: "insert",
+            collection: "orders",
+            record: { id: "o1", status: "open" },
+          },
+        ]);
+
+        const meta = expectMeta(await call(page, "readMeta", "noop-batch"));
+        assert.equal(meta.version, 1);
+        assert.deepEqual(meta.sequences, { orders: 1 });
+        expectNull(await call(page, "close", handle));
+        const reopened = expectCreated(
+          await call(page, "open", { name: "noop-batch" }),
+        );
+        assert.equal(reopened.info.version, 1);
+        expectNull(await call(page, "close", reopened.handle));
+      });
+
+      await check("transaction probe detects a non-strict durability downgrade", async () => {
+        const created = expectCreated(
+          await call(page, "create", {
+            name: "durability-probe",
+            collections: ["orders"],
+          }),
+        );
+        const handle = created.handle;
+        expectNull(await callArgs(page, "setDurabilityOverride", ["default"]));
+        const batch = expectBatch(
+          await callArgs(page, "batch", [
+            handle,
+            [
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "o1", status: "open" },
+              },
+            ],
+          ]),
+        );
+        assert.equal(batch.transactions.length, 1);
+        assert.deepEqual(batch.transactions[0].stores, ["records", "meta"]);
+        assert.equal(batch.transactions[0].mode, "readwrite");
+        assert.equal(batch.transactions[0].durability, "default");
+        assert.notEqual(batch.transactions[0].durability, "strict");
+        assert.throws(() => expectStrictCommit(batch));
+        expectNull(await callArgs(page, "setDurabilityOverride", [null]));
+        expectNull(await call(page, "close", handle));
+      });
+
+      expectNull(await callArgs(page, "removeCompletionProbe", []));
+
+      await check("closed handles reject reads and batch returns a catchable rejection", async () => {
+        const created = expectCreated(
+          await call(page, "create", {
+            name: "closed-db",
+            collections: ["orders"],
+          }),
+        );
+        const handle = created.handle;
+        expectBatch(
+          await callArgs(page, "batch", [
+            handle,
+            [
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "o1", status: "open" },
+              },
+            ],
+          ]),
+        );
+        const retained = expectNumberValue(
+          await callArgs(page, "retainCollection", [handle, "orders"]),
+        );
+        assert.deepEqual(
+          expectOk(await callArgs(page, "readRetained", [retained, "o1"])),
+          { id: "o1", status: "open" },
+        );
+        expectNull(await call(page, "close", handle));
+
+        expectRejected(await callArgs(page, "readRetained", [retained, "o1"]));
+        expectRejected(
+          await callArgs(page, "queryRetained", [retained, {}]),
+        );
+        expectRejected(
+          await callArgs(page, "read", [handle, "orders", "o1"]),
+        );
+        expectRejected(await callArgs(page, "version", [handle]));
+        const outcome = expectOk(
+          await callArgs(page, "batchClosedCatch", [handle]),
+        );
+        assert.equal(outcome, "rejected");
+
+        const reopened = expectCreated(
+          await call(page, "open", { name: "closed-db" }),
+        );
+        assert.deepEqual(
+          expectOk(await callArgs(page, "read", [reopened.handle, "orders", "o1"])),
+          { id: "o1", status: "open" },
+        );
+        expectNull(await call(page, "close", reopened.handle));
+      });
+
       await check("second page is busy, then opens after the owner closes", async () => {
         const owner = expectCreated(await call(page, "open", { name: "main" }));
         const second = await openPage(activeContext, server.url);
@@ -1292,10 +2711,13 @@ async function main(): Promise<void> {
         }
       });
 
-      await check("browser SIGKILL releases the lock and data survives", async () => {
+      await check("browser SIGKILL preserves acknowledged batches and never exposes partial writes", async () => {
         const owner = await openPage(activeContext, server.url);
         const created = expectCreated(
-          await call(owner, "create", { name: "kill-recovery" }),
+          await call(owner, "create", {
+            name: "kill-recovery",
+            collections: ["orders", "stock"],
+          }),
         );
         const contender = await openPage(activeContext, server.url);
         expectError(
@@ -1303,6 +2725,26 @@ async function main(): Promise<void> {
           "busy",
           "OfflineBusyError",
         );
+
+        const acknowledged = expectBatch(
+          await callArgs(owner, "batch", [
+            created.handle,
+            [
+              {
+                kind: "insert",
+                collection: "orders",
+                record: { id: "o1", status: "open", amount: 1 },
+              },
+              {
+                kind: "insert",
+                collection: "stock",
+                record: { id: "s1", quantity: 100 },
+              },
+            ],
+          ]),
+        );
+        assert.equal(acknowledged.version, 1);
+
         killBrowserForProfile(profile);
         await Promise.race([
           activeContext.close().catch(() => {}),
@@ -1313,12 +2755,137 @@ async function main(): Promise<void> {
         const recoveredContext = await launchWithRetry(profile, options.channel);
         context = recoveredContext;
         const recoveredPage = await openPage(recoveredContext, server.url);
-        const opened = expectCreated(
+        const reopened = expectCreated(
           await call(recoveredPage, "open", { name: "kill-recovery" }),
         );
-        assert.equal(opened.info.dbId, created.info.dbId);
-        expectNull(await call(recoveredPage, "close", opened.handle));
-        await recoveredContext.close();
+        assert.equal(reopened.info.dbId, created.info.dbId);
+        assert.equal(reopened.info.version, 1);
+        assert.deepEqual(
+          expectOk(await callArgs(recoveredPage, "read", [reopened.handle, "orders", "o1"])),
+          { id: "o1", status: "open", amount: 1 },
+        );
+        assert.deepEqual(
+          expectOk(await callArgs(recoveredPage, "read", [reopened.handle, "stock", "s1"])),
+          { id: "s1", quantity: 100 },
+        );
+        const recoveredMeta = expectMeta(
+          await call(recoveredPage, "readMeta", "kill-recovery"),
+        );
+        assert.equal(recoveredMeta.version, 1);
+        assert.deepEqual(recoveredMeta.sequences, { orders: 1, stock: 1 });
+
+        const blockedStart = callArgs(recoveredPage, "startBatchBlocking", [
+          reopened.handle,
+          [
+            {
+              kind: "insert",
+              collection: "orders",
+              record: { id: "o2", status: "open", amount: 2 },
+            },
+            {
+              kind: "insert",
+              collection: "stock",
+              record: { id: "s2", quantity: 200 },
+            },
+          ],
+        ]);
+        await delay(100);
+        killBrowserForProfile(profile);
+        await blockedStart.catch(() => {});
+        await Promise.race([
+          recoveredContext.close().catch(() => {}),
+          delay(5_000),
+        ]);
+        context = undefined;
+        await delay(500);
+        const finalContext = await launchWithRetry(profile, options.channel);
+        context = finalContext;
+        const finalPage = await openPage(finalContext, server.url);
+        const finalDb = expectCreated(
+          await call(finalPage, "open", { name: "kill-recovery" }),
+        );
+        const order2 = expectOk(
+          await callArgs(finalPage, "read", [finalDb.handle, "orders", "o2"]),
+        );
+        const stock2 = expectOk(
+          await callArgs(finalPage, "read", [finalDb.handle, "stock", "s2"]),
+        );
+        const present = order2 !== undefined && stock2 !== undefined;
+        const absent = order2 === undefined && stock2 === undefined;
+        assert.equal(present, false, "blocked batch committed before the kill");
+        assert.ok(absent, "killed batch left a partial write");
+        console.log("offline: killed-batch outcome=absent (blocked before commit)");
+        assert.equal(finalDb.info.version, 1);
+        const finalMeta = expectMeta(
+          await call(finalPage, "readMeta", "kill-recovery"),
+        );
+        assert.equal(finalMeta.version, 1);
+        assert.deepEqual(finalMeta.sequences, { orders: 1, stock: 1 });
+
+        expectNull(
+          await callArgs(finalPage, "installMidTransactionBlock", []),
+        );
+        let midBlocked = false;
+        const midSignal = new Promise<void>((resolve) => {
+          const listener = (message: ConsoleMessage): void => {
+            if (message.text() === "__koidb_mid_transaction_blocked__") {
+              midBlocked = true;
+              finalPage.off("console", listener);
+              resolve();
+            }
+          };
+          finalPage.on("console", listener);
+        });
+        const midStart = callArgs(finalPage, "startBatch", [
+          finalDb.handle,
+          [
+            {
+              kind: "insert",
+              collection: "orders",
+              record: { id: "o2", status: "open", amount: 2 },
+            },
+            {
+              kind: "insert",
+              collection: "stock",
+              record: { id: "s2", quantity: 200 },
+            },
+          ],
+        ]);
+        await Promise.race([midSignal, delay(3_000)]);
+        assert.ok(midBlocked, "transaction did not block after a record put");
+        killBrowserForProfile(profile);
+        await midStart.catch(() => {});
+        await Promise.race([
+          finalContext.close().catch(() => {}),
+          delay(5_000),
+        ]);
+        context = undefined;
+        await delay(500);
+        const midContext = await launchWithRetry(profile, options.channel);
+        context = midContext;
+        const midPage = await openPage(midContext, server.url);
+        const midDb = expectCreated(
+          await call(midPage, "open", { name: "kill-recovery" }),
+        );
+        assert.equal(midDb.info.version, 1);
+        assert.equal(
+          expectOk(await callArgs(midPage, "read", [midDb.handle, "orders", "o2"])),
+          undefined,
+        );
+        assert.equal(
+          expectOk(await callArgs(midPage, "read", [midDb.handle, "stock", "s2"])),
+          undefined,
+        );
+        const midMeta = expectMeta(
+          await call(midPage, "readMeta", "kill-recovery"),
+        );
+        assert.equal(midMeta.version, 1);
+        assert.deepEqual(midMeta.sequences, { orders: 1, stock: 1 });
+        console.log(
+          "offline: mid-transaction-kill outcome=absent (blocked after record put)",
+        );
+        expectNull(await call(midPage, "close", midDb.handle));
+        await midContext.close();
         context = undefined;
       });
 

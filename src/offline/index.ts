@@ -1,6 +1,10 @@
+import type { CollectionRecord, Key, Row } from "../types.js";
+import { OfflineCollectionImpl } from "./collection.js";
+import { OfflineCommitBus, type OfflineCommitListener } from "./commit-bus.js";
 import {
   OfflineAlreadyExistsError,
   OfflineCapabilityError,
+  OfflineConflictError,
   OfflineCorruptionError,
   OfflineFormatTooNewError,
   OfflineNotFoundError,
@@ -8,7 +12,9 @@ import {
 } from "./errors.js";
 import {
   FORMAT_VERSION,
+  META_KEY,
   META_STORE,
+  RECORD_STORE,
   acquireLock,
   createMeta,
   databaseExists,
@@ -29,6 +35,18 @@ import {
   type HeldLock,
   type StoredMeta,
 } from "./store.js";
+import {
+  OfflineTransactionImpl,
+  type OfflineCollectionState,
+  type OfflineCommitPlan,
+  type OfflineState,
+} from "./transaction.js";
+import type {
+  CommitResult,
+  OfflineCollection,
+  OfflineTransaction,
+  OfflineTransactionCollection,
+} from "./types.js";
 
 export {
   OfflineAlreadyExistsError,
@@ -43,6 +61,12 @@ export {
   OfflineQuotaError,
 } from "./errors.js";
 export type { OfflineErrorCode } from "./errors.js";
+export type {
+  CommitResult,
+  OfflineCollection,
+  OfflineTransaction,
+  OfflineTransactionCollection,
+} from "./types.js";
 
 export interface OfflineSupport {
   readonly indexedDB: boolean;
@@ -63,6 +87,8 @@ export interface OfflineDatabase {
   readonly formatVersion: number;
   readonly version: number;
   readonly collections: readonly string[];
+  collection<T extends CollectionRecord<T>>(name: string): OfflineCollection<T>;
+  batch<R>(fn: (tx: OfflineTransaction) => R): Promise<CommitResult>;
   close(): Promise<void>;
 }
 
@@ -103,17 +129,86 @@ export async function probeOfflineSupport(): Promise<OfflineSupport> {
   return { indexedDB: hasIndexedDb, locks: hasLocks, persistApi, persisted, strictDurability };
 }
 
+function buildState(
+  meta: StoredMeta,
+  records: readonly CommittedRecord[],
+): OfflineState {
+  const rows = new Map<string, Map<Key, Row>>();
+  const sequences = new Map<string, Map<Key, number>>();
+  for (const name of meta.collections) {
+    rows.set(name, new Map());
+    sequences.set(name, new Map());
+  }
+
+  for (const record of records) {
+    const collectionRows = rows.get(record.collection);
+    const collectionSequences = sequences.get(record.collection);
+    if (collectionRows === undefined || collectionSequences === undefined) {
+      throw new OfflineCorruptionError(
+        `Record collection "${record.collection}" is not part of the database`,
+      );
+    }
+    collectionRows.set(record.id, record.value);
+    collectionSequences.set(record.id, record.sequence);
+  }
+
+  const state = new Map<string, OfflineCollectionState>();
+  for (const name of meta.collections) {
+    const collectionRows = rows.get(name);
+    const collectionSequences = sequences.get(name);
+    const nextSequence = meta.sequences[name];
+    if (
+      collectionRows === undefined ||
+      collectionSequences === undefined ||
+      typeof nextSequence !== "number"
+    ) {
+      throw new OfflineCorruptionError(`Collection "${name}" has no sequence state`);
+    }
+    state.set(name, {
+      rows: collectionRows,
+      sequences: collectionSequences,
+      nextSequence,
+    });
+  }
+  return state;
+}
+
+function isThenable(value: unknown): boolean {
+  if (
+    (typeof value !== "object" || value === null) &&
+    typeof value !== "function"
+  ) {
+    return false;
+  }
+  try {
+    return typeof Reflect.get(value, "then") === "function";
+  } catch {
+    return true;
+  }
+}
+
+function neutraliseThenable(value: unknown): void {
+  try {
+    Promise.resolve(value).catch(() => {});
+  } catch {
+    // A hostile thenable cannot be observed further.
+  }
+}
+
 class OfflineDatabaseImpl implements OfflineDatabase {
   readonly name: string;
   readonly dbId: string;
   readonly formatVersion: number;
   readonly collections: readonly string[];
-  // Rebuilt from persisted committed state before this session is returned.
-  // Ticket #10 will commit batches through the same session and this store.
-  readonly #committed: readonly CommittedRecord[];
+  #meta: StoredMeta;
+  #state: OfflineState;
+  #version: number;
   readonly #db: IDBDatabase;
   readonly #lock: HeldLock;
-  readonly #version: number;
+  readonly #commitBus = new OfflineCommitBus();
+  #queue: Promise<void> = Promise.resolve();
+  #batchActive = false;
+  #activeTransaction: OfflineTransactionImpl | undefined;
   #closing: Promise<void> | undefined;
 
   constructor(
@@ -126,18 +221,66 @@ class OfflineDatabaseImpl implements OfflineDatabase {
     this.dbId = meta.dbId;
     this.formatVersion = meta.formatVersion;
     this.collections = Object.freeze([...meta.collections]);
-    this.#committed = committed;
+    this.#meta = meta;
+    this.#state = buildState(meta, committed);
+    this.#version = meta.version;
     this.#db = db;
     this.#lock = lock;
-    this.#version = meta.version;
   }
 
   get version(): number {
+    if (this.#closing !== undefined) {
+      throw new Error("Database is closed");
+    }
     return this.#version;
+  }
+
+  collection<T extends CollectionRecord<T>>(name: string): OfflineCollection<T> {
+    if (this.#closing !== undefined) {
+      throw new Error("Database is closed");
+    }
+    this.#assertCollection(name);
+    return new OfflineCollectionImpl<T>(() => {
+      if (this.#closing !== undefined) {
+        throw new Error("Database is closed");
+      }
+      const state = this.#state.get(name);
+      if (state === undefined) {
+        throw new Error(`Collection "${name}" does not exist`);
+      }
+      return state;
+    });
+  }
+
+  // Internal seam for #11; not part of the public OfflineDatabase interface yet.
+  onCommit(listener: OfflineCommitListener): () => void {
+    return this.#commitBus.add(listener);
+  }
+
+  batch<R>(fn: (tx: OfflineTransaction) => R): Promise<CommitResult> {
+    if (this.#closing !== undefined) {
+      return Promise.reject(new Error("Database is closed"));
+    }
+    if (this.#batchActive) {
+      const error = new Error("Nested db.batch is not allowed");
+      this.#activeTransaction?.recordFailure(error);
+      throw error;
+    }
+    if (typeof fn !== "function") {
+      throw new TypeError("db.batch requires a callback function");
+    }
+
+    const run = this.#queue.then(() => this.#runBatch(fn));
+    this.#queue = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
   }
 
   close(): Promise<void> {
     this.#closing ??= (async () => {
+      await this.#queue.catch(() => {});
       try {
         this.#db.close();
       } finally {
@@ -145,6 +288,164 @@ class OfflineDatabaseImpl implements OfflineDatabase {
       }
     })();
     return this.#closing;
+  }
+
+  async #runBatch<R>(fn: (tx: OfflineTransaction) => R): Promise<CommitResult> {
+    const transaction = new OfflineTransactionImpl(this.#state);
+    this.#batchActive = true;
+    this.#activeTransaction = transaction;
+    const facade: OfflineTransaction = {
+      collection<T extends CollectionRecord<T>>(
+        name: string,
+      ): OfflineTransactionCollection<T> {
+        return transaction.collection<T>(name);
+      },
+    };
+
+    try {
+      const result = fn(facade);
+      if (isThenable(result)) {
+        neutraliseThenable(result);
+        transaction.abort();
+        throw new Error("db.batch callback must not return a thenable");
+      }
+      if (transaction.hasFailed) {
+        const failure = transaction.failure;
+        transaction.abort();
+        throw failure;
+      }
+
+      let plan: OfflineCommitPlan;
+      try {
+        plan = transaction.plan(this.#version);
+      } catch (error) {
+        transaction.abort();
+        throw error;
+      }
+      transaction.finish();
+
+      if (!plan.changed) {
+        return { version: this.#version };
+      }
+
+      this.#batchActive = false;
+      this.#activeTransaction = undefined;
+      return await this.#commitPlan(plan);
+    } finally {
+      this.#batchActive = false;
+      this.#activeTransaction = undefined;
+    }
+  }
+
+  #commitPlan(plan: OfflineCommitPlan): Promise<CommitResult> {
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const fail = (error: unknown): void => {
+        if (settled) return;
+        settled = true;
+        reject(toOfflineError(error));
+      };
+
+      let transaction: IDBTransaction;
+      try {
+        transaction = this.#db.transaction(
+          [RECORD_STORE, META_STORE],
+          "readwrite",
+          { durability: "strict" },
+        );
+      } catch (error) {
+        fail(error);
+        return;
+      }
+
+      transaction.oncomplete = () => {
+        if (settled) return;
+        settled = true;
+        this.#meta = {
+          ...this.#meta,
+          sequences: plan.sequences,
+          version: plan.version,
+        };
+        this.#state = plan.collections;
+        this.#version = plan.version;
+        this.#commitBus.notify({
+          version: plan.version,
+          changes: plan.changes,
+        });
+        resolve({ version: plan.version });
+      };
+      transaction.onerror = () => {
+        fail(
+          transaction.error ??
+            new OfflineCorruptionError("Commit transaction failed"),
+        );
+      };
+      transaction.onabort = () => {
+        fail(
+          transaction.error ??
+            new OfflineCorruptionError("Commit transaction aborted"),
+        );
+      };
+
+      const metaStore = transaction.objectStore(META_STORE);
+      const metaRequest = metaStore.get(META_KEY);
+      metaRequest.onsuccess = () => {
+        if (settled) return;
+        try {
+          const raw = metaRequest.result;
+          if (raw === undefined) {
+            throw new OfflineCorruptionError("Database metadata is missing");
+          }
+          const persisted = parseMeta(raw, this.name);
+          if (persisted.dbId !== this.dbId) {
+            throw new OfflineCorruptionError("Database identity changed");
+          }
+          if (persisted.version !== this.#version) {
+            throw new OfflineConflictError(
+              "Database version changed before commit",
+            );
+          }
+
+          const recordStore = transaction.objectStore(RECORD_STORE);
+          for (const operation of plan.operations) {
+            const key = [
+              operation.collection,
+              operation.sequence,
+              operation.id,
+            ];
+            if (operation.type === "delete") {
+              recordStore.delete(key);
+            } else {
+              recordStore.put(operation.value, key);
+            }
+          }
+          metaStore.put(
+            {
+              ...this.#meta,
+              sequences: plan.sequences,
+              version: plan.version,
+            },
+            META_KEY,
+          );
+        } catch (error) {
+          try {
+            transaction.abort();
+          } catch {
+            // The transaction may already be aborting.
+          }
+          fail(error);
+        }
+      };
+    });
+  }
+
+  #assertCollection(name: string): void {
+    if (typeof name !== "string" || name.length === 0) {
+      throw new Error("Collection name must be a non-empty string");
+    }
+    if (!this.#state.has(name)) {
+      throw new Error(`Collection "${name}" does not exist`);
+    }
   }
 }
 
