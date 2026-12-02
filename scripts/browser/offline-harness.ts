@@ -90,6 +90,15 @@ export interface OfflineRangeRequest {
   readonly bounds: Range<Scalar>;
 }
 
+export interface OfflineCollectionRangeRequest {
+  readonly collection: string;
+  readonly field: string;
+  readonly bounds: Range<Scalar>;
+  readonly orderBy?: string;
+  readonly direction?: "asc" | "desc";
+  readonly limit?: number;
+}
+
 export type OfflineBatchOperation =
   | {
       readonly kind: "insert";
@@ -109,6 +118,15 @@ export type OfflineBatchOperation =
       readonly collection: string;
       readonly conditions: Record<string, Scalar>;
       readonly ranges?: readonly OfflineRangeRequest[];
+      readonly orderBy?: string;
+      readonly direction?: "asc" | "desc";
+      readonly limit?: number;
+    }
+  | {
+      readonly kind: "range";
+      readonly collection: string;
+      readonly field: string;
+      readonly bounds: Range<Scalar>;
       readonly orderBy?: string;
       readonly direction?: "asc" | "desc";
       readonly limit?: number;
@@ -297,6 +315,10 @@ export interface OfflineTestApi {
   query(
     handle: number,
     request: OfflineQueryRequest,
+  ): Promise<OfflineCallResult<readonly unknown[]>>;
+  collectionRange(
+    handle: number,
+    request: OfflineCollectionRangeRequest,
   ): Promise<OfflineCallResult<readonly unknown[]>>;
   version(handle: number): Promise<OfflineCallResult<number>>;
   batch(
@@ -1019,6 +1041,19 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
           reads.push(query.exec());
           break;
         }
+        case "range": {
+          let query = transaction
+            .collection<TestRecord>(operation.collection)
+            .range(operation.field, operation.bounds);
+          if (operation.orderBy !== undefined) {
+            query = query.orderBy(operation.orderBy, operation.direction ?? "asc");
+          }
+          if (operation.limit !== undefined) {
+            query = query.limit(operation.limit);
+          }
+          reads.push(query.exec());
+          break;
+        }
         case "throw":
           throw new Error("Harness-injected batch failure");
       }
@@ -1270,6 +1305,22 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
     return query.exec();
   }
 
+  function runCollectionRange(
+    handle: number,
+    request: OfflineCollectionRangeRequest,
+  ): readonly unknown[] {
+    let query = getDb(handle)
+      .collection<TestRecord>(request.collection)
+      .range(request.field, request.bounds);
+    if (request.orderBy !== undefined) {
+      query = query.orderBy(request.orderBy, request.direction ?? "asc");
+    }
+    if (request.limit !== undefined) {
+      query = query.limit(request.limit);
+    }
+    return query.exec();
+  }
+
   target.__koidbOffline = {
     probe() {
       return api.probeOfflineSupport();
@@ -1431,6 +1482,10 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
 
     query(handle, request) {
       return capture(() => runQuery(handle, request));
+    },
+
+    collectionRange(handle, request) {
+      return capture(() => runCollectionRange(handle, request));
     },
 
     version(handle) {

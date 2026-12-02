@@ -1407,11 +1407,23 @@ async function main(): Promise<void> {
                 orderBy: "amount",
                 direction: "asc",
               },
+              {
+                kind: "range",
+                collection: "orders",
+                field: "amount",
+                bounds: { gte: 4, lte: 20 },
+                orderBy: "amount",
+                direction: "asc",
+              },
             ],
           ]),
         );
         assert.deepEqual(batch.reads[0], [
           { id: "o5", amount: null },
+          { id: "o2", amount: 5 },
+          { id: "o1", amount: 10 },
+        ]);
+        assert.deepEqual(batch.reads[1], [
           { id: "o2", amount: 5 },
           { id: "o1", amount: 10 },
         ]);
@@ -1450,6 +1462,26 @@ async function main(): Promise<void> {
           { id: "o1", amount: 10 },
           { id: "o2", amount: 5 },
           { id: "o5", amount: null },
+        ]);
+
+        const direct = expectArray(
+          expectOk(
+            await callArgs(page, "collectionRange", [
+              handle,
+              {
+                collection: "orders",
+                field: "amount",
+                bounds: { gte: null, lt: 30 },
+                orderBy: "amount",
+                direction: "asc",
+              },
+            ]),
+          ),
+        );
+        assert.deepEqual(direct, [
+          { id: "o5", amount: null },
+          { id: "o2", amount: 5 },
+          { id: "o1", amount: 10 },
         ]);
         expectNull(await call(page, "close", handle));
       });

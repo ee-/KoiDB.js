@@ -25,13 +25,16 @@ prints the table rendered here; numbers are not hand-picked.
   window, orders by `amount` ascending, and limits to 50. Query construction,
   filtering, ordering, result copies, and the `limit` are included. The indexed
   runs build the `amount` index before timing; the full scan runs set
-  `setRangeIndexEnabled(false)`. Every run returns the same checksum.
+  `setRangeIndexEnabled(false)`. Every run returns the same ordered-result
+  checksum (ids in returned order plus amounts).
 - Write cases: 2,000 timed operations after 100 warmups per run, three fresh
   stores per case, median reported. The indexed store builds one `amount`
   index first; the plain store has no index. `updateIndexed` changes `amount`,
   `updateOther` changes `note`, `insertIndexed` inserts a new key, and
-  `deleteIndexed` deletes an existing key. Checksums match between indexed and
-  plain stores.
+  `deleteIndexed` deletes an existing key. After each timed phase, a final
+  row-state checksum over values and insertion order is compared between the
+  indexed and plain stores. This checks stored row state, not index query
+  ordering; range result ordering is verified by the seeded differential.
 - Memory: one store with 20,000 rows and eight numeric fields. One index is
   built per field on the same store; `global.gc()` runs before and after each
   build, and the report uses the median incremental `heapUsed` delta of the
@@ -43,23 +46,24 @@ prints the table rendered here; numbers are not hand-picked.
 
 | Measurement | Result |
 | --- | ---: |
-| Range + orderBy amount asc + limit 50, indexed | 82,285 ns/query (12,153 queries/s) |
-| Same query, full scan | 1,503,459 ns/query (665 queries/s) |
-| Read speedup | **18.27x** |
-| Update indexed amount | 58,451 vs 2,466 ns/op (**23.7x** cost) |
-| Update unrelated note | 2,033 vs 1,888 ns/op (1.08x) |
-| Insert new key | 11,942 vs 629 ns/op (**19.0x** cost) |
-| Delete key | 22,922 vs 564 ns/op (**40.7x** cost) |
-| One index, 20,000 rows | 1,297,608 B (64.9 B/row/field) |
+| Range + orderBy amount asc + limit 50, indexed | 78,423 ns/query (12,751 queries/s) |
+| Same query, full scan | 997,315 ns/query (1,003 queries/s) |
+| Read speedup | **12.72x** |
+| Update indexed amount | 44,327 vs 1,956 ns/op (**22.7x** cost) |
+| Update unrelated note | 1,985 vs 1,974 ns/op (1.01x) |
+| Insert new key | 10,756 vs 439 ns/op (**24.5x** cost) |
+| Delete key | 21,997 vs 458 ns/op (**48.0x** cost) |
+| One index, 20,000 rows | 1,297,408 B (64.9 B/row/field) |
 | Core gzip | **4,592 B of 10,240 B** (within budget; v0.1 baseline was 2,939 B) |
 
 Across repeated full benchmark invocations on this host the read speedup was
 12–18x (the full-scan baseline moved between about 1.0 and 1.5 ms), indexed-field
-updates 19.7–25.7x, unrelated updates 0.96–1.5x (including the reviewer's
-1.49–1.5x run), inserts 19–27x, deletes 39–63x, and memory stayed at
-64.9 B/row/field. Treat the write ratios as order-of-magnitude: the plain-store
-baselines move more between runs than the indexed costs, and the
-unrelated-update ratio has no stable fixed overhead.
+updates 19.7–26.2x, unrelated updates 0.96–1.5x, inserts 19–27.9x, deletes
+39–63x, and memory stayed at 64.9 B/row/field. These ranges include the
+reviewer's ~26.2x update, ~27.9x insert, and up-to-1.5x unrelated-update runs.
+Treat the write ratios as order-of-magnitude: the plain-store baselines move
+more between runs than the indexed costs, and the unrelated-update ratio has no
+stable fixed overhead.
 The core bundle also carries the subscription and offline code merged from
 `main` before this branch; the range work itself remains within the shared
 10 KiB budget.

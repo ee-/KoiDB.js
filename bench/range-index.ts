@@ -82,7 +82,7 @@ interface QueryMeasurement {
   readonly relativeMs: number;
   readonly nsPerQuery: number;
   readonly queriesPerSecond: number;
-  readonly checksum: number;
+  readonly orderedResultChecksum: number;
   readonly indexedQueries: number;
 }
 
@@ -95,9 +95,14 @@ function measureQueries(store: Store, indexed: boolean, warmup: number): QueryMe
       .orderBy("amount", "asc")
       .limit(LIMIT)
       .exec();
-    let checksum = rows.length;
-    for (const row of rows) checksum += row.amount as number;
-    return checksum;
+    let checksum = 2_166_136_261;
+    for (const row of rows) {
+      const text = `${JSON.stringify(row.id)}:${String(row.amount)};`;
+      for (let index = 0; index < text.length; index += 1) {
+        checksum = Math.imul(checksum ^ text.charCodeAt(index), 16_777_619);
+      }
+    }
+    return checksum >>> 0;
   };
   const warmupRandom = lcg(20261203);
   for (let index = 0; index < warmup; index += 1) runOne(warmupRandom);
@@ -113,7 +118,7 @@ function measureQueries(store: Store, indexed: boolean, warmup: number): QueryMe
     relativeMs: elapsed,
     nsPerQuery: (elapsed * 1_000_000) / QUERY_ITERATIONS,
     queriesPerSecond: (QUERY_ITERATIONS * 1_000) / elapsed,
-    checksum,
+    orderedResultChecksum: checksum,
     indexedQueries: rangeIndexStats.indexedQueries,
   };
   setRangeIndexEnabled(true);
@@ -127,8 +132,8 @@ interface WriteRun {
   readonly plainNsPerOp: number;
   readonly indexedHits: number;
   readonly plainHits: number;
-  readonly indexedStateChecksum: number;
-  readonly plainStateChecksum: number;
+  readonly indexedFinalRowStateChecksum: number;
+  readonly plainFinalRowStateChecksum: number;
 }
 
 interface WriteMeasurement {
@@ -184,7 +189,7 @@ function timeWrites(
   return { nsPerOp: (elapsed * 1_000_000) / WRITE_ITERATIONS, hits: checksum };
 }
 
-function stateChecksum(store: Store): number {
+function finalRowStateChecksum(store: Store): number {
   let hash = 2_166_136_261;
   for (const row of store.collection.where({}).exec()) {
     for (const field of Object.keys(row).sort()) {
@@ -212,8 +217,8 @@ function measurePhaseRun(phase: WritePhase, rows: readonly Row[]): WriteRun {
     plainNsPerOp: plain.nsPerOp,
     indexedHits: indexed.hits,
     plainHits: plain.hits,
-    indexedStateChecksum: stateChecksum(indexedStore),
-    plainStateChecksum: stateChecksum(plainStore),
+    indexedFinalRowStateChecksum: finalRowStateChecksum(indexedStore),
+    plainFinalRowStateChecksum: finalRowStateChecksum(plainStore),
   };
 }
 
@@ -229,8 +234,8 @@ function measurePhase(phase: WritePhase, rows: readonly Row[]): WriteMeasurement
     measurePhaseRun(phase, rows),
   ];
   for (const run of runs) {
-    if (run.indexedStateChecksum !== run.plainStateChecksum) {
-      throw new Error(`post-phase state checksums differ for ${phase}`);
+    if (run.indexedFinalRowStateChecksum !== run.plainFinalRowStateChecksum) {
+      throw new Error(`final row-state checksums differ for ${phase}`);
     }
   }
   const indexedNsPerOp = median(runs.map((run) => run.indexedNsPerOp));
@@ -340,8 +345,8 @@ const fullScanRuns = [
 const indexedRead = medianQuery(indexedRuns);
 const fullScanRead = medianQuery(fullScanRuns);
 for (const run of [...indexedRuns, ...fullScanRuns]) {
-  if (run.checksum !== indexedRead.checksum) {
-    throw new Error("indexed and full-scan query checksums differ");
+  if (run.orderedResultChecksum !== indexedRead.orderedResultChecksum) {
+    throw new Error("indexed and full-scan ordered result checksums differ");
   }
 }
 for (const run of indexedRuns) {
