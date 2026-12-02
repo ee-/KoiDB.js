@@ -1,0 +1,139 @@
+import { createDb, type Key, type Scalar } from "../../src/index.js";
+
+interface WindowResult {
+  ok: boolean;
+  checks: number;
+  failures: string[];
+}
+
+type Row = { readonly id: Key; [field: string]: Scalar };
+
+const failures: string[] = [];
+let checks = 0;
+
+function assert(condition: unknown, message: string): asserts condition {
+  if (!condition) throw new Error(message);
+}
+
+function deepEqual(actual: unknown, expected: unknown, message: string): void {
+  const a = JSON.stringify(actual);
+  const b = JSON.stringify(expected);
+  if (a !== b) throw new Error(`${message}: expected ${b}, got ${a}`);
+}
+
+function check(name: string, fn: () => void): void {
+  checks += 1;
+  try {
+    fn();
+  } catch (error) {
+    failures.push(`${name}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+check("create, insert, and get", () => {
+  const db = createDb();
+  const rows = db.createCollection<Row>("rows");
+  assert(rows.get("a") === undefined, "missing key must be undefined");
+  rows.insert({ id: "a", status: "open" });
+  deepEqual(rows.get("a"), { id: "a", status: "open" }, "insert must be visible");
+});
+
+check("collections and databases are isolated", () => {
+  const dbA = createDb();
+  const dbB = createDb();
+  const a = dbA.createCollection<Row>("orders");
+  const b = dbA.createCollection<Row>("returns");
+  const c = dbB.createCollection<Row>("orders");
+  a.insert({ id: "x", value: "a" });
+  b.insert({ id: "x", value: "b" });
+  assert(a.get("x")?.value === "a", "collection A leaked");
+  assert(b.get("x")?.value === "b", "collection B leaked");
+  assert(c.get("x") === undefined, "database isolation failed");
+  let duplicateCollection = false;
+  try {
+    dbA.createCollection("orders");
+  } catch {
+    duplicateCollection = true;
+  }
+  assert(duplicateCollection, "duplicate collection name was accepted");
+});
+
+check("string and numeric keys stay distinct", () => {
+  const rows = createDb().createCollection<Row>("rows");
+  rows.insert({ id: "1", kind: "string" });
+  rows.insert({ id: 1, kind: "number" });
+  assert(rows.get("1")?.kind === "string", "string key read failed");
+  assert(rows.get(1)?.kind === "number", "numeric key read failed");
+});
+
+check("input and result copies are isolated", () => {
+  const rows = createDb().createCollection<Row>("rows");
+  const input = { id: "copy", status: "open" };
+  rows.insert(input);
+  input.status = "closed";
+  assert(rows.get("copy")?.status === "open", "input mutation leaked");
+  const first = rows.get("copy");
+  assert(first !== undefined, "copy record missing");
+  first.status = "changed";
+  assert(rows.get("copy")?.status === "open", "result mutation leaked");
+});
+
+check("duplicate keys and invalid keys throw", () => {
+  const rows = createDb().createCollection<Row>("rows");
+  rows.insert({ id: "dup", status: "first" });
+  let duplicate = false;
+  try {
+    rows.insert({ id: "dup", status: "second" });
+  } catch {
+    duplicate = true;
+  }
+  assert(duplicate, "duplicate key was accepted");
+  assert(rows.get("dup")?.status === "first", "duplicate overwrote the record");
+  for (const key of ["", 1.5, Number.NaN, Number.POSITIVE_INFINITY, true, null]) {
+    let threw = false;
+    try {
+      rows.get(key as unknown as Key);
+    } catch {
+      threw = true;
+    }
+    assert(threw, `invalid key ${String(key)} was accepted`);
+  }
+});
+
+check("invalid records are rejected atomically", () => {
+  const rows = createDb().createCollection<Row>("rows");
+  rows.insert({ id: "kept", status: "intact" });
+  const accessor = { status: "open" };
+  Object.defineProperty(accessor, "id", { enumerable: true, get: () => "accessor" });
+  const nonEnumerable = { id: "hidden" };
+  Object.defineProperty(nonEnumerable, "secret", { value: 1, enumerable: false });
+  const invalid: unknown[] = [
+    null,
+    ["array"],
+    new Date(),
+    { id: "nested", meta: { x: 1 } },
+    { id: "undefined", value: undefined },
+    { id: "function", value: () => 1 },
+    { id: "symbol", value: Symbol("v") },
+    accessor,
+    nonEnumerable,
+    { id: "symbol-key", [Symbol("extra")]: 1 },
+    { status: "missing id" },
+    { id: "" },
+    { id: 1.5 },
+    { id: Number.MAX_SAFE_INTEGER + 1 },
+  ];
+  for (const record of invalid) {
+    let threw = false;
+    try {
+      rows.insert(record as Row);
+    } catch {
+      threw = true;
+    }
+    assert(threw, `invalid record was accepted: ${String(record)}`);
+  }
+  assert(rows.get("kept")?.status === "intact", "failed write changed state");
+  assert(rows.get("nested") === undefined, "invalid record became visible");
+});
+
+window.__koidbBrowser = { ok: failures.length === 0, checks, failures };
