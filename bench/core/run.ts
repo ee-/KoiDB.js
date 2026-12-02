@@ -54,6 +54,8 @@ const benchGlobal = globalThis as typeof globalThis & {
   __koiBenchStores?: readonly BenchStore[];
 };
 
+const POINT_THROUGHPUT_REPLAYS = 4;
+
 interface Counter {
   checks: number;
 }
@@ -336,14 +338,16 @@ function validateScale(data: ScaleData, counter: Counter): void {
 function timePointThroughput(store: BenchStore, ops: readonly PointOp[]): number {
   let sink = 0;
   const start = performance.now();
-  for (let index = 0; index < ops.length; index += 1) {
-    const op = ops[index]!;
-    if (op.kind === "read") {
-      const record = store.get(op.key);
-      sink += (record?.amount ?? 0);
-    } else {
-      const hit = store.update(op.key, updatePatch(op));
-      sink += hit ? 1 : 0;
+  for (let replay = 0; replay < POINT_THROUGHPUT_REPLAYS; replay += 1) {
+    for (let index = 0; index < ops.length; index += 1) {
+      const op = ops[index]!;
+      if (op.kind === "read") {
+        const record = store.get(op.key);
+        sink += (record?.amount ?? 0);
+      } else {
+        const hit = store.update(op.key, updatePatch(op));
+        sink += hit ? 1 : 0;
+      }
     }
   }
   const elapsedMs = performance.now() - start;
@@ -389,21 +393,22 @@ function timePointRun(
   const latencies = timePointLatencies(latencyStore, ops);
   benchGlobal.__koiBenchStores = [throughputStore, latencyStore];
   const seconds = elapsedMs / 1000;
+  const throughputOperations = ops.length * POINT_THROUGHPUT_REPLAYS;
   return {
     operations: ops.length,
     elapsedMs,
-    throughput: ops.length / seconds,
+    throughput: throughputOperations / seconds,
     p50Ms: percentile(latencies.all, 0.5),
     p99Ms: percentile(latencies.all, 0.99),
     reads: {
       count: latencies.reads.length,
-      throughput: latencies.reads.length / seconds,
+      throughput: (latencies.reads.length * POINT_THROUGHPUT_REPLAYS) / seconds,
       p50Ms: percentile(latencies.reads, 0.5),
       p99Ms: percentile(latencies.reads, 0.99),
     },
     updates: {
       count: latencies.updates.length,
-      throughput: latencies.updates.length / seconds,
+      throughput: (latencies.updates.length * POINT_THROUGHPUT_REPLAYS) / seconds,
       p50Ms: percentile(latencies.updates, 0.5),
       p99Ms: percentile(latencies.updates, 0.99),
     },
@@ -647,6 +652,7 @@ export function runBenchSuite(options: BenchSuiteOptions): BenchSuiteResult {
     versions: { ...options.versions, lokijs: LOKIJS_VERSION },
     environment: options.environment ?? {},
     seed: BENCH_SEED,
+    pointThroughputReplays: POINT_THROUGHPUT_REPLAYS,
     scales: SCALES.map((scale) => ({ ...scale })),
     coldStartSamples: COLD_START_SAMPLES,
     bulkLoadRepetitions: BULK_LOAD_REPETITIONS,
@@ -673,7 +679,7 @@ export function runBenchSuite(options: BenchSuiteOptions): BenchSuiteResult {
       "The serial-insert workload inserts 50 records per batch and repeats that batch 50 times per timed run to exceed browser timer resolution; throughput is per insert.",
       "Order-backfill round timings cover only the update and the post-update top-50 re-query; the pre-update top-50 fetch/validation and post-timing assertions run outside the timer, and setup dataset loads are excluded.",
       "80% of point operations select keys from the hot 20% of rows; 20% select cold keys.",
-      "Throughput passes wrap the entire operation loop in one performance.now() pair, so throughput contains no per-operation timers. Latency passes replay the identical operation sequence on a separate fresh store with per-operation performance.now() pairs; p50/p99 and per-type counts come from that pass. Aggregates are medians across repetitions, and per-type throughput is that type's count divided by the throughput pass's elapsed time.",
+      "Throughput passes wrap the entire operation loop in one performance.now() pair, so throughput contains no per-operation timers. Point throughput replays each workload 4 times on the same fresh store; read/update counts remain one replay, and rates use the replayed count over the single elapsed time. Latency passes replay the operation sequence once with per-operation performance.now() pairs; p50/p99 and per-type counts come from that pass. Aggregates are medians across repetitions.",
       "Throughput loops consume read/update results into a numeric sink and retain timed stores on globalThis so the JIT cannot eliminate operations; sink and retention overhead are included in throughput. Latency passes consume results outside the timed region.",
       "Serial-insert throughput prebuilds 8 dataset-loaded fresh stores outside the timer, then times one loop that inserts the 2,500 serial records into each store (20,000 inserts total). The serial latency pass replays 2,500 inserts on one fresh loaded store.",
       "Timer-pair overhead is calibrated before timing as the median of empty performance.now() pairs after a warmup and reported as timerOverheadMs.",

@@ -193,21 +193,20 @@ function gapRows(result: StoredResult): string[] {
 }
 
 function optimizationCandidate(): string {
+  // Node's high-resolution clock avoids Chromium tick-multiple ratios.
   let best:
-    | { runtime: string; scale: number; native: number; koi: number; ratio: number }
+    | { scale: number; native: number; koi: number; ratio: number }
     | undefined;
-  for (const result of [node, chrome, ...(webkit === undefined ? [] : [webkit])]) {
-    for (const scale of result.meta.scales) {
-      const native = point(result, scale.rows, "ycsb-c", "native").aggregate.medianThroughput;
-      const koi = point(result, scale.rows, "ycsb-c", "koi").aggregate.medianThroughput;
-      const ratio = native / koi;
-      if (best === undefined || ratio > best.ratio) {
-        best = { runtime: result.meta.runtime, scale: scale.rows, native, koi, ratio };
-      }
+  for (const scale of node.meta.scales) {
+    const native = point(node, scale.rows, "ycsb-c", "native").aggregate.medianThroughput;
+    const koi = point(node, scale.rows, "ycsb-c", "koi").aggregate.medianThroughput;
+    const ratio = native / koi;
+    if (best === undefined || ratio > best.ratio) {
+      best = { scale: scale.rows, native, koi, ratio };
     }
   }
   if (best === undefined) return "No point-read comparison was available in the committed JSON.";
-  return `The largest measured point-read gap between KoiDB and the raw Map baseline is in ${best.runtime} at ${int(best.scale)} rows: ${int(best.koi)} vs ${int(best.native)} ops/s (${factor(best.ratio)} slower). YCSB C is read-only, so the next optimization to validate is reducing read-path allocation and boundary copying before changing storage structure.`;
+  return `The largest measured point-read gap between KoiDB and the raw Map baseline in the Node benchmark is at ${int(best.scale)} rows: ${int(best.koi)} vs ${int(best.native)} ops/s (${factor(best.ratio)} slower). YCSB C is read-only, so the next optimization to validate is reducing read-path allocation and boundary copying before changing storage structure.`;
 }
 
 const lines: string[] = [];
@@ -254,6 +253,7 @@ const timerOverheads = timerRuntimes
   .join(", ");
 lines.push(`- Timer-pair overhead: ${timerOverheads}; median of empty \`performance.now()\` pairs after warmup, calibrated before timing.`);
 lines.push("- Throughput pass: one `performance.now()` pair around the entire operation loop on a fresh store; no per-operation timers. Loop results feed a numeric sink and timed stores stay reachable on `globalThis`, so JIT dead-code elimination cannot remove operations; sink and retention overhead are included in throughput.");
+lines.push(`- Point throughput replays each workload ${node.meta.pointThroughputReplays}× on one fresh store; read/update counts are one replay, and rates use ${node.meta.pointThroughputReplays}× the count over the single elapsed time.`);
 lines.push("- Latency pass: a separate fresh store replays the same operations with per-operation `performance.now()` pairs; p50/p99 and read/update counts come from this pass, and its elapsed time is not used for throughput.");
 lines.push(`- Cold-start samples: ${node.meta.coldStartSamples}`);
 lines.push(`- Bulk-load repetitions: ${node.meta.bulkLoadRepetitions}`);
@@ -287,11 +287,13 @@ lines.push("## Point workloads");
 lines.push("");
 lines.push(mixDisclosure(node));
 lines.push("");
+lines.push(`Point throughput repeats each workload ${node.meta.pointThroughputReplays}× on the same fresh store; read/update counts are one replay, while rates use ${node.meta.pointThroughputReplays}× the count over the single elapsed time.`);
+lines.push("");
 lines.push(...pointTables(node));
 lines.push(...pointTables(chrome));
 if (webkit !== undefined) lines.push(...pointTables(webkit));
 lines.push("");
-lines.push("Chromium's `performance.now()` resolution is coarser than KoiDB's sub-microsecond operations. In Chromium point tables, `0.0000` means the measured duration was below timer resolution; it is not a claim of sub-resolution latency or a missing value. Throughput uses the separately timed operation loop, not the latency pass.");
+lines.push(`Chromium's \`performance.now()\` resolution is coarser than KoiDB's sub-microsecond operations. In Chromium point tables, \`0.0000\` means the measured duration was below timer resolution; it is not a claim of sub-resolution latency or a missing value. Throughput uses the separately timed ${node.meta.pointThroughputReplays}-replay loop, not the latency pass, and remains clock-quantized over more ticks.`);
 lines.push("");
 lines.push("## Cold start, bulk, serial, and backfill");
 lines.push("");

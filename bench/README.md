@@ -60,19 +60,22 @@ and the report; it is not a failure. Commands are run from the repository root.
   `performance.now()` pairs, median) and recorded as `timerOverheadMs` in the
   JSON metadata.
 - Point workloads record read and update statistics separately: count,
-  wall-clock throughput, p50, and p99. Overall totals are retained,
-  aggregates are medians across repetitions, and YCSB C has zero updates,
-  which the report renders as `—`.
+  wall-clock throughput, p50, and p99. Throughput repeats each workload four
+  times on the same fresh store; counts remain one replay, while rates use
+  four times the count over the single elapsed time. Overall totals are
+  retained, aggregates are medians across repetitions, and YCSB C has zero
+  updates, which the report renders as `—`.
 - All measured workloads run single-threaded on the main thread/event loop;
   no workers are used.
 - Node and Chromium replay the same seed, deterministic dataset, and operation
   sequence from the shared `bench/core` code. Chromium's `performance.now()`
-  resolution can report `0` for sub-resolution operations; the report labels
-  those columns explicitly.
+  resolution still quantizes throughput; four throughput replays span more
+  ticks, but the report does not present those rates as exact. Sub-resolution
+  latency values are shown as `0` and labeled.
 
-The whole suite is intentionally bounded (roughly 1.3M measured point
-operations plus setup and validation) to target under ~10 minutes per runtime.
-Correctness checks are not reduced.
+The whole suite is intentionally bounded (roughly 6M measured point operations
+from four throughput replays plus one latency replay, plus setup and validation)
+to target under ~10 minutes per runtime. Correctness checks are not reduced.
 
 ## Output
 

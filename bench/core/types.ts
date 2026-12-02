@@ -153,6 +153,7 @@ export interface BenchMeta {
   readonly versions: Record<string, string>;
   readonly environment: Record<string, string>;
   readonly seed: number;
+  readonly pointThroughputReplays: number;
   readonly scales: ScaleConfig[];
   readonly coldStartSamples: number;
   readonly bulkLoadRepetitions: number;
