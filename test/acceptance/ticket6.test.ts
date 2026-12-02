@@ -95,7 +95,7 @@ describe("update merge semantics", () => {
     const c = newOrders();
     c.insert({ id: "a", status: "open" });
     const patch: Order = { id: "a" } as Any;
-    delete patch.id;
+    delete (patch as Any).id;
     patch.status = "paid";
     c.update("a", patch);
     patch.status = "refunded";
