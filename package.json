@@ -1,7 +1,7 @@
 {
   "name": "koidb",
   "version": "1.0.0-rc.2",
-  "description": "Zero-dependency in-memory database with typed collections and primary-key reads.",
+  "description": "Zero-dependency typed in-memory database with an optional durable browser offline mode.",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -16,7 +16,12 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "LICENSE",
+    "SECURITY.md",
+    "CHANGELOG.md",
+    "MIGRATION.md",
+    "docs/SUPPORT.md"
   ],
   "sideEffects": false,
   "engines": {
@@ -37,6 +42,8 @@
     "test:chrome:required": "npm run build && KOIDB_REQUIRE_CHROME=1 tsx scripts/browser/offline.ts --channel chrome",
     "test:pack": "tsx scripts/test-pack.ts",
     "test:seeds": "tsx scripts/seeds.ts",
+    "test:rehearsal": "tsx scripts/rehearsal/run.ts",
+    "verify:release": "tsx scripts/release-verify.ts",
     "test": "npm run build && npm run check && npm run test:unit && npm run test:acceptance && npm run test:browser && npm run test:offline && npm run test:pack",
     "prepack": "npm run build",
     "bench:node": "tsx bench/run-node.ts",
@@ -51,7 +58,10 @@
     "database",
     "in-memory",
     "typescript",
-    "esm"
+    "esm",
+    "offline",
+    "indexeddb",
+    "persistence"
   ],
   "license": "MIT",
   "dependencies": {},

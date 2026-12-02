@@ -1,5 +1,78 @@
 # Changelog
 
+All notable changes to KoiDB.js are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the package follows
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## 1.0.0 — Unreleased
+
+The 1.0.0 release is prepared but not released until the gates in
+[`docs/RELEASE-GATES.md`](docs/RELEASE-GATES.md) pass and the release owner
+approves. The current candidate package is `1.0.0-rc.2`; no 1.0.0 tag or npm
+publication has been made from this tree.
+
+### Added
+
+- Atomic `db.batch(fn)` across named collections. A normal return publishes one
+  commit; a throw, failed operation, duplicate key, or thenable callback aborts
+  the whole batch. `db.version` increments once per data-changing commit.
+- `query.subscribe(listener, onError?)` with a synchronous initial snapshot, at
+  most one delivery per relevant commit in commit order, full re-execution
+  semantics, isolated listener errors, and idempotent unsubscribe.
+- Typed range predicates through `collection.range` and `query.range`, with an
+  optional lazy per-collection secondary index for `range(...).orderBy(same
+  field)` queries. Indexed and full-scan paths return identical results.
+- `koidb/offline`: an optional durable browser database with explicit
+  `createOfflineDb` and `openOfflineDb`, IndexedDB storage, strict-durability
+  readwrite commits, persistent-storage probing, and a single exclusive writer
+  per database through Web Locks.
+- Durable commit visibility: an offline batch resolves only after the strict
+  IndexedDB transaction completes; committed-visible subscriptions notify after
+  commit and never for failed, aborted, no-op, or conflicting writes.
+- Safe takeover: a second writer receives `busy`; the lock is never stolen on a
+  timeout, and a new owner can open after the previous owner exits.
+- `exportBackup()` at one committed point and `restoreBackup()` into a new,
+  unused database name. Backups carry a canonical SHA-256 checksum; restore
+  validates the complete backup before writing and never overwrites or modifies
+  the source.
+- Stable offline error categories: `capability`, `permission`, `busy`,
+  `not_found`, `already_exists`, `format_too_new`, `corruption`, `quota`, and
+  `conflict`.
+- Database format v2 with a per-record SHA-256 integrity envelope. A real
+  `1.0.0-rc.1` database migrates atomically to v2 with a retained v1 recovery
+  backup; a v1 client refuses the v2 database as `format_too_new`.
+- Backup format v2, including per-record checksums and
+  `database.formatVersion`. Legacy v1 backups are validated and restored as v2.
+- `readMigrationRecovery` / `clearMigrationRecovery`, frozen
+  `FORMAT_VERSION` / `LEGACY_FORMAT_VERSION` / `BACKUP_FORMAT_VERSION` /
+  `OFFLINE_ERROR_CODES` exports, and browser upgrade/interruption/recovery
+  evidence against the checked-in rc.1 fixture.
+- Package verification and an offline application rehearsal under `rehearsal/`,
+  both driven from the packed tarball rather than `src/`.
+
+### Changed
+
+- The package now exposes `koidb/offline` in addition to `koidb`, and includes
+  TypeScript declarations for both entries.
+- Persisted insertion order is explicit (`[collection, sequence, id]`) and no
+  longer depends on id ordering.
+- A data-changing batch costs O(total rows in the touched collections); direct
+  one-write operations remain O(1).
+- The recorded core ESM gzip size grew with range queries and subscriptions;
+  `npm run verify:release` measures the current packed entry against the
+  10,240-byte budget.
+
+### Compatibility
+
+- The 0.1.0 in-memory API remains available. The 1.0.0 core adds `db.version`,
+  `db.batch`, `query.range`, `query.subscribe`, and the related types.
+- 0.1.0 had no durable browser format. The 1.0.0 offline format and backup format
+  are the first released formats; see [`MIGRATION.md`](MIGRATION.md).
+- No runtime dependencies, Node built-ins in the browser entries, `eval`, or
+  `new Function`.
+- Node.js `>=18` is declared by `engines`; CI exercises Node 20 and 22. See
+  [`docs/SUPPORT.md`](docs/SUPPORT.md) for the tested matrix and limits.
+
 ## 1.0.0-rc.2 (candidate)
 
 - Offline database format v2: per-record SHA-256 integrity over validated rows.
@@ -19,3 +92,9 @@
 - Strict durable offline commits, typed errors, exclusive Web Locks, portable
   backups, committed-visible subscriptions, backup restore, and fault-path
   evidence. This is the frozen older-candidate input used by the upgrade suite.
+
+## 0.1.0
+
+- Initial in-memory library: typed collections, primary-key CRUD, equality
+  queries, ordering, limits, boundary copies, strict validation, ESM output, and
+  TypeScript declarations. Zero runtime dependencies.

@@ -402,6 +402,8 @@ npm run test:chrome:required # same, but fail if Chrome Stable is missing
 npm run test:seeds      # differential seeds + order backfill in Node
 npm run test:pack       # npm pack + consumers, including the packed offline suite
 npm test                # build, check, and all five test suites
+npm run verify:release  # packed-tarball license/exports/declarations/size checks
+npm run test:rehearsal  # real offline app: edit, kill, takeover, backup, restore
 npm run bench:release   # five-round Node and browser release benchmark
 
 npx tsx --test test/unit/differential.test.ts  # differential seeds + backfill only
@@ -463,6 +465,22 @@ The same seeds run inside `npm run test:offline`, `npm run test:chrome:required`
 and the packed-tarball offline suite. `npm run test:upgrade` replays the real
 rc.1 fixture migration, backup restore, recovery failures, and real v1-client
 downgrade refusal; it is also included in the normal and packed offline suites.
+
+## Release readiness
+
+Release documentation is part of the package and the repository:
+
+- [`docs/SUPPORT.md`](docs/SUPPORT.md) — tested browser/Node matrix, known
+  limits, error handling, and the release owner.
+- [`docs/RELEASE-GATES.md`](docs/RELEASE-GATES.md) — one row per release gate
+  with the rerunnable command, measured result, evidence link, and verdict.
+- [`MIGRATION.md`](MIGRATION.md) — 1.0 API/format, backup and restore, downgrade
+  and unknown-format rules.
+- [`CHANGELOG.md`](CHANGELOG.md), [`SECURITY.md`](SECURITY.md), and
+  [`LICENSE`](LICENSE).
+- [`rehearsal/`](rehearsal/) — a small offline application and Playwright driver
+  that runs from the packed tarball, not `src/`. See its README for the exact
+  path and the #16 upgrade slot.
 
 ## Scenario replay
 

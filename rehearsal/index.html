@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>KoiDB.js offline orders rehearsal</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <header>
+      <div>
+        <p class="eyebrow">KoiDB.js 1.0 release rehearsal</p>
+        <h1>Offline orders and inventory</h1>
+      </div>
+      <div class="network" id="network-status" data-state="online">online</div>
+    </header>
+
+    <main>
+      <section class="panel" aria-labelledby="storage-heading">
+        <h2 id="storage-heading">1 · Storage</h2>
+        <p class="lede">
+          This page is a small real application. It keeps the only copy of its
+          orders and inventory in this browser. Create a database once, then open
+          it in later sessions. A second tab must wait or take over after the
+          owner closes.
+        </p>
+        <dl class="support">
+          <div><dt>IndexedDB</dt><dd id="support-indexeddb" data-state="unknown">unknown</dd></div>
+          <div><dt>Web Locks</dt><dd id="support-locks" data-state="unknown">unknown</dd></div>
+          <div><dt>Persistent Storage API</dt><dd id="support-persist" data-state="unknown">unknown</dd></div>
+          <div><dt>Strict durability</dt><dd id="support-strict" data-state="unknown">unknown</dd></div>
+          <div><dt>Storage currently protected</dt><dd id="support-persisted" data-state="unknown">unknown</dd></div>
+        </dl>
+        <div class="row">
+          <label for="db-name">Database name</label>
+          <input id="db-name" value="rehearsal-orders" autocomplete="off" />
+          <button id="create" type="button">Create new</button>
+          <button id="open" type="button">Open existing</button>
+          <button id="retry" type="button" hidden>Retry takeover</button>
+        </div>
+        <p id="connection-status" class="status" data-state="idle" role="status">
+          Checking this browser…
+        </p>
+      </section>
+
+      <section id="workspace" class="panel" hidden aria-labelledby="workspace-heading">
+        <h2 id="workspace-heading">2 · Orders and inventory</h2>
+        <p id="db-meta" class="meta">No database open.</p>
+        <p class="meta">Version <strong id="db-version">—</strong> · subscription deliveries <strong id="orders-delivery">0</strong> at version <strong id="orders-delivery-version">—</strong> · inventory deliveries <strong id="inventory-delivery">0</strong></p>
+
+        <div class="grid">
+          <form id="order-form" class="editor" autocomplete="off">
+            <h3>Order</h3>
+            <label for="order-id">Id</label>
+            <input id="order-id" value="o-1001" />
+            <label for="order-status">Status</label>
+            <select id="order-status">
+              <option value="open">open</option>
+              <option value="paid">paid</option>
+              <option value="backorder">backorder</option>
+              <option value="cancelled">cancelled</option>
+            </select>
+            <label for="order-amount">Amount</label>
+            <input id="order-amount" type="number" step="0.01" value="420" />
+            <label for="order-note">Note</label>
+            <input id="order-note" value="Packaging tape" />
+            <button id="stage-order" type="button">Stage order</button>
+          </form>
+
+          <form id="inventory-form" class="editor" autocomplete="off">
+            <h3>Inventory</h3>
+            <label for="inventory-id">Id</label>
+            <input id="inventory-id" value="tape" />
+            <label for="inventory-quantity">Quantity</label>
+            <input id="inventory-quantity" type="number" step="1" min="0" value="24" />
+            <button id="stage-inventory" type="button">Stage inventory</button>
+          </form>
+        </div>
+
+        <h3>Staged edits</h3>
+        <ul id="pending-list" class="pending"><li>No staged edits.</li></ul>
+        <div class="row">
+          <button id="save" type="button" disabled>Save batch</button>
+          <button id="discard" type="button" disabled>Discard drafts</button>
+        </div>
+        <p id="save-status" class="status" data-state="idle" role="status">Nothing staged.</p>
+
+        <h3>Orders <span class="hint">live subscription, amount descending</span></h3>
+        <table>
+          <thead>
+            <tr><th>Id</th><th>Status</th><th>Amount</th><th>Note</th><th></th></tr>
+          </thead>
+          <tbody id="orders-body"></tbody>
+        </table>
+        <p id="orders-error" class="error" data-state="none"></p>
+
+        <h3>Inventory <span class="hint">live subscription, id ascending</span></h3>
+        <table>
+          <thead>
+            <tr><th>Id</th><th>Quantity</th><th></th></tr>
+          </thead>
+          <tbody id="inventory-body"></tbody>
+        </table>
+        <p id="inventory-error" class="error" data-state="none"></p>
+      </section>
+
+      <section id="backup-panel" class="panel" aria-labelledby="backup-heading">
+        <h2 id="backup-heading">3 · Backup and restore</h2>
+        <p class="lede">
+          Export one committed point as JSON and keep it outside this browser.
+          Restore into a new database name in this profile, or reuse the original
+          name in a fresh browser profile. Restore never overwrites an existing
+          database.
+        </p>
+        <div class="row">
+          <button id="export" type="button">Export backup</button>
+        </div>
+        <p id="export-status" class="status" data-state="idle" role="status">No backup exported yet.</p>
+        <div class="row">
+          <label for="restore-file">Backup file</label>
+          <input id="restore-file" type="file" accept="application/json,.json" />
+          <label for="restore-name">Destination name</label>
+          <input id="restore-name" value="rehearsal-restored" autocomplete="off" />
+          <button id="restore-button" type="button">Restore backup</button>
+        </div>
+        <p id="restore-status" class="status" data-state="idle" role="status">No restore attempted.</p>
+      </section>
+    </main>
+
+    <script type="module" src="/bundle.js"></script>
+  </body>
+</html>
