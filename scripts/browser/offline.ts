@@ -8,14 +8,16 @@ import {
   type ConsoleMessage,
   type Page,
 } from "playwright";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { release as osRelease, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import { startStaticServer } from "../support/static-server.js";
 import { isRecord } from "../support/is-record.js";
 import type {
   CommitFailureMode,
+  FaultPutBoundary,
   OfflineBatchOperation,
   OfflineBatchResult,
   OfflineBatchSubscribeProbeFacts,
@@ -62,6 +64,7 @@ interface RunnerOptions {
   readonly entry: string;
   readonly label: string;
   readonly requireChrome: boolean;
+  readonly faultOnly: boolean;
 }
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -84,6 +87,7 @@ function parseOptions(args: readonly string[]): RunnerOptions {
   let entry: string | undefined;
   let label: string | undefined;
   let requireChrome = process.env.KOIDB_REQUIRE_CHROME === "1";
+  let faultOnly = false;
 
   for (let index = 0; index < args.length; index += 1) {
     const argument = args[index];
@@ -104,6 +108,8 @@ function parseOptions(args: readonly string[]): RunnerOptions {
       label = argument.slice("--label=".length);
     } else if (argument === "--require-chrome") {
       requireChrome = true;
+    } else if (argument === "--fault-only") {
+      faultOnly = true;
     }
   }
 
@@ -112,6 +118,7 @@ function parseOptions(args: readonly string[]): RunnerOptions {
     entry: entry ?? join(root, "dist/offline/index.js"),
     label: label ?? (channel === "chrome" ? "Chrome Stable" : "Chromium"),
     requireChrome,
+    faultOnly,
   };
 }
 
@@ -889,8 +896,11 @@ async function idbOpens(page: Page): Promise<number> {
 const pageErrors: string[] = [];
 const failures: string[] = [];
 let checks = 0;
+let faultSelection: FaultSelection | null = null;
+let faultOnly = false;
 
 async function check(name: string, run: () => Promise<void>): Promise<void> {
+  if (faultOnly && !name.startsWith("[fault]")) return;
   checks += 1;
   if (process.env.KOIDB_DEBUG_OFFLINE === "1") {
     console.log(`offline-debug: start ${name}`);
@@ -927,8 +937,1298 @@ async function pollTakeover(
   throw new Error(`takeover did not succeed for "${name}"`);
 }
 
+// ---------------------------------------------------------------------------
+// Seeded interruption and quota fault suite
+//
+// Seeds are stable scenario ids, not random inputs: every run starts from the
+// same acknowledged base commit and interrupts the same harness-only boundary.
+// Traces are written under test-results/offline/fault-traces; a failing seed
+// keeps its trace prefix and a copy of the profile IndexedDB under
+// test-results/offline/fault-failures/<seed>-<id>/.
+// ---------------------------------------------------------------------------
+
+interface FaultScenarioBase {
+  readonly seed: number;
+  readonly id: string;
+  readonly description: string;
+}
+
+type FaultScenario =
+  | (FaultScenarioBase & {
+      readonly kind: "kill-put";
+      readonly boundary: FaultPutBoundary;
+      readonly expected: "old" | "old-or-new";
+    })
+  | (FaultScenarioBase & { readonly kind: "kill-complete" })
+  | (FaultScenarioBase & { readonly kind: "kill-notify" })
+  | (FaultScenarioBase & { readonly kind: "kill-resolved" })
+  | (FaultScenarioBase & {
+      readonly kind: "typed";
+      readonly mode: Exclude<CommitFailureMode, "none">;
+      readonly code: string;
+      readonly className: string;
+    })
+  | (FaultScenarioBase & { readonly kind: "conflict" })
+  | (FaultScenarioBase & {
+      readonly kind: "corrupt";
+      readonly fixture: "record" | "meta" | "newer-format" | "newer-schema";
+    })
+  | (FaultScenarioBase & {
+      readonly kind: "simulated";
+      readonly mode: "permission" | "capability";
+      readonly code: string;
+      readonly className: string;
+      readonly initScript: string;
+    });
+
+interface FaultSelection {
+  readonly all: boolean;
+  readonly tokens: ReadonlySet<string>;
+}
+
+const FAULT_SCENARIOS: readonly FaultScenario[] = [
+  {
+    seed: 1301,
+    id: "kill-before-first-record-put",
+    description: "SIGKILL after meta read but before the first record put",
+    kind: "kill-put",
+    boundary: "before-first-record-put",
+    expected: "old",
+  },
+  {
+    seed: 1302,
+    id: "kill-after-first-record-put",
+    description: "SIGKILL after one record put succeeded, before the transaction completes",
+    kind: "kill-put",
+    boundary: "after-first-record-put",
+    expected: "old-or-new",
+  },
+  {
+    seed: 1303,
+    id: "kill-before-meta-put",
+    description: "SIGKILL after all record puts were issued but before the meta put",
+    kind: "kill-put",
+    boundary: "before-meta-put",
+    expected: "old",
+  },
+  {
+    seed: 1304,
+    id: "kill-after-idb-complete-before-handler",
+    description: "SIGKILL after the IDB complete event fired but before the app handler",
+    kind: "kill-complete",
+  },
+  {
+    seed: 1305,
+    id: "kill-after-notify-before-resolve",
+    description: "SIGKILL after the commit notification but before the caller promise resolves",
+    kind: "kill-notify",
+  },
+  {
+    seed: 1306,
+    id: "kill-after-resolve",
+    description: "SIGKILL after the caller observed the successful commit result",
+    kind: "kill-resolved",
+  },
+  {
+    seed: 1307,
+    id: "quota-synchronous-meta-put",
+    description: "QuotaExceededError raised synchronously at the meta put",
+    kind: "typed",
+    mode: "quota",
+    code: "quota",
+    className: "OfflineQuotaError",
+  },
+  {
+    seed: 1308,
+    id: "quota-asynchronous-record-put",
+    description: "QuotaExceededError raised asynchronously after a record put",
+    kind: "typed",
+    mode: "async-quota",
+    code: "quota",
+    className: "OfflineQuotaError",
+  },
+  {
+    seed: 1309,
+    id: "transaction-abort-after-record-put",
+    description: "Explicit transaction abort after a record put",
+    kind: "typed",
+    mode: "abort",
+    code: "corruption",
+    className: "OfflineCorruptionError",
+  },
+  {
+    seed: 1310,
+    id: "meta-version-conflict",
+    description: "Persisted meta version changed before commit",
+    kind: "conflict",
+  },
+  {
+    seed: 1311,
+    id: "corrupt-record",
+    description: "Malformed persisted record is refused without overwriting",
+    kind: "corrupt",
+    fixture: "record",
+  },
+  {
+    seed: 1312,
+    id: "corrupt-meta",
+    description: "Malformed persisted metadata is refused without overwriting",
+    kind: "corrupt",
+    fixture: "meta",
+  },
+  {
+    seed: 1313,
+    id: "newer-format",
+    description: "Unknown newer metadata format is refused without overwriting",
+    kind: "corrupt",
+    fixture: "newer-format",
+  },
+  {
+    seed: 1314,
+    id: "newer-schema",
+    description: "Unknown newer IDB schema version is refused without overwriting",
+    kind: "corrupt",
+    fixture: "newer-schema",
+  },
+  {
+    seed: 1315,
+    id: "permission-denied",
+    description: "Denied persistent-storage permission maps to OfflinePermissionError",
+    kind: "simulated",
+    mode: "permission",
+    code: "permission",
+    className: "OfflinePermissionError",
+    initScript: `(() => {
+      const storage = navigator.storage;
+      const deny = (target) => {
+        Object.defineProperty(target, "persist", {
+          value: async () => false,
+          configurable: true,
+        });
+        Object.defineProperty(target, "persisted", {
+          value: async () => false,
+          configurable: true,
+        });
+      };
+      try {
+        deny(storage);
+      } catch {
+        deny(Object.getPrototypeOf(storage));
+      }
+    })();`,
+  },
+  {
+    seed: 1316,
+    id: "capability-missing-locks",
+    description: "Missing Web Locks maps to OfflineCapabilityError",
+    kind: "simulated",
+    mode: "capability",
+    code: "capability",
+    className: "OfflineCapabilityError",
+    initScript: `Object.defineProperty(Navigator.prototype, "locks", {
+      get: () => undefined,
+      configurable: true,
+    });`,
+  },
+];
+
+const FAULT_COLLECTIONS = ["orders", "stock"] as const;
+const FAULT_OLD_VERSION = 1;
+const FAULT_NEW_VERSION = 2;
+const FAULT_OLD_SEQUENCES: Readonly<Record<string, number>> = {
+  orders: 2,
+  stock: 2,
+};
+const FAULT_NEW_SEQUENCES: Readonly<Record<string, number>> = {
+  orders: 3,
+  stock: 3,
+};
+
+const FAULT_BASE_OPS: readonly OfflineBatchOperation[] = [
+  {
+    kind: "insert",
+    collection: "orders",
+    record: { id: "o1", status: "open", amount: 1 },
+  },
+  {
+    kind: "insert",
+    collection: "orders",
+    record: { id: "o2", status: "open", amount: 2 },
+  },
+  {
+    kind: "insert",
+    collection: "stock",
+    record: { id: "s1", quantity: 100 },
+  },
+  {
+    kind: "insert",
+    collection: "stock",
+    record: { id: "s2", quantity: 200 },
+  },
+];
+
+const FAULT_PROBE_OPS: readonly OfflineBatchOperation[] = [
+  { kind: "update", collection: "orders", id: "o1", patch: { amount: 11 } },
+  { kind: "delete", collection: "orders", id: "o2" },
+  {
+    kind: "insert",
+    collection: "orders",
+    record: { id: "o3", status: "new", amount: 3 },
+  },
+  { kind: "update", collection: "stock", id: "s1", patch: { quantity: 50 } },
+  {
+    kind: "insert",
+    collection: "stock",
+    record: { id: "s3", quantity: 300 },
+  },
+];
+
+const FAULT_OLD_RECORDS = [
+  {
+    collection: "orders",
+    sequence: 0,
+    id: "o1",
+    value: { id: "o1", status: "open", amount: 1 },
+  },
+  {
+    collection: "orders",
+    sequence: 1,
+    id: "o2",
+    value: { id: "o2", status: "open", amount: 2 },
+  },
+  {
+    collection: "stock",
+    sequence: 0,
+    id: "s1",
+    value: { id: "s1", quantity: 100 },
+  },
+  {
+    collection: "stock",
+    sequence: 1,
+    id: "s2",
+    value: { id: "s2", quantity: 200 },
+  },
+] as const;
+
+const FAULT_NEW_RECORDS = [
+  {
+    collection: "orders",
+    sequence: 0,
+    id: "o1",
+    value: { id: "o1", status: "open", amount: 11 },
+  },
+  {
+    collection: "orders",
+    sequence: 2,
+    id: "o3",
+    value: { id: "o3", status: "new", amount: 3 },
+  },
+  {
+    collection: "stock",
+    sequence: 0,
+    id: "s1",
+    value: { id: "s1", quantity: 50 },
+  },
+  {
+    collection: "stock",
+    sequence: 1,
+    id: "s2",
+    value: { id: "s2", quantity: 200 },
+  },
+  {
+    collection: "stock",
+    sequence: 2,
+    id: "s3",
+    value: { id: "s3", quantity: 300 },
+  },
+] as const;
+
+const FAULT_OLD_ORDERS = [
+  { id: "o1", status: "open", amount: 1 },
+  { id: "o2", status: "open", amount: 2 },
+] as const;
+
+const FAULT_NEW_ORDERS = [
+  { id: "o1", status: "open", amount: 11 },
+  { id: "o3", status: "new", amount: 3 },
+] as const;
+
+const FAULT_OLD_STOCK = [
+  { id: "s1", quantity: 100 },
+  { id: "s2", quantity: 200 },
+] as const;
+
+const FAULT_NEW_STOCK = [
+  { id: "s1", quantity: 50 },
+  { id: "s2", quantity: 200 },
+  { id: "s3", quantity: 300 },
+] as const;
+
+const FAULT_TRACE_DIRECTORY = join(root, "test-results/offline/fault-traces");
+const FAULT_FAILURE_DIRECTORY = join(root, "test-results/offline/fault-failures");
+
+function parseFaultSelection(raw: string | undefined): FaultSelection | null {
+  if (raw === undefined || raw.trim().length === 0) return null;
+  const tokens = new Set(
+    raw
+      .split(",")
+      .map((token) => token.trim())
+      .filter((token) => token.length > 0),
+  );
+  if (tokens.has("all")) return { all: true, tokens };
+  const known = new Set<string>();
+  for (const scenario of FAULT_SCENARIOS) {
+    known.add(String(scenario.seed));
+    known.add(scenario.id);
+  }
+  const unknown = [...tokens].filter((token) => !known.has(token));
+  if (unknown.length > 0) {
+    throw new Error(
+      `Unknown KOIDB_FAULT_SEED value(s) ${unknown.join(", ")}; expected "all", a seed, or an id`,
+    );
+  }
+  return { all: false, tokens };
+}
+
+function faultScenarioSelected(
+  scenario: FaultScenario,
+  selection: FaultSelection | null,
+): boolean {
+  if (selection === null || selection.all) return true;
+  return (
+    selection.tokens.has(String(scenario.seed)) ||
+    selection.tokens.has(scenario.id)
+  );
+}
+
+function errorFacts(error: unknown): {
+  readonly name: string;
+  readonly message: string;
+  readonly stack: string;
+} {
+  if (error instanceof Error) {
+    return {
+      name: error.name,
+      message: error.message,
+      stack: error.stack ?? "",
+    };
+  }
+  return { name: "Error", message: String(error), stack: "" };
+}
+
+class FaultTrace {
+  readonly #scenario: FaultScenario;
+  readonly #label: string;
+  readonly #channel: Channel;
+  #browser: string | null = null;
+  readonly #events: Array<{
+    readonly step: number;
+    readonly event: string;
+    readonly detail: unknown;
+  }> = [];
+
+  constructor(scenario: FaultScenario, label: string, channel: Channel) {
+    this.#scenario = scenario;
+    this.#label = label;
+    this.#channel = channel;
+  }
+
+  setBrowser(product: string): void {
+    this.#browser = product;
+  }
+
+  add(event: string, detail?: unknown): void {
+    this.#events.push({
+      step: this.#events.length + 1,
+      event,
+      detail,
+    });
+  }
+
+  #document(outcome: "pass" | "fail", error?: unknown): Record<string, unknown> {
+    const document: Record<string, unknown> = {
+      seed: this.#scenario.seed,
+      id: this.#scenario.id,
+      kind: this.#scenario.kind,
+      description: this.#scenario.description,
+      label: this.#label,
+      channel: this.#channel,
+      runtime: {
+        browser: this.#browser,
+        node: process.version,
+        platform: process.platform,
+        arch: process.arch,
+        osRelease: osRelease(),
+      },
+      outcome,
+      events: this.#events,
+    };
+    if (outcome === "fail") {
+      document.error = errorFacts(error);
+      document.failedAtStep = this.#events.length;
+    }
+    return document;
+  }
+
+  async writeSuccess(): Promise<void> {
+    await mkdir(FAULT_TRACE_DIRECTORY, { recursive: true });
+    await writeFile(
+      join(
+        FAULT_TRACE_DIRECTORY,
+        `${this.#scenario.seed}-${this.#scenario.id}.json`,
+      ),
+      `${JSON.stringify(this.#document("pass"), null, 2)}\n`,
+    );
+  }
+
+  async writeFailure(error: unknown, profile: string): Promise<string> {
+    const directory = join(
+      FAULT_FAILURE_DIRECTORY,
+      `${this.#scenario.seed}-${this.#scenario.id}`,
+    );
+    await rm(directory, { recursive: true, force: true });
+    await mkdir(directory, { recursive: true });
+    try {
+      await cp(join(profile, "Default", "IndexedDB"), join(directory, "IndexedDB"), {
+        recursive: true,
+        force: true,
+      });
+    } catch (copyError) {
+      this.add("profile-artifact-unavailable", errorFacts(copyError));
+    }
+    const tracePath = join(directory, "trace.json");
+    await writeFile(
+      tracePath,
+      `${JSON.stringify(this.#document("fail", error), null, 2)}\n`,
+    );
+    return tracePath;
+  }
+}
+
+// Traces stay comparable across runs: volatile identity fields are canonical,
+// while the assertions still check the real dbId/createdAt values.
+function traceInfo(info: OfflineInfo): Record<string, unknown> {
+  return { ...info, dbId: "<db-id>" };
+}
+
+function traceMeta(
+  meta: Record<string, unknown>,
+  expectedDbId: string,
+): Record<string, unknown> {
+  return {
+    ...meta,
+    dbId: meta.dbId === expectedDbId ? "<db-id>" : "<unexpected-db-id>",
+    createdAt: "<created-at>",
+  };
+}
+
+function parseSequences(value: unknown): Record<string, number> {
+  if (!isRecord(value)) {
+    throw new Error("Persisted sequence counters are not an object");
+  }
+  const sequences: Record<string, number> = {};
+  for (const [name, sequence] of Object.entries(value)) {
+    if (
+      typeof sequence !== "number" ||
+      !Number.isSafeInteger(sequence) ||
+      sequence < 0
+    ) {
+      throw new Error(`Persisted sequence counter "${name}" is invalid`);
+    }
+    sequences[name] = sequence;
+  }
+  return sequences;
+}
+
+function classifyFaultState(
+  meta: Record<string, unknown>,
+  records: readonly OfflineLoadedRecord[],
+): "old" | "new" | "partial" {
+  if (
+    meta.version === FAULT_OLD_VERSION &&
+    isDeepStrictEqual(meta.sequences, FAULT_OLD_SEQUENCES) &&
+    isDeepStrictEqual(records, FAULT_OLD_RECORDS)
+  ) {
+    return "old";
+  }
+  if (
+    meta.version === FAULT_NEW_VERSION &&
+    isDeepStrictEqual(meta.sequences, FAULT_NEW_SEQUENCES) &&
+    isDeepStrictEqual(records, FAULT_NEW_RECORDS)
+  ) {
+    return "new";
+  }
+  return "partial";
+}
+
+async function inspectFaultPersistence(
+  page: Page,
+  name: string,
+  dbId: string,
+  trace: FaultTrace,
+): Promise<"old" | "new"> {
+  const meta = expectMeta(await call(page, "readMeta", name));
+  trace.add("persisted-meta", traceMeta(meta, dbId));
+  assert.equal(meta.formatVersion, 1, "persisted format version changed");
+  assert.equal(meta.dbId, dbId, "persisted database identity changed");
+  assert.equal(meta.name, name, "persisted database name changed");
+  assert.deepEqual(
+    meta.collections,
+    [...FAULT_COLLECTIONS],
+    "persisted collection list changed",
+  );
+  const collections = parseStringArray(meta.collections);
+  const sequences = parseSequences(meta.sequences);
+  const loaded = parseLoadedRecords(
+    expectOk(
+      await call(page, "loadRecords", {
+        name,
+        collections,
+        sequences,
+      }),
+    ),
+  );
+  trace.add("persisted-records", loaded);
+  const kind = classifyFaultState(meta, loaded);
+  trace.add("persisted-state", {
+    kind,
+    version: meta.version,
+    sequences,
+  });
+  if (kind === "partial") {
+    throw new Error(
+      `persisted state is neither the old nor the new batch (version=${String(
+        meta.version,
+      )}, sequences=${JSON.stringify(sequences)}, records=${JSON.stringify(
+        loaded,
+      )})`,
+    );
+  }
+  return kind;
+}
+
+async function verifyReopenedFaultState(
+  page: Page,
+  name: string,
+  dbId: string,
+  kind: "old" | "new",
+  trace: FaultTrace,
+): Promise<void> {
+  const reopened = await pollTakeover(page, name, dbId);
+  trace.add("reopened", traceInfo(reopened.info));
+  assert.equal(
+    reopened.info.version,
+    kind === "new" ? FAULT_NEW_VERSION : FAULT_OLD_VERSION,
+    "reopened database version does not match the persisted outcome",
+  );
+  assert.deepEqual(
+    reopened.info.collections,
+    [...FAULT_COLLECTIONS],
+    "reopened collections changed",
+  );
+  const orders = expectOk(
+    await callArgs(page, "query", [
+      reopened.handle,
+      { collection: "orders", conditions: {} },
+    ]),
+  );
+  const stock = expectOk(
+    await callArgs(page, "query", [
+      reopened.handle,
+      { collection: "stock", conditions: {} },
+    ]),
+  );
+  trace.add("reopened-rows", { orders, stock });
+  assert.deepEqual(
+    orders,
+    kind === "new" ? FAULT_NEW_ORDERS : FAULT_OLD_ORDERS,
+    "reopened orders do not match the persisted outcome",
+  );
+  assert.deepEqual(
+    stock,
+    kind === "new" ? FAULT_NEW_STOCK : FAULT_OLD_STOCK,
+    "reopened stock does not match the persisted outcome",
+  );
+  assert.deepEqual(
+    expectOk(await callArgs(page, "read", [reopened.handle, "orders", "o3"])),
+    kind === "new" ? { id: "o3", status: "new", amount: 3 } : undefined,
+    "probe order visibility does not match the persisted outcome",
+  );
+  assert.deepEqual(
+    expectOk(await callArgs(page, "read", [reopened.handle, "orders", "o2"])),
+    kind === "new" ? undefined : { id: "o2", status: "open", amount: 2 },
+    "deleted order visibility does not match the persisted outcome",
+  );
+  expectNull(await call(page, "close", reopened.handle));
+}
+
+async function setupFaultDb(
+  page: Page,
+  scenario: FaultScenario,
+  trace: FaultTrace,
+): Promise<CreatedHandle & { readonly name: string }> {
+  const name = `fault-${scenario.seed}-${scenario.id}`;
+  const created = expectCreated(
+    await call(page, "create", {
+      name,
+      collections: [...FAULT_COLLECTIONS],
+    }),
+  );
+  trace.add("create-acknowledged", {
+    dbId: "<db-id>",
+    version: created.info.version,
+  });
+  const base = expectBatch(
+    await callArgs(page, "batch", [created.handle, FAULT_BASE_OPS]),
+  );
+  assert.equal(base.version, FAULT_OLD_VERSION);
+  trace.add("base-commit-acknowledged", { version: base.version });
+  return { ...created, name };
+}
+
+function waitForConsole(page: Page, text: string, timeout = 10_000): Promise<void> {
+  return page
+    .waitForEvent("console", {
+      predicate: (message) => message.text() === text,
+      timeout,
+    })
+    .then(() => undefined);
+}
+
+function waitForConsoleText(
+  page: Page,
+  prefix: string,
+  timeout = 10_000,
+): Promise<string> {
+  return page
+    .waitForEvent("console", {
+      predicate: (message) => message.text().startsWith(prefix),
+      timeout,
+    })
+    .then((message) => message.text());
+}
+
+async function waitUntil(
+  condition: () => Promise<boolean>,
+  timeout: number,
+  message: string,
+): Promise<void> {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    if (await condition()) return;
+    await delay(20);
+  }
+  throw new Error(message);
+}
+
+async function runFaultScenario(
+  scenario: FaultScenario,
+  environment: {
+    readonly profile: string;
+    readonly url: string;
+    readonly channel: Channel;
+    readonly label: string;
+  },
+): Promise<void> {
+  const trace = new FaultTrace(scenario, environment.label, environment.channel);
+  await rm(
+    join(
+      FAULT_FAILURE_DIRECTORY,
+      `${scenario.seed}-${scenario.id}`,
+    ),
+    { recursive: true, force: true },
+  );
+  let context!: BrowserContext;
+  let page!: Page;
+  let open = false;
+  let acknowledged = false;
+  let persisted = "unknown";
+
+  const launch = async (initScript?: string): Promise<void> => {
+    context = await launchWithRetry(environment.profile, environment.channel);
+    open = true;
+    page = await openPage(context, environment.url, initScript);
+  };
+  const close = async (): Promise<void> => {
+    if (!open) return;
+    open = false;
+    await Promise.race([context.close().catch(() => {}), delay(5_000)]);
+  };
+  const killAndRelaunch = async (): Promise<void> => {
+    if (open) {
+      open = false;
+      killBrowserForProfile(environment.profile);
+      await Promise.race([context.close().catch(() => {}), delay(5_000)]);
+    }
+    await delay(500);
+    await launch();
+  };
+  const forceStop = async (): Promise<void> => {
+    if (!open) return;
+    open = false;
+    try {
+      killBrowserForProfile(environment.profile);
+    } catch {
+      // The browser may already be gone after a failed injection.
+    }
+    await Promise.race([context.close().catch(() => {}), delay(5_000)]);
+    await delay(200);
+  };
+
+  try {
+    await launch(
+      scenario.kind === "simulated" ? scenario.initScript : undefined,
+    );
+    trace.setBrowser(await browserProduct(context, page));
+    trace.add("browser-launched", {
+      channel: environment.channel,
+      label: environment.label,
+    });
+
+    if (scenario.kind === "kill-put") {
+      const created = await setupFaultDb(page, scenario, trace);
+      expectNull(await callArgs(page, "installFaultBoundary", [scenario.boundary]));
+      trace.add("injection-armed", { boundary: scenario.boundary });
+      const signal = waitForConsole(
+        page,
+        `__koidb_fault_boundary__:${scenario.boundary}`,
+      );
+      const started = expectStarted(
+        await callArgs(page, "startBatch", [created.handle, FAULT_PROBE_OPS]),
+      );
+      await signal;
+      trace.add("boundary-reached", {
+        boundary: scenario.boundary,
+        pending: started.pending,
+      });
+      acknowledged = false;
+      trace.add("caller-acknowledgement", {
+        acknowledged,
+        reason: `SIGKILL at ${scenario.boundary}`,
+      });
+      await killAndRelaunch();
+      trace.add("browser-killed-and-relaunched", {});
+      const kind = await inspectFaultPersistence(
+        page,
+        created.name,
+        created.info.dbId,
+        trace,
+      );
+      if (scenario.expected === "old") {
+        assert.equal(
+          kind,
+          "old",
+          `boundary ${scenario.boundary} persisted the new batch`,
+        );
+      }
+      persisted = kind;
+      await verifyReopenedFaultState(
+        page,
+        created.name,
+        created.info.dbId,
+        kind,
+        trace,
+      );
+    } else if (scenario.kind === "kill-complete") {
+      expectNull(await callArgs(page, "installCompletionProbe", []));
+      const created = await setupFaultDb(page, scenario, trace);
+      expectNull(await callArgs(page, "observeCommits", [created.handle]));
+      expectNull(await callArgs(page, "resetCommitNotifications", []));
+      expectNull(await callArgs(page, "armCompleteBlock", []));
+      const started = expectStarted(
+        await callArgs(page, "startBatch", [created.handle, FAULT_PROBE_OPS]),
+      );
+      await waitUntil(
+        async () =>
+          expectBooleanValue(await callArgs(page, "isCompleteBlocked", [])),
+        5_000,
+        "IDB complete event did not reach the blocked handler",
+      );
+      trace.add("idb-complete-handler-blocked", { pending: started.pending });
+      const callerSettled = expectBooleanValue(
+        await callArgs(page, "batchSettled", [started.pending]),
+      );
+      assert.equal(
+        callerSettled,
+        false,
+        "caller promise settled before the IDB complete handler ran",
+      );
+      trace.add("caller-settlement-observed", { settled: callerSettled });
+      const memoryVersion = expectNumberValue(
+        await callArgs(page, "version", [created.handle]),
+      );
+      assert.equal(memoryVersion, FAULT_OLD_VERSION);
+      assert.equal(
+        expectOk(
+          await callArgs(page, "read", [created.handle, "orders", "o3"]),
+        ),
+        undefined,
+      );
+      const notifications = expectNotifications(
+        await callArgs(page, "commitNotifications", []),
+      );
+      assert.equal(notifications.count, 0);
+      assert.equal(notifications.lastVersion, null);
+      const persistedWhileBlocked = expectMeta(
+        await call(page, "readMeta", created.name),
+      );
+      trace.add("persisted-while-caller-pending", {
+        memoryVersion,
+        notifications,
+        persistedMeta: traceMeta(
+          persistedWhileBlocked,
+          created.info.dbId,
+        ),
+      });
+      assert.equal(
+        persistedWhileBlocked.version,
+        FAULT_NEW_VERSION,
+        "IDB complete did not persist the new meta before the app handler was released",
+      );
+      acknowledged = false;
+      trace.add("caller-acknowledgement", {
+        acknowledged,
+        reason: "SIGKILL after IDB complete, before the app complete handler",
+      });
+      await killAndRelaunch();
+      trace.add("browser-killed-and-relaunched", {});
+      const kind = await inspectFaultPersistence(
+        page,
+        created.name,
+        created.info.dbId,
+        trace,
+      );
+      assert.equal(kind, "new", "complete event did not persist the whole batch");
+      persisted = kind;
+      await verifyReopenedFaultState(
+        page,
+        created.name,
+        created.info.dbId,
+        kind,
+        trace,
+      );
+    } else if (scenario.kind === "kill-notify") {
+      const created = await setupFaultDb(page, scenario, trace);
+      expectNull(await callArgs(page, "armNotifyBlock", [created.handle]));
+      trace.add("notification-block-armed", {});
+      const signal = waitForConsoleText(
+        page,
+        "__koidb_fault_notified__:2:settled=",
+      );
+      const started = expectStarted(
+        await callArgs(page, "startBatch", [created.handle, FAULT_PROBE_OPS]),
+      );
+      const notification = await signal;
+      assert.equal(
+        notification,
+        "__koidb_fault_notified__:2:settled=false",
+        "caller promise had already settled when the commit notification fired",
+      );
+      trace.add("commit-notified-before-resolve", {
+        version: FAULT_NEW_VERSION,
+        pending: started.pending,
+        settledAtNotify: false,
+        callerSettlement: "pending-by-code-order",
+      });
+      acknowledged = false;
+      trace.add("caller-acknowledgement", {
+        acknowledged,
+        reason: "SIGKILL after commit notification",
+        callerSettlement: "pending-by-code-order",
+        callerSettlementObserved: false,
+      });
+      await killAndRelaunch();
+      trace.add("browser-killed-and-relaunched", {});
+      const kind = await inspectFaultPersistence(
+        page,
+        created.name,
+        created.info.dbId,
+        trace,
+      );
+      assert.equal(kind, "new", "notified commit was not fully persisted");
+      persisted = kind;
+      await verifyReopenedFaultState(
+        page,
+        created.name,
+        created.info.dbId,
+        kind,
+        trace,
+      );
+    } else if (scenario.kind === "kill-resolved") {
+      const created = await setupFaultDb(page, scenario, trace);
+      expectNull(await callArgs(page, "observeCommits", [created.handle]));
+      expectNull(await callArgs(page, "resetCommitNotifications", []));
+      const committed = expectBatch(
+        await callArgs(page, "batch", [created.handle, FAULT_PROBE_OPS]),
+      );
+      assert.equal(committed.version, FAULT_NEW_VERSION);
+      const notifications = expectNotifications(
+        await callArgs(page, "commitNotifications", []),
+      );
+      assert.equal(notifications.count, 1);
+      assert.equal(notifications.lastVersion, FAULT_NEW_VERSION);
+      acknowledged = true;
+      trace.add("caller-acknowledgement", {
+        acknowledged,
+        version: committed.version,
+        notifications,
+      });
+      await killAndRelaunch();
+      trace.add("browser-killed-and-relaunched", {});
+      const kind = await inspectFaultPersistence(
+        page,
+        created.name,
+        created.info.dbId,
+        trace,
+      );
+      assert.equal(kind, "new", "acknowledged commit was not fully persisted");
+      persisted = kind;
+      await verifyReopenedFaultState(
+        page,
+        created.name,
+        created.info.dbId,
+        kind,
+        trace,
+      );
+    } else if (scenario.kind === "typed") {
+      const created = await setupFaultDb(page, scenario, trace);
+      expectNull(await callArgs(page, "installCommitFailureInjection", []));
+      expectNull(await callArgs(page, "observeCommits", [created.handle]));
+      expectNull(await callArgs(page, "resetCommitNotifications", []));
+      expectNull(
+        await callArgs(page, "setCommitFailureMode", [scenario.mode]),
+      );
+      trace.add("failure-mode-armed", { mode: scenario.mode });
+      const rejected = await callArgs(page, "batch", [
+        created.handle,
+        FAULT_PROBE_OPS,
+      ]);
+      expectError(rejected, scenario.code, scenario.className);
+      trace.add("caller-received-error", {
+        code: scenario.code,
+        className: scenario.className,
+        result: rejected,
+      });
+      assert.equal(
+        expectNumberValue(await callArgs(page, "version", [created.handle])),
+        FAULT_OLD_VERSION,
+      );
+      assert.equal(
+        expectOk(
+          await callArgs(page, "read", [created.handle, "orders", "o3"]),
+        ),
+        undefined,
+      );
+      assert.deepEqual(
+        expectOk(
+          await callArgs(page, "read", [created.handle, "stock", "s1"]),
+        ),
+        { id: "s1", quantity: 100 },
+      );
+      const notifications = expectNotifications(
+        await callArgs(page, "commitNotifications", []),
+      );
+      assert.equal(notifications.count, 0);
+      assert.equal(notifications.lastVersion, null);
+      acknowledged = false;
+      trace.add("caller-acknowledgement", { acknowledged, rejected: true });
+      await killAndRelaunch();
+      trace.add("browser-killed-after-rejection", {});
+      const kind = await inspectFaultPersistence(
+        page,
+        created.name,
+        created.info.dbId,
+        trace,
+      );
+      assert.equal(kind, "old", "rejected commit persisted partial data");
+      persisted = kind;
+      await verifyReopenedFaultState(
+        page,
+        created.name,
+        created.info.dbId,
+        kind,
+        trace,
+      );
+    } else if (scenario.kind === "conflict") {
+      const created = await setupFaultDb(page, scenario, trace);
+      expectNull(await callArgs(page, "bumpMetaVersion", [created.name]));
+      const bumped = expectMeta(await call(page, "readMeta", created.name));
+      assert.equal(bumped.version, FAULT_NEW_VERSION);
+      expectNull(await callArgs(page, "observeCommits", [created.handle]));
+      expectNull(await callArgs(page, "resetCommitNotifications", []));
+      const rejected = await callArgs(page, "batch", [
+        created.handle,
+        FAULT_PROBE_OPS,
+      ]);
+      expectError(rejected, "conflict", "OfflineConflictError");
+      trace.add("caller-received-error", {
+        code: "conflict",
+        className: "OfflineConflictError",
+        result: rejected,
+      });
+      assert.equal(
+        expectNumberValue(await callArgs(page, "version", [created.handle])),
+        FAULT_OLD_VERSION,
+      );
+      assert.equal(
+        expectOk(
+          await callArgs(page, "read", [created.handle, "orders", "o3"]),
+        ),
+        undefined,
+      );
+      const notifications = expectNotifications(
+        await callArgs(page, "commitNotifications", []),
+      );
+      assert.equal(notifications.count, 0);
+      assert.equal(notifications.lastVersion, null);
+      expectNull(await call(page, "close", created.handle));
+      const meta = expectMeta(await call(page, "readMeta", created.name));
+      trace.add("persisted-meta", traceMeta(meta, created.info.dbId));
+      assert.equal(meta.version, FAULT_NEW_VERSION);
+      assert.deepEqual(meta.sequences, FAULT_OLD_SEQUENCES);
+      const collections = parseStringArray(meta.collections);
+      const sequences = parseSequences(meta.sequences);
+      const records = parseLoadedRecords(
+        expectOk(
+          await call(page, "loadRecords", {
+            name: created.name,
+            collections,
+            sequences,
+          }),
+        ),
+      );
+      trace.add("persisted-records", records);
+      assert.deepEqual(records, FAULT_OLD_RECORDS);
+      const reopened = await pollTakeover(page, created.name, created.info.dbId);
+      trace.add("reopened", traceInfo(reopened.info));
+      assert.equal(reopened.info.version, FAULT_NEW_VERSION);
+      assert.deepEqual(
+        expectOk(await callArgs(page, "read", [reopened.handle, "orders", "o3"])),
+        undefined,
+      );
+      expectNull(await call(page, "close", reopened.handle));
+      acknowledged = false;
+      persisted = "external-meta";
+      trace.add("caller-acknowledgement", { acknowledged, rejected: true });
+    } else if (scenario.kind === "simulated") {
+      const name = `fault-${scenario.seed}-${scenario.id}`;
+      const before = parseStringArray(await call(page, "listDbs"));
+      assert.ok(
+        !before.includes(`koidb:${name}`),
+        "simulated fault database unexpectedly exists",
+      );
+      const support = parseSupport(await call(page, "probe"));
+      trace.add("probe-support", support);
+      if (scenario.mode === "capability") {
+        assert.equal(support.locks, false);
+      }
+      expectError(
+        await call(page, "create", {
+          name,
+          collections: [...FAULT_COLLECTIONS],
+        }),
+        scenario.code,
+        scenario.className,
+      );
+      const after = parseStringArray(await call(page, "listDbs"));
+      assert.ok(
+        !after.includes(`koidb:${name}`),
+        "failed simulated create wrote a database",
+      );
+      trace.add("typed-error-without-database", {
+        code: scenario.code,
+        className: scenario.className,
+      });
+      acknowledged = false;
+      persisted = "none";
+      trace.add("caller-acknowledgement", {
+        acknowledged,
+        rejected: true,
+      });
+    } else {
+      const name = `fault-${scenario.seed}-${scenario.id}`;
+      let expectedErrorCode: string;
+      let expectedErrorClass: string;
+      let expectedMeta: unknown;
+      if (scenario.fixture === "record") {
+        expectedErrorCode = "corruption";
+        expectedErrorClass = "OfflineCorruptionError";
+        const meta = fixtureMeta(name, [...FAULT_COLLECTIONS], {
+          version: FAULT_OLD_VERSION,
+          sequences: { orders: 2, stock: 2 },
+        });
+        expectedMeta = meta;
+        expectNull(await call(page, "seedMeta", { name, meta }));
+        expectNull(
+          await call(page, "seedRecords", {
+            name,
+            records: [
+              {
+                collection: "orders",
+                sequence: 0,
+                id: "o1",
+                value: { id: "o1", status: "open", amount: 1 },
+              },
+              {
+                collection: "stock",
+                sequence: 0,
+                id: "s1",
+                value: { id: "s1", quantity: 100 },
+              },
+            ],
+          }),
+        );
+        expectNull(
+          await call(page, "seedRawRecord", {
+            name,
+            key: ["orders", 1, "broken"],
+            value: { id: "different" },
+          }),
+        );
+      } else if (scenario.fixture === "meta") {
+        expectedErrorCode = "corruption";
+        expectedErrorClass = "OfflineCorruptionError";
+        expectedMeta = "not-a-database";
+        expectNull(
+          await call(page, "seedMeta", { name, meta: expectedMeta }),
+        );
+      } else if (scenario.fixture === "newer-format") {
+        expectedErrorCode = "format_too_new";
+        expectedErrorClass = "OfflineFormatTooNewError";
+        const meta = fixtureMeta(name, [...FAULT_COLLECTIONS], {
+          formatVersion: 99,
+        });
+        expectedMeta = meta;
+        expectNull(await call(page, "seedMeta", { name, meta }));
+      } else {
+        expectedErrorCode = "format_too_new";
+        expectedErrorClass = "OfflineFormatTooNewError";
+        const meta = fixtureMeta(name, [...FAULT_COLLECTIONS]);
+        expectedMeta = meta;
+        expectNull(await call(page, "seedMeta", { name, meta, version: 2 }));
+      }
+      trace.add("corrupt-fixture-seeded", { fixture: scenario.fixture });
+      expectError(
+        await call(page, "open", { name }),
+        expectedErrorCode,
+        expectedErrorClass,
+      );
+      trace.add("first-open-refused", {
+        code: expectedErrorCode,
+        className: expectedErrorClass,
+      });
+      expectError(
+        await call(page, "open", { name }),
+        expectedErrorCode,
+        expectedErrorClass,
+      );
+      trace.add("second-open-refused", {
+        code: expectedErrorCode,
+        className: expectedErrorClass,
+      });
+      expectError(
+        await call(page, "create", {
+          name,
+          collections: [...FAULT_COLLECTIONS],
+        }),
+        "already_exists",
+        "OfflineAlreadyExistsError",
+      );
+      trace.add("create-refused-existing", {});
+      const metaAfter = expectOk(await call(page, "readMeta", name));
+      trace.add("persisted-meta-unchanged", metaAfter);
+      assert.deepEqual(metaAfter, expectedMeta);
+      if (scenario.fixture === "record") {
+        const rawRecord = expectOk(
+          await call(page, "readRawRecord", {
+            name,
+            key: ["orders", 1, "broken"],
+          }),
+        );
+        trace.add("persisted-record-unchanged", rawRecord);
+        assert.deepEqual(rawRecord, { id: "different" });
+      }
+      acknowledged = false;
+      persisted = "unchanged";
+      trace.add("caller-acknowledgement", {
+        acknowledged,
+        refused: expectedErrorCode,
+      });
+    }
+
+    trace.add("scenario-outcome", { acknowledged, persisted });
+    await trace.writeSuccess();
+  } catch (error) {
+    await forceStop();
+    const artifact = await trace.writeFailure(error, environment.profile);
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(
+      `${message} (fault seed ${scenario.seed} ${scenario.id}; artifact: ${artifact})`,
+      { cause: error },
+    );
+  } finally {
+    await close();
+  }
+}
+
+async function runFaultSuite(environment: {
+  readonly profile: string;
+  readonly url: string;
+  readonly channel: Channel;
+  readonly label: string;
+}): Promise<void> {
+  const selected = FAULT_SCENARIOS.filter((scenario) =>
+    faultScenarioSelected(scenario, faultSelection),
+  );
+  if (selected.length === 0) {
+    throw new Error("KOIDB_FAULT_SEED selected no fault scenarios");
+  }
+  await rm(FAULT_TRACE_DIRECTORY, { recursive: true, force: true });
+  await mkdir(FAULT_TRACE_DIRECTORY, { recursive: true });
+  await writeFile(
+    join(FAULT_TRACE_DIRECTORY, "manifest.json"),
+    `${JSON.stringify(
+      {
+        label: environment.label,
+        channel: environment.channel,
+        node: process.version,
+        platform: process.platform,
+        arch: process.arch,
+        osRelease: osRelease(),
+        startedAt: new Date().toISOString(),
+        selected: selected.map((scenario) => ({
+          seed: scenario.seed,
+          id: scenario.id,
+        })),
+      },
+      null,
+      2,
+    )}\n`,
+  );
+  console.log(
+    `offline fault: ${selected.length} seed(s): ${selected
+      .map((scenario) => `${scenario.seed} ${scenario.id}`)
+      .join(", ")}`,
+  );
+  for (const scenario of selected) {
+    await check(`[fault] ${scenario.seed} ${scenario.id}`, () =>
+      runFaultScenario(scenario, environment),
+    );
+  }
+}
+
 async function main(): Promise<void> {
   const options = parseOptions(process.argv.slice(2));
+  faultSelection = parseFaultSelection(process.env.KOIDB_FAULT_SEED);
+  faultOnly = options.faultOnly || faultSelection !== null;
+  if (
+    faultOnly &&
+    !FAULT_SCENARIOS.some((scenario) =>
+      faultScenarioSelected(scenario, faultSelection),
+    )
+  ) {
+    throw new Error("KOIDB_FAULT_SEED selected no fault scenarios");
+  }
   const output = await mkdtemp(join(tmpdir(), "koidb-offline-"));
   const profile = await mkdtemp(join(tmpdir(), "koidb-profile-"));
   let context: BrowserContext | undefined;
@@ -5460,6 +6760,19 @@ async function main(): Promise<void> {
         expectNull(await call(midPage, "close", midDb.handle));
         await midContext.close();
         context = undefined;
+      });
+
+      // The fault suite owns the browser process for each seed, so release the
+      // suite's shared context before it starts.
+      if (context !== undefined) {
+        await context.close().catch(() => {});
+        context = undefined;
+      }
+      await runFaultSuite({
+        profile,
+        url: server.url,
+        channel: options.channel,
+        label: options.label,
       });
 
       if (pageErrors.length > 0) {
