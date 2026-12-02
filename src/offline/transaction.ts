@@ -67,6 +67,27 @@ function stagedEntries(
   };
 }
 
+function stagedMatchesOriginal(
+  staged: ReadonlyMap<Key, StagedRow>,
+  original: OfflineCollectionState,
+): boolean {
+  if (staged.size !== original.rows.size) return false;
+  const stagedIterator = staged.entries();
+  const originalIterator = original.rows.entries();
+  while (true) {
+    const left = stagedIterator.next();
+    const right = originalIterator.next();
+    if (left.done || right.done) return left.done === right.done;
+    if (left.value[0] !== right.value[0] || !rowsEqual(left.value[1].row, right.value[1])) {
+      return false;
+    }
+  }
+}
+
+// This intentionally mirrors core TransactionImpl staging/validation semantics.
+// The durable path additionally tracks sequences and plans IDB operations. A
+// shared abstraction is future work; keeping the hot core path independent is
+// deliberate.
 export class OfflineTransactionImpl implements OfflineTransaction {
   readonly #state: OfflineState;
   readonly #staged = new Map<string, Map<Key, StagedRow>>();
@@ -203,6 +224,7 @@ export class OfflineTransactionImpl implements OfflineTransaction {
       if (original === undefined) {
         throw new OfflineCorruptionError(`Collection "${name}" is not part of the database`);
       }
+      if (stagedMatchesOriginal(staged, original)) continue;
 
       const nextRows = new Map<Key, Row>();
       const nextSequences = new Map<Key, number>();

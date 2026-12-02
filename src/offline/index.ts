@@ -229,12 +229,21 @@ class OfflineDatabaseImpl implements OfflineDatabase {
   }
 
   get version(): number {
+    if (this.#closing !== undefined) {
+      throw new Error("Database is closed");
+    }
     return this.#version;
   }
 
   collection<T extends CollectionRecord<T>>(name: string): OfflineCollection<T> {
+    if (this.#closing !== undefined) {
+      throw new Error("Database is closed");
+    }
     this.#assertCollection(name);
     return new OfflineCollectionImpl<T>(() => {
+      if (this.#closing !== undefined) {
+        throw new Error("Database is closed");
+      }
       const state = this.#state.get(name);
       if (state === undefined) {
         throw new Error(`Collection "${name}" does not exist`);
@@ -250,7 +259,7 @@ class OfflineDatabaseImpl implements OfflineDatabase {
 
   batch<R>(fn: (tx: OfflineTransaction) => R): Promise<CommitResult> {
     if (this.#closing !== undefined) {
-      throw new Error("Database is closed");
+      return Promise.reject(new Error("Database is closed"));
     }
     if (this.#batchActive) {
       const error = new Error("Nested db.batch is not allowed");

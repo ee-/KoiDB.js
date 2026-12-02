@@ -179,11 +179,14 @@ const { version } = await reopened.batch((tx) => {
 await reopened.close();
 ```
 
-A batch callback runs synchronously and stages cross-collection writes. Its
-promise resolves only after one `readwrite` IndexedDB transaction with
-`durability: "strict"` fires `complete`; rejected batches change nothing.
-`db.version` increments once per data-changing batch, and no-op batches keep
-the existing version.
+A batch callback runs synchronously and stages cross-collection writes.
+Data-changing batches use one `readwrite` IndexedDB transaction with
+`durability: "strict"` and resolve only after it fires `complete`; rejected
+batches change nothing. No-op batches—including update-same and a
+delete+reinsert that leaves the rows and order unchanged—resolve immediately
+without opening a transaction. `db.version` increments once per data-changing
+batch. After `close()`, collection handles and `batch` reject; open a new
+session to read again.
 
 Creating and opening require IndexedDB, Web Locks, persistent storage
 permission, and strict IndexedDB durability. `createOfflineDb` never overwrites
