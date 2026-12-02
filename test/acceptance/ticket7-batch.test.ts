@@ -1,7 +1,14 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { setImmediate as tick } from "node:timers/promises";
 import { createDb } from "../../src/index.js";
-import type { Query, Transaction, TransactionCollection } from "../../src/index.js";
+import type {
+  Collection,
+  Database,
+  Query,
+  Transaction,
+  TransactionCollection,
+} from "../../src/index.js";
 
 // Black-box: public module only. Invalid inputs are cast to `Any` because the
 // public types forbid them; the runtime contract is what is under test.
@@ -18,7 +25,13 @@ interface Stock {
   quantity?: number;
 }
 
-function setup() {
+interface TestDb {
+  readonly db: Database;
+  readonly orders: Collection<Order>;
+  readonly stock: Collection<Stock>;
+}
+
+function setup(): TestDb {
   const db = createDb();
   const orders = db.createCollection<Order>("orders");
   const stock = db.createCollection<Stock>("stock");
@@ -293,6 +306,20 @@ describe("batch: visibility", () => {
     assert.throws(() => collection.get("o1"), /no longer active/);
     assert.throws(() => tx.collection("orders"), /no longer active/);
   });
+
+  it("re-executes a query created before a batch after commit", () => {
+    const { db, orders } = setup();
+    const openByAmount = orders.where({ status: "open" }).orderBy("amount", "asc");
+    assert.deepEqual(ids(openByAmount.exec()), ["o1", "o2"]);
+
+    db.batch((tx) => {
+      tx.collection<Order>("orders").update("o1", { status: "paid" });
+      tx.collection<Order>("orders").insert({ id: "o3", status: "open", amount: 0 });
+    });
+
+    assert.deepEqual(ids(openByAmount.exec()), ["o3", "o2"]);
+    assert.equal(db.version, 4);
+  });
 });
 
 describe("batch: return value and version", () => {
@@ -316,7 +343,7 @@ describe("batch: return value and version", () => {
   });
 
   it("increments version once per data-changing commit and never for no-ops or aborts", () => {
-    const { db, orders, stock } = setup();
+    const { db, orders } = setup();
     assert.equal(db.version, 3);
 
     orders.insert({ id: "o3", status: "open" });
@@ -446,6 +473,110 @@ describe("batch: misuse", () => {
         }),
       /Direct collection writes/,
     );
+
+    assert.deepEqual(orders.where({}).exec(), before);
+    assert.equal(db.version, 3);
+  });
+
+  it("rejects direct update and delete inside a batch for every collection", () => {
+    const attempts: Array<(env: TestDb) => void> = [
+      ({ orders }) => {
+        orders.update("o1", { status: "paid" });
+      },
+      ({ orders }) => {
+        orders.delete("o2");
+      },
+      ({ stock }) => {
+        stock.update("s1", { quantity: 0 });
+      },
+      ({ stock }) => {
+        stock.delete("s1");
+      },
+    ];
+
+    for (const attempt of attempts) {
+      const env = setup();
+      const beforeOrders = env.orders.where({}).exec();
+      const beforeStock = env.stock.where({}).exec();
+
+      assert.throws(
+        () =>
+          env.db.batch(() => {
+            attempt(env);
+          }),
+        /Direct collection writes/,
+      );
+
+      assert.deepEqual(env.orders.where({}).exec(), beforeOrders);
+      assert.deepEqual(env.stock.where({}).exec(), beforeStock);
+      assert.equal(env.db.version, 3);
+    }
+  });
+
+  it("passes only a collection facade to the callback", () => {
+    const { db, orders } = setup();
+    let seen: unknown;
+
+    db.batch((tx) => {
+      seen = tx;
+      assert.equal((tx as Any).commit, undefined);
+      assert.equal((tx as Any).abort, undefined);
+      tx.collection<Order>("orders").insert({ id: "o3", status: "open" });
+    });
+
+    assert.equal((seen as Any).commit, undefined);
+    assert.equal((seen as Any).abort, undefined);
+    assert.deepEqual(ids(orders.where({}).exec()), ["o1", "o2", "o3"]);
+    assert.equal(db.version, 4);
+
+    const before = orders.where({}).exec();
+    assert.throws(
+      () =>
+        db.batch((tx) => {
+          tx.collection<Order>("orders").insert({ id: "o4", status: "open" });
+          (tx as Any).commit();
+        }),
+      TypeError,
+    );
+    assert.deepEqual(orders.where({}).exec(), before);
+    assert.equal(db.version, 4);
+
+    assert.throws(
+      () =>
+        db.batch((tx) => {
+          tx.collection<Order>("orders").insert({ id: "o5", status: "open" });
+          (tx as Any).abort();
+        }),
+      TypeError,
+    );
+    assert.deepEqual(orders.where({}).exec(), before);
+    assert.equal(db.version, 4);
+  });
+
+  it("neutralises a rejecting async callback", async () => {
+    const { db, orders } = setup();
+    const before = orders.where({}).exec();
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+
+    try {
+      assert.throws(
+        () =>
+          db.batch(async (tx) => {
+            tx.collection<Order>("orders").insert({ id: "late", status: "open" });
+            await Promise.resolve();
+            throw new Error("late rejection");
+          }),
+        /thenable/,
+      );
+      await tick();
+      assert.deepEqual(unhandled, []);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
 
     assert.deepEqual(orders.where({}).exec(), before);
     assert.equal(db.version, 3);
