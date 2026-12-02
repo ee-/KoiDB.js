@@ -185,8 +185,9 @@ function gapRows(result: StoredResult): string[] {
     const nativeRead = point(result, scale.rows, "ycsb-c", "native");
     const koiRead = point(result, scale.rows, "ycsb-c", "koi");
     const koiUpdate = point(result, scale.rows, "ycsb-a", "koi").aggregate.updates;
+    const readGap = `${gapText(targetReadsPerSecond, koiRead.aggregate.medianThroughput)}${scale.rows >= 100_000 ? "†" : ""}`;
     lines.push(
-      `| ${result.meta.runtime} | ${int(scale.rows)} | ${int(koiRead.aggregate.medianThroughput)} | ${gapText(targetReadsPerSecond, koiRead.aggregate.medianThroughput)} | ${int(koiUpdate.medianThroughput)} | ${gapText(targetMixedWritesPerSecond, koiUpdate.medianThroughput)} | ${int(nativeRead.aggregate.medianThroughput)} |`,
+      `| ${result.meta.runtime} | ${int(scale.rows)} | ${int(koiRead.aggregate.medianThroughput)} | ${readGap} | ${int(koiUpdate.medianThroughput)} | ${gapText(targetMixedWritesPerSecond, koiUpdate.medianThroughput)} | ${int(nativeRead.aggregate.medianThroughput)} |`,
     );
   }
   return lines;
@@ -333,6 +334,19 @@ lines.push("| --- | ---: | ---: | ---: | ---: | ---: | ---: |");
 lines.push(...gapRows(node));
 lines.push(...gapRows(chrome));
 if (webkit !== undefined) lines.push(...gapRows(webkit));
+const mixedRatios: number[] = [];
+for (const result of [node, chrome, ...(webkit === undefined ? [] : [webkit])]) {
+  for (const scale of result.meta.scales) {
+    mixedRatios.push(
+      point(result, scale.rows, "ycsb-a", "koi").aggregate.updates.medianThroughput /
+        targetMixedWritesPerSecond,
+    );
+  }
+}
+lines.push("");
+lines.push(
+  `† 100k read verdicts are provisional: the report reflects a single full-suite run with three timed repetitions per point case. 100k read margins are within observed run-to-run variance and are not proof of target attainment; observed full-run Chromium native 100k spread reached ~36%, and the Koi 100k YCSB C median moved across benchmark revisions. Treat 100k read margins below ~1.5× as noise. Mixed-write margins (${factor(Math.min(...mixedRatios))}–${factor(Math.max(...mixedRatios))}) remain clear passes.`,
+);
 lines.push("");
 lines.push("## Runtime coverage");
 lines.push("");
