@@ -13,6 +13,8 @@ import type {
   OfflineQuotaError,
   OfflineSupport,
 } from "../../src/offline/index.js";
+import type { CommittedRecord } from "../../src/offline/store.js";
+import type { Key, Row } from "../../src/types.js";
 
 interface OfflineApi {
   readonly OfflineError: typeof OfflineError;
@@ -28,6 +30,14 @@ interface OfflineApi {
   probeOfflineSupport(): Promise<OfflineSupport>;
   createOfflineDb(options: OfflineDbOptions): Promise<OfflineDatabase>;
   openOfflineDb(options: { readonly name: string }): Promise<OfflineDatabase>;
+}
+
+interface OfflineStoreApi {
+  readCommittedRecords(
+    db: IDBDatabase,
+    collections: readonly string[],
+    sequences?: Readonly<Record<string, number>>,
+  ): Promise<readonly CommittedRecord[]>;
 }
 
 export interface OfflineInfo {
@@ -57,6 +67,20 @@ export interface OfflineErrorClassFact {
   readonly isError: boolean;
 }
 
+export interface OfflineLoadedRecord {
+  readonly collection: string;
+  readonly sequence: number;
+  readonly id: Key;
+  readonly value: Row;
+}
+
+export interface OfflineSeedRecord {
+  readonly collection: string;
+  readonly sequence: number;
+  readonly id: Key;
+  readonly value: unknown;
+}
+
 export interface OfflineTestApi {
   probe(): Promise<OfflineSupport>;
   create(options: {
@@ -71,7 +95,23 @@ export interface OfflineTestApi {
     readonly name: string;
     readonly meta: unknown;
     readonly omitMeta?: boolean;
+    readonly omitRecordsStore?: boolean;
+    readonly version?: number;
   }): Promise<OfflineCallResult<null>>;
+  seedRecords(request: {
+    readonly name: string;
+    readonly records: readonly OfflineSeedRecord[];
+  }): Promise<OfflineCallResult<null>>;
+  seedRawRecord(request: {
+    readonly name: string;
+    readonly key: IDBValidKey;
+    readonly value: unknown;
+  }): Promise<OfflineCallResult<null>>;
+  loadRecords(request: {
+    readonly name: string;
+    readonly collections: readonly string[];
+    readonly sequences?: Readonly<Record<string, number>>;
+  }): Promise<OfflineCallResult<readonly OfflineLoadedRecord[]>>;
   readMeta(name: string): Promise<OfflineCallResult<unknown>>;
   listDbs(): Promise<readonly string[]>;
   errorClassFacts(): Promise<readonly OfflineErrorClassFact[]>;
@@ -83,7 +123,7 @@ declare global {
   }
 }
 
-export function install(api: OfflineApi, target: Window): void {
+export function install(api: OfflineApi, store: OfflineStoreApi, target: Window): void {
   const handles = new Map<number, OfflineDatabase>();
   let nextHandle = 1;
 
@@ -141,14 +181,20 @@ export function install(api: OfflineApi, target: Window): void {
     }
   }
 
-  async function openRaw(name: string): Promise<IDBDatabase> {
+  async function openRaw(
+    name: string,
+    version: number,
+    createRecordsStore: boolean,
+  ): Promise<IDBDatabase> {
     const dbName = `koidb:${name}`;
     return new Promise((resolve, reject) => {
-      const request = indexedDB.open(dbName, 1);
+      const request = indexedDB.open(dbName, version);
       request.onupgradeneeded = () => {
         const db = request.result;
         if (!db.objectStoreNames.contains("meta")) db.createObjectStore("meta");
-        if (!db.objectStoreNames.contains("records")) db.createObjectStore("records");
+        if (createRecordsStore && !db.objectStoreNames.contains("records")) {
+          db.createObjectStore("records");
+        }
       };
       request.onblocked = () => reject(new Error("Fixture database is blocked"));
       request.onerror = () => reject(request.error);
@@ -206,14 +252,74 @@ export function install(api: OfflineApi, target: Window): void {
     readonly name: string;
     readonly meta: unknown;
     readonly omitMeta?: boolean;
+    readonly omitRecordsStore?: boolean;
+    readonly version?: number;
   }): Promise<void> {
-    const db = await openRaw(request.name);
+    const db = await openRaw(
+      request.name,
+      request.version ?? 1,
+      request.omitRecordsStore !== true,
+    );
     try {
       if (request.omitMeta === true) return;
       const transaction = db.transaction("meta", "readwrite");
       const done = transactionDone(transaction);
       transaction.objectStore("meta").put(request.meta, "database");
       await done;
+    } finally {
+      db.close();
+    }
+  }
+
+  async function seedRecords(request: {
+    readonly name: string;
+    readonly records: readonly OfflineSeedRecord[];
+  }): Promise<void> {
+    const db = await openExistingRaw(request.name);
+    if (db === null) throw new Error(`Fixture database "${request.name}" is missing`);
+    try {
+      const transaction = db.transaction("records", "readwrite");
+      const done = transactionDone(transaction);
+      const records = transaction.objectStore("records");
+      for (const record of request.records) {
+        records.put(record.value, [record.collection, record.sequence, record.id]);
+      }
+      await done;
+    } finally {
+      db.close();
+    }
+  }
+
+  async function seedRawRecord(request: {
+    readonly name: string;
+    readonly key: IDBValidKey;
+    readonly value: unknown;
+  }): Promise<void> {
+    const db = await openExistingRaw(request.name);
+    if (db === null) throw new Error(`Fixture database "${request.name}" is missing`);
+    try {
+      const transaction = db.transaction("records", "readwrite");
+      const done = transactionDone(transaction);
+      transaction.objectStore("records").put(request.value, request.key);
+      await done;
+    } finally {
+      db.close();
+    }
+  }
+
+  async function loadRecords(request: {
+    readonly name: string;
+    readonly collections: readonly string[];
+    readonly sequences?: Readonly<Record<string, number>>;
+  }): Promise<readonly OfflineLoadedRecord[]> {
+    const db = await openExistingRaw(request.name);
+    if (db === null) throw new Error(`Fixture database "${request.name}" is missing`);
+    try {
+      return await store.readCommittedRecords(
+        db,
+        request.collections,
+        request.sequences,
+      );
     } finally {
       db.close();
     }
@@ -228,7 +334,7 @@ export function install(api: OfflineApi, target: Window): void {
       const done = transactionDone(transaction);
       const value = await requestValue(transaction.objectStore("meta").get("database"));
       await done;
-      return value;
+      return value === undefined ? null : value;
     } finally {
       db.close();
     }
@@ -274,6 +380,24 @@ export function install(api: OfflineApi, target: Window): void {
         await seedMeta(request);
         return null;
       });
+    },
+
+    seedRecords(request) {
+      return capture(async () => {
+        await seedRecords(request);
+        return null;
+      });
+    },
+
+    seedRawRecord(request) {
+      return capture(async () => {
+        await seedRawRecord(request);
+        return null;
+      });
+    },
+
+    loadRecords(request) {
+      return capture(() => loadRecords(request));
     },
 
     readMeta(name) {

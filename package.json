@@ -23,13 +23,14 @@
     "node": ">=18"
   },
   "scripts": {
-    "build": "node scripts/clean.mjs && tsc -p tsconfig.build.json",
+    "build": "node scripts/clean.mjs && tsc -p tsconfig.build.json && tsc -p tsconfig.build.offline.json",
     "check": "tsc -p tsconfig.json",
     "test:unit": "tsx --test test/unit/*.test.ts",
     "test:acceptance": "tsx --test test/acceptance/*.test.ts",
     "test:browser": "tsx scripts/browser/run.ts",
     "test:offline": "npm run build && tsx scripts/browser/offline.ts",
     "test:chrome": "npm run build && tsx scripts/browser/offline.ts --channel chrome",
+    "test:chrome:required": "npm run build && KOIDB_REQUIRE_CHROME=1 tsx scripts/browser/offline.ts --channel chrome",
     "test:pack": "tsx scripts/test-pack.ts",
     "test": "npm run build && npm run check && npm run test:unit && npm run test:acceptance && npm run test:browser && npm run test:offline && npm run test:pack",
     "prepack": "npm run build",

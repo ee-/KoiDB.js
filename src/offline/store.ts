@@ -1,5 +1,5 @@
-import type { Key } from "../types.js";
-import { isValidKey } from "../validate.js";
+import type { Key, Row } from "../types.js";
+import { isValidKey, snapshotRecord } from "../validate.js";
 import {
   OfflineBusyError,
   OfflineCapabilityError,
@@ -19,14 +19,16 @@ export interface StoredMeta {
   readonly dbId: string;
   readonly name: string;
   readonly collections: readonly string[];
+  readonly sequences: Readonly<Record<string, number>>;
   readonly version: number;
   readonly createdAt: string;
 }
 
 export interface CommittedRecord {
   readonly collection: string;
+  readonly sequence: number;
   readonly id: Key;
-  readonly value: unknown;
+  readonly value: Row;
 }
 
 export interface HeldLock {
@@ -45,11 +47,16 @@ function randomId(): string {
 }
 
 export function createMeta(name: string, collections: readonly string[]): StoredMeta {
+  const sequences: Record<string, number> = {};
+  for (const collection of collections) {
+    sequences[collection] = 0;
+  }
   return {
     formatVersion: FORMAT_VERSION,
     dbId: randomId(),
     name,
     collections: [...collections],
+    sequences,
     version: 0,
     createdAt: new Date().toISOString(),
   };
@@ -91,12 +98,41 @@ export function parseMeta(value: unknown, expectedName: string): StoredMeta {
   if (!Array.isArray(collections)) {
     throw new OfflineCorruptionError("Database collections are missing");
   }
-  const seen = new Set<string>();
+  const seenCollections = new Set<string>();
   for (const collection of collections) {
-    if (typeof collection !== "string" || collection.length === 0 || seen.has(collection)) {
+    if (
+      typeof collection !== "string" ||
+      collection.length === 0 ||
+      seenCollections.has(collection)
+    ) {
       throw new OfflineCorruptionError("Database collections are invalid");
     }
-    seen.add(collection);
+    seenCollections.add(collection);
+  }
+
+  const sequenceValue = meta.get("sequences");
+  if (
+    typeof sequenceValue !== "object" ||
+    sequenceValue === null ||
+    Array.isArray(sequenceValue)
+  ) {
+    throw new OfflineCorruptionError("Database sequence counters are missing");
+  }
+  const sequenceMap = new Map<string, unknown>(Object.entries(sequenceValue));
+  if (sequenceMap.size !== seenCollections.size) {
+    throw new OfflineCorruptionError("Database sequence counters do not match collections");
+  }
+  const sequences: Record<string, number> = {};
+  for (const collection of seenCollections) {
+    const sequence = sequenceMap.get(collection);
+    if (
+      typeof sequence !== "number" ||
+      !Number.isSafeInteger(sequence) ||
+      sequence < 0
+    ) {
+      throw new OfflineCorruptionError("Database sequence counter is invalid");
+    }
+    sequences[collection] = sequence;
   }
 
   const version = meta.get("version");
@@ -114,6 +150,7 @@ export function parseMeta(value: unknown, expectedName: string): StoredMeta {
     dbId,
     name: expectedName,
     collections: [...collections],
+    sequences,
     version,
     createdAt,
   };
@@ -134,7 +171,7 @@ export function transactionDone(transaction: IDBTransaction): Promise<void> {
   });
 }
 
-export function openNewDb(name: string, meta: StoredMeta): Promise<IDBDatabase> {
+export function openNewDb(name: string): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     let upgraded = false;
     let blocked = false;
@@ -146,17 +183,12 @@ export function openNewDb(name: string, meta: StoredMeta): Promise<IDBDatabase> 
       const db = request.result;
       db.createObjectStore(META_STORE);
       db.createObjectStore(RECORD_STORE);
-      request.transaction?.objectStore(META_STORE).put(meta, META_KEY);
     };
     request.onblocked = () => {
       blocked = true;
       if (!settled) {
         settled = true;
-        reject(
-          new OfflineBusyError(
-            `Database "${meta.name}" is blocked by another connection`,
-          ),
-        );
+        reject(new OfflineBusyError(`Database "${name}" is blocked by another connection`));
       }
     };
     request.onsuccess = () => {
@@ -167,7 +199,7 @@ export function openNewDb(name: string, meta: StoredMeta): Promise<IDBDatabase> 
           settled = true;
           reject(
             new OfflineCorruptionError(
-              `Database "${meta.name}" already exists without KoiDB metadata`,
+              `Database "${name}" already exists without KoiDB metadata`,
             ),
           );
         }
@@ -262,12 +294,85 @@ export async function readMeta(db: IDBDatabase): Promise<unknown> {
   }
 }
 
+export async function writeMeta(db: IDBDatabase, meta: StoredMeta): Promise<void> {
+  const transaction = db.transaction(META_STORE, "readwrite", {
+    durability: "strict",
+  });
+  const done = transactionDone(transaction);
+  try {
+    transaction.objectStore(META_STORE).put(meta, META_KEY);
+    await done;
+  } catch (error) {
+    try {
+      transaction.abort();
+    } catch {
+      // The transaction may already be aborting.
+    }
+    done.catch(() => {});
+    throw error;
+  }
+}
+
+export function deleteDatabase(name: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const request = indexedDB.deleteDatabase(name);
+    request.onblocked = () => {
+      if (!settled) {
+        settled = true;
+        reject(new OfflineBusyError(`Database "${name}" deletion is blocked`));
+      }
+    };
+    request.onerror = () => {
+      if (!settled) {
+        settled = true;
+        reject(toOfflineError(request.error));
+      }
+    };
+    request.onsuccess = () => {
+      if (!settled) {
+        settled = true;
+        resolve();
+      }
+    };
+  });
+}
+
 export async function readCommittedRecords(
   db: IDBDatabase,
+  collections: readonly string[],
+  sequences?: Readonly<Record<string, number>>,
 ): Promise<readonly CommittedRecord[]> {
   if (!db.objectStoreNames.contains(RECORD_STORE)) {
     throw new OfflineCorruptionError("Database record store is missing");
   }
+
+  const allowedCollections = new Set<string>();
+  for (const collection of collections) {
+    if (typeof collection !== "string" || collection.length === 0) {
+      throw new OfflineCorruptionError("Database collection list is invalid");
+    }
+    if (allowedCollections.has(collection)) {
+      throw new OfflineCorruptionError("Database collection list is invalid");
+    }
+    allowedCollections.add(collection);
+  }
+
+  const nextSequences = new Map<string, number>();
+  if (sequences !== undefined) {
+    for (const collection of allowedCollections) {
+      const next = sequences[collection];
+      if (
+        typeof next !== "number" ||
+        !Number.isSafeInteger(next) ||
+        next < 0
+      ) {
+        throw new OfflineCorruptionError("Database sequence counter is invalid");
+      }
+      nextSequences.set(collection, next);
+    }
+  }
+
   const transaction = db.transaction(RECORD_STORE, "readonly");
   const done = transactionDone(transaction);
   const store = transaction.objectStore(RECORD_STORE);
@@ -278,27 +383,80 @@ export async function readCommittedRecords(
     ]);
     await done;
 
+    const seenIds = new Map<string, Set<Key>>();
+    const seenSequences = new Map<string, Set<number>>();
     const records: CommittedRecord[] = [];
+
     for (let index = 0; index < keys.length; index += 1) {
       const key: unknown = keys[index];
-      if (!Array.isArray(key) || key.length !== 2) {
+      if (!Array.isArray(key) || key.length !== 3) {
         throw new OfflineCorruptionError(
-          "Database record key is not a [collection, id] pair",
+          "Database record key is not a [collection, sequence, id] triplet",
         );
       }
       const collection: unknown = key[0];
-      const id: unknown = key[1];
+      const sequence: unknown = key[1];
+      const id: unknown = key[2];
       if (
         typeof collection !== "string" ||
-        collection.length === 0 ||
+        !allowedCollections.has(collection) ||
+        typeof sequence !== "number" ||
+        !Number.isSafeInteger(sequence) ||
+        sequence < 0 ||
         !isValidKey(id)
       ) {
         throw new OfflineCorruptionError(
-          "Database record key is not a [collection, id] pair",
+          "Database record key is not a [collection, sequence, id] triplet",
         );
       }
-      records.push({ collection, id, value: values[index] });
+      if (sequences !== undefined) {
+        const next = nextSequences.get(collection);
+        if (next === undefined || sequence >= next) {
+          throw new OfflineCorruptionError(
+            "Database record sequence is outside its collection counter",
+          );
+        }
+      }
+
+      let row: Row & { id: Key };
+      try {
+        row = snapshotRecord(values[index]);
+      } catch (error) {
+        throw new OfflineCorruptionError("Database record value is invalid", {
+          cause: error,
+        });
+      }
+      if (row.id !== id) {
+        throw new OfflineCorruptionError("Database record id does not match its key");
+      }
+
+      const collectionIds = seenIds.get(collection) ?? new Set<Key>();
+      if (collectionIds.has(id)) {
+        throw new OfflineCorruptionError("Database record id is duplicated");
+      }
+      collectionIds.add(id);
+      seenIds.set(collection, collectionIds);
+
+      const collectionSequences = seenSequences.get(collection) ?? new Set<number>();
+      if (collectionSequences.has(sequence)) {
+        throw new OfflineCorruptionError("Database record sequence is duplicated");
+      }
+      collectionSequences.add(sequence);
+      seenSequences.set(collection, collectionSequences);
+
+      records.push({ collection, sequence, id, value: row });
     }
+
+    const order = new Map<string, number>();
+    collections.forEach((collection, index) => {
+      order.set(collection, index);
+    });
+    records.sort((left, right) => {
+      const leftOrder = order.get(left.collection) ?? 0;
+      const rightOrder = order.get(right.collection) ?? 0;
+      if (leftOrder !== rightOrder) return leftOrder - rightOrder;
+      return left.sequence - right.sequence;
+    });
     return records;
   } catch (error) {
     done.catch(() => {});
@@ -307,6 +465,15 @@ export async function readCommittedRecords(
 }
 
 export async function probeStrictDurability(): Promise<boolean> {
+  try {
+    await ensureStrictDurability();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function ensureStrictDurability(): Promise<void> {
   const name = `koidb:probe:${randomProbeId()}`;
   let db: IDBDatabase | undefined;
   try {
@@ -321,7 +488,7 @@ export async function probeStrictDurability(): Promise<boolean> {
         blocked = true;
         if (!settled) {
           settled = true;
-          reject(new Error("Durability probe was blocked"));
+          reject(new OfflineBusyError("Durability probe is blocked"));
         }
       };
       request.onerror = () => {
@@ -341,15 +508,46 @@ export async function probeStrictDurability(): Promise<boolean> {
         }
       };
     });
+
+    // Engines that support the durability option reject unknown values with a
+    // TypeError. Engines that ignore the option cannot honor strict durability.
+    // The cast is intentional: the value is invalid by design.
+    const invalidOptions = {
+      durability: "koidb-invalid",
+    } as unknown as IDBTransactionOptions;
+    let ignored = false;
+    try {
+      const invalid = db.transaction(["probe"], "readwrite", invalidOptions);
+      ignored = true;
+      try {
+        invalid.abort();
+      } catch {
+        // The empty transaction may already be aborting.
+      }
+    } catch (error) {
+      if (!(error instanceof TypeError)) {
+        throw toOfflineError(error);
+      }
+    }
+    if (ignored) {
+      throw new OfflineCapabilityError(
+        "This browser ignores unknown IndexedDB durability options",
+      );
+    }
+
     const transaction = db.transaction(["probe"], "readwrite", {
       durability: "strict",
     });
     const done = transactionDone(transaction);
-    transaction.objectStore("probe").put(1, "probe");
-    await done;
-    return true;
-  } catch {
-    return false;
+    try {
+      transaction.objectStore("probe").put(1, "probe");
+      await done;
+    } catch (error) {
+      done.catch(() => {});
+      throw error;
+    }
+  } catch (error) {
+    throw toOfflineError(error);
   } finally {
     db?.close();
     indexedDB.deleteDatabase(name);
@@ -376,12 +574,7 @@ export function acquireLock(name: string): Promise<HeldLock> {
     const fail = (error: unknown): void => {
       if (settled) return;
       settled = true;
-      const mapped = toOfflineError(error);
-      reject(
-        mapped instanceof OfflineCorruptionError
-          ? new OfflineCapabilityError("Web Locks are unavailable", { cause: error })
-          : mapped,
-      );
+      reject(toOfflineError(error));
     };
 
     try {
@@ -445,9 +638,7 @@ export async function requestPersistence(): Promise<void> {
   try {
     granted = await navigator.storage.persist();
   } catch (error) {
-    throw new OfflinePermissionError("Persistent storage request failed", {
-      cause: error,
-    });
+    throw toOfflineError(error);
   }
   if (!granted) {
     throw new OfflinePermissionError("Persistent storage was not granted");
@@ -457,9 +648,7 @@ export async function requestPersistence(): Promise<void> {
   try {
     persisted = await navigator.storage.persisted();
   } catch (error) {
-    throw new OfflinePermissionError("Persistent storage state could not be read", {
-      cause: error,
-    });
+    throw toOfflineError(error);
   }
   if (!persisted) {
     throw new OfflinePermissionError("Persistent storage was not granted");

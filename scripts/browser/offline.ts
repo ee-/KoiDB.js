@@ -1,17 +1,19 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { build } from "esbuild";
 import { chromium, type BrowserContext, type Page } from "playwright";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startStaticServer } from "../support/static-server.js";
 import { isRecord } from "../support/is-record.js";
-import type { OfflineSupport } from "../../src/offline/index.js";
 import type {
   OfflineErrorClassFact,
   OfflineInfo,
+  OfflineLoadedRecord,
+  OfflineSeedRecord,
 } from "./offline-harness.js";
 
 type Channel = "chromium" | "chrome";
@@ -21,27 +23,62 @@ interface CreatedHandle {
   readonly info: OfflineInfo;
 }
 
-const root = fileURLToPath(new URL("../..", import.meta.url));
-
-function parseChannel(args: readonly string[]): Channel {
-  let channel: Channel = "chromium";
-  for (let index = 0; index < args.length; index += 1) {
-    const argument = args[index];
-    if (argument === "--channel") {
-      const value = args[index + 1];
-      if (value === undefined) throw new Error("--channel requires a value");
-      channel = parseChannelName(value);
-      index += 1;
-    } else if (argument.startsWith("--channel=")) {
-      channel = parseChannelName(argument.slice("--channel=".length));
-    }
-  }
-  return channel;
+interface RunnerOptions {
+  readonly channel: Channel;
+  readonly entry: string;
+  readonly label: string;
+  readonly requireChrome: boolean;
 }
+
+const root = fileURLToPath(new URL("../..", import.meta.url));
 
 function parseChannelName(value: string): Channel {
   if (value === "chromium" || value === "chrome") return value;
   throw new Error(`Unknown channel "${value}"; expected chromium or chrome`);
+}
+
+function optionValue(args: readonly string[], index: number, flag: string): string {
+  const value = args[index + 1];
+  if (value === undefined || value.startsWith("--")) {
+    throw new Error(`${flag} requires a value`);
+  }
+  return value;
+}
+
+function parseOptions(args: readonly string[]): RunnerOptions {
+  let channel: Channel = "chromium";
+  let entry: string | undefined;
+  let label: string | undefined;
+  let requireChrome = process.env.KOIDB_REQUIRE_CHROME === "1";
+
+  for (let index = 0; index < args.length; index += 1) {
+    const argument = args[index];
+    if (argument === "--channel") {
+      channel = parseChannelName(optionValue(args, index, "--channel"));
+      index += 1;
+    } else if (argument.startsWith("--channel=")) {
+      channel = parseChannelName(argument.slice("--channel=".length));
+    } else if (argument === "--entry") {
+      entry = optionValue(args, index, "--entry");
+      index += 1;
+    } else if (argument.startsWith("--entry=")) {
+      entry = argument.slice("--entry=".length);
+    } else if (argument === "--label") {
+      label = optionValue(args, index, "--label");
+      index += 1;
+    } else if (argument.startsWith("--label=")) {
+      label = argument.slice("--label=".length);
+    } else if (argument === "--require-chrome") {
+      requireChrome = true;
+    }
+  }
+
+  return {
+    channel,
+    entry: entry ?? join(root, "dist/offline/index.js"),
+    label: label ?? (channel === "chrome" ? "Chrome Stable" : "Chromium"),
+    requireChrome,
+  };
 }
 
 function isMissingBrowser(error: unknown): boolean {
@@ -49,13 +86,14 @@ function isMissingBrowser(error: unknown): boolean {
   return /is not found|Executable doesn't exist|not installed/i.test(message);
 }
 
-async function buildHarness(output: string): Promise<void> {
+async function buildHarness(output: string, entryPoint: string): Promise<void> {
   const harness = join(root, "scripts/browser/offline-harness.ts");
-  const offlineEntry = join(root, "dist/offline/index.js");
+  const storeEntry = join(dirname(entryPoint), "store.js");
   const entry = [
-    `import * as api from ${JSON.stringify(offlineEntry)};`,
+    `import * as api from ${JSON.stringify(entryPoint)};`,
+    `import * as offlineStore from ${JSON.stringify(storeEntry)};`,
     `import { install } from ${JSON.stringify(harness)};`,
-    "install(api, window);",
+    "install(api, offlineStore, window);",
   ].join("\n");
   await build({
     stdin: { contents: entry, resolveDir: root, loader: "ts" },
@@ -78,6 +116,46 @@ function launchContext(profile: string, channel: Channel): Promise<BrowserContex
     channel,
     viewport: { width: 900, height: 700 },
   });
+}
+
+async function launchWithRetry(
+  profile: string,
+  channel: Channel,
+): Promise<BrowserContext> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    try {
+      return await launchContext(profile, channel);
+    } catch (error) {
+      lastError = error;
+      await delay(500);
+    }
+  }
+  throw lastError instanceof Error
+    ? lastError
+    : new Error(`Could not relaunch the browser: ${String(lastError)}`);
+}
+
+function killBrowserForProfile(profile: string): void {
+  let output = "";
+  try {
+    output = execFileSync("pgrep", ["-f", profile], { encoding: "utf8" });
+  } catch {
+    throw new Error("Could not find the browser process to kill");
+  }
+  const pids = output
+    .split(/\s+/)
+    .filter((value) => value.length > 0)
+    .map((value) => Number(value))
+    .filter((value) => Number.isSafeInteger(value) && value > 0);
+  if (pids.length === 0) throw new Error("Could not find the browser process to kill");
+  for (const pid of pids) {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      // A child process may already have exited.
+    }
+  }
 }
 
 async function browserProduct(context: BrowserContext, page: Page): Promise<string> {
@@ -123,6 +201,25 @@ function ensureRecord(
   return created;
 }
 
+function fixtureMeta(
+  name: string,
+  collections: readonly string[],
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+  const sequences: Record<string, number> = {};
+  for (const collection of collections) sequences[collection] = 0;
+  return {
+    formatVersion: 1,
+    dbId: `fixture-${name}`,
+    name,
+    collections: [...collections],
+    sequences,
+    version: 0,
+    createdAt: "2026-12-03T00:00:00.000Z",
+    ...overrides,
+  };
+}
+
 function expectOk(result: unknown): unknown {
   if (!isRecord(result) || result.ok !== true) {
     throw new Error(`Expected success, got ${describeResult(result)}`);
@@ -141,11 +238,7 @@ function describeResult(value: unknown): string {
   return JSON.stringify(value);
 }
 
-function expectError(
-  result: unknown,
-  code: string,
-  className: string,
-): void {
+function expectError(result: unknown, code: string, className: string): void {
   if (!isRecord(result) || result.ok !== false) {
     throw new Error(`Expected ${className}, got ${describeResult(result)}`);
   }
@@ -208,7 +301,13 @@ function expectCreated(result: unknown): CreatedHandle {
   return { handle, info: parseInfo(value.info) };
 }
 
-function parseSupport(value: unknown): OfflineSupport {
+function parseSupport(value: unknown): {
+  indexedDB: boolean;
+  locks: boolean;
+  persistApi: boolean;
+  persisted: boolean | null;
+  strictDurability: boolean;
+} {
   if (!isRecord(value)) throw new Error("Malformed support probe");
   const indexedDB = value.indexedDB;
   const locks = value.locks;
@@ -235,6 +334,7 @@ function expectMeta(result: unknown): Record<string, unknown> {
   assert.equal(typeof value.name, "string");
   assert.equal(typeof value.version, "number");
   assert.ok(Array.isArray(value.collections));
+  assert.ok(isRecord(value.sequences));
   assert.equal(typeof value.createdAt, "string");
   return value;
 }
@@ -247,6 +347,44 @@ function parseStringArray(value: unknown): string[] {
     strings.push(entry);
   }
   return strings;
+}
+
+function parseLoadedRecords(value: unknown): OfflineLoadedRecord[] {
+  if (!Array.isArray(value)) throw new Error("Expected loaded records");
+  const records: OfflineLoadedRecord[] = [];
+  for (const entry of value) {
+    if (!isRecord(entry)) throw new Error("Malformed loaded record");
+    const collection = entry.collection;
+    const sequence = entry.sequence;
+    const id = entry.id;
+    const row = entry.value;
+    if (
+      typeof collection !== "string" ||
+      typeof sequence !== "number" ||
+      !Number.isSafeInteger(sequence) ||
+      sequence < 0 ||
+      !(typeof id === "string" || typeof id === "number") ||
+      !isRecord(row)
+    ) {
+      throw new Error("Malformed loaded record");
+    }
+    const valueRow: Record<string, string | number | boolean | null> = {};
+    for (const [key, field] of Object.entries(row)) {
+      if (
+        !(
+          field === null ||
+          typeof field === "string" ||
+          typeof field === "boolean" ||
+          (typeof field === "number" && Number.isFinite(field))
+        )
+      ) {
+        throw new Error("Malformed loaded record value");
+      }
+      valueRow[key] = field;
+    }
+    records.push({ collection, sequence, id, value: valueRow });
+  }
+  return records;
 }
 
 function parseFacts(value: unknown): OfflineErrorClassFact[] {
@@ -303,36 +441,77 @@ async function call(page: Page, method: string, arg?: unknown): Promise<unknown>
   );
 }
 
+async function idbOpens(page: Page): Promise<number> {
+  const value: unknown = await page.evaluate(() =>
+    Reflect.get(window, "__offlineIdbOpens"),
+  );
+  if (typeof value !== "number") throw new Error("IndexedDB open counter is missing");
+  return value;
+}
+
 const pageErrors: string[] = [];
 const failures: string[] = [];
 let checks = 0;
 
 async function check(name: string, run: () => Promise<void>): Promise<void> {
   checks += 1;
+  if (process.env.KOIDB_DEBUG_OFFLINE === "1") {
+    console.log(`offline-debug: start ${name}`);
+  }
   try {
     await run();
+    if (process.env.KOIDB_DEBUG_OFFLINE === "1") {
+      console.log(`offline-debug: pass ${name}`);
+    }
   } catch (error) {
     failures.push(`${name}: ${error instanceof Error ? error.message : String(error)}`);
+    if (process.env.KOIDB_DEBUG_OFFLINE === "1") {
+      console.log(`offline-debug: fail ${name}`);
+    }
   }
 }
 
+async function pollTakeover(
+  contender: Page,
+  name: string,
+  expectedDbId: string,
+): Promise<CreatedHandle> {
+  const deadline = Date.now() + 5_000;
+  while (Date.now() < deadline) {
+    const result = await call(contender, "open", { name });
+    if (isRecord(result) && result.ok === true) {
+      const opened = expectCreated(result);
+      assert.equal(opened.info.dbId, expectedDbId);
+      return opened;
+    }
+    expectError(result, "busy", "OfflineBusyError");
+    await delay(100);
+  }
+  throw new Error(`takeover did not succeed for "${name}"`);
+}
+
 async function main(): Promise<void> {
-  const channel = parseChannel(process.argv.slice(2));
-  const label = channel === "chrome" ? "Chrome Stable" : "Chromium";
+  const options = parseOptions(process.argv.slice(2));
   const output = await mkdtemp(join(tmpdir(), "koidb-offline-"));
   const profile = await mkdtemp(join(tmpdir(), "koidb-profile-"));
   let context: BrowserContext | undefined;
 
   try {
-    await buildHarness(output);
+    await buildHarness(output, options.entry);
     const server = await startStaticServer(output);
     try {
       try {
-        context = await launchContext(profile, channel);
+        context = await launchContext(profile, options.channel);
       } catch (error) {
-        if (channel === "chrome" && isMissingBrowser(error)) {
+        if (options.channel === "chrome" && isMissingBrowser(error)) {
+          if (options.requireChrome) {
+            throw new Error(
+              "Chrome Stable is required for this run but is not installed",
+              { cause: error },
+            );
+          }
           console.log(
-            "offline-chrome: Chrome Stable is not installed; skipped real Chrome evidence (Chromium suite only).",
+            "offline-chrome: Chrome Stable is not installed; skipped real Chrome evidence (Chromium suite only). Set KOIDB_REQUIRE_CHROME=1 to require Chrome.",
           );
           return;
         }
@@ -342,12 +521,22 @@ async function main(): Promise<void> {
       const freshPage = await openPage(context, server.url);
       const browser = await browserProduct(context, freshPage);
       const freshSupport = parseSupport(await call(freshPage, "probe"));
+      expectError(
+        await call(freshPage, "create", { name: "fresh-denied" }),
+        "permission",
+        "OfflinePermissionError",
+      );
+      const freshDbs = parseStringArray(await call(freshPage, "listDbs"));
+      assert.ok(
+        !freshDbs.includes("koidb:fresh-denied"),
+        "fresh-profile create wrote a database despite denied persistence",
+      );
       await context.close();
       context = undefined;
 
       await seedSiteEngagement(profile, new URL(server.url).origin);
 
-      const activeContext = await launchContext(profile, channel);
+      const activeContext = await launchContext(profile, options.channel);
       context = activeContext;
       const page = await openPage(activeContext, server.url);
       const seededSupport = parseSupport(await call(page, "probe"));
@@ -364,7 +553,7 @@ async function main(): Promise<void> {
       }
       const grantedSupport = parseSupport(await call(page, "probe"));
 
-      console.log(`offline: ${label} ${browser}`);
+      console.log(`offline: ${options.label} ${browser}`);
       console.log(
         `offline: fresh profile persisted=${String(freshSupport.persisted)} strictDurability=${freshSupport.strictDurability}`,
       );
@@ -378,7 +567,7 @@ async function main(): Promise<void> {
         `offline: seeded profile persisted-after-request=${String(grantedSupport.persisted)}`,
       );
       console.log(
-        "offline: persist-denial and missing-locks checks are simulated with addInitScript",
+        "offline: persist-denial and capability checks are simulated with addInitScript",
       );
 
       assert.equal(freshSupport.indexedDB, true);
@@ -413,6 +602,7 @@ async function main(): Promise<void> {
         assert.equal(meta.name, "main");
         assert.equal(meta.version, 0);
         assert.deepEqual(meta.collections, ["orders", "inventory"]);
+        assert.deepEqual(meta.sequences, { orders: 0, inventory: 0 });
         assert.equal(typeof meta.createdAt, "string");
 
         expectNull(await call(page, "close", created.handle));
@@ -445,20 +635,49 @@ async function main(): Promise<void> {
         );
         const names = parseStringArray(await call(page, "listDbs"));
         assert.ok(!names.includes("koidb:missing"));
+        assert.equal(expectOk(await call(page, "readMeta", "missing")), null);
+      });
+
+      await check("committed records load in sequence order", async () => {
+        const name = "ordered";
+        expectNull(
+          await call(page, "seedMeta", {
+            name,
+            meta: fixtureMeta(name, ["orders", "inventory"], {
+              sequences: { orders: 10, inventory: 10 },
+            }),
+          }),
+        );
+        expectNull(
+          await call(page, "seedRecords", {
+            name,
+            records: [
+              { collection: "orders", sequence: 5, id: "a", value: { id: "a", amount: 1 } },
+              { collection: "inventory", sequence: 3, id: "y", value: { id: "y", amount: 5 } },
+              { collection: "orders", sequence: 2, id: "b", value: { id: "b", amount: 2 } },
+              { collection: "inventory", sequence: 1, id: "z", value: { id: "z", amount: 4 } },
+            ] satisfies readonly OfflineSeedRecord[],
+          }),
+        );
+        const loaded = parseLoadedRecords(
+          expectOk(
+            await call(page, "loadRecords", {
+              name,
+              collections: ["orders", "inventory"],
+              sequences: { orders: 10, inventory: 10 },
+            }),
+          ),
+        );
+        assert.deepEqual(loaded.map((record) => record.id), ["b", "a", "z", "y"]);
+        assert.deepEqual(loaded.map((record) => record.sequence), [2, 5, 1, 3]);
+        assert.deepEqual(loaded.map((record) => record.value.amount), [2, 1, 4, 5]);
       });
 
       await check("open rejects a newer format", async () => {
         expectNull(
           await call(page, "seedMeta", {
             name: "future",
-            meta: {
-              formatVersion: 99,
-              dbId: "future-db",
-              name: "future",
-              collections: [],
-              version: 0,
-              createdAt: new Date().toISOString(),
-            },
+            meta: fixtureMeta("future", [], { formatVersion: 99 }),
           }),
         );
         expectError(
@@ -485,7 +704,192 @@ async function main(): Promise<void> {
         assert.equal(expectOk(await call(page, "readMeta", "corrupt")), "not-a-database");
       });
 
-      await check("open reports missing metadata as not found", async () => {
+      await check("open rejects wrong metadata fields and schema", async () => {
+        const wrongName = "wrong-name";
+        expectNull(
+          await call(page, "seedMeta", {
+            name: wrongName,
+            meta: fixtureMeta("other-name", ["orders"]),
+          }),
+        );
+        expectError(
+          await call(page, "open", { name: wrongName }),
+          "corruption",
+          "OfflineCorruptionError",
+        );
+
+        const invalidMetas: Array<readonly [string, Record<string, unknown>]> = [
+          ["meta-empty-id", fixtureMeta("meta-empty-id", ["orders"], { dbId: "" })],
+          ["meta-bad-sequence", fixtureMeta("meta-bad-sequence", ["orders"], {
+            sequences: { orders: -1 },
+          })],
+          ["meta-sequence-extra", fixtureMeta("meta-sequence-extra", ["orders"], {
+            sequences: { orders: 0, extra: 0 },
+          })],
+        ];
+        const missingSequences = fixtureMeta("meta-no-sequences", ["orders"]);
+        delete missingSequences.sequences;
+        invalidMetas.push(["meta-no-sequences", missingSequences]);
+        for (const [name, meta] of invalidMetas) {
+          expectNull(await call(page, "seedMeta", { name, meta }));
+          expectError(
+            await call(page, "open", { name }),
+            "corruption",
+            "OfflineCorruptionError",
+          );
+        }
+
+        const schemaName = "schema-two";
+        expectNull(
+          await call(page, "seedMeta", {
+            name: schemaName,
+            meta: fixtureMeta(schemaName, ["orders"]),
+            version: 2,
+          }),
+        );
+        expectError(
+          await call(page, "open", { name: schemaName }),
+          "format_too_new",
+          "OfflineFormatTooNewError",
+        );
+
+        const noRecords = "missing-records";
+        expectNull(
+          await call(page, "seedMeta", {
+            name: noRecords,
+            meta: fixtureMeta(noRecords, ["orders"]),
+            omitRecordsStore: true,
+          }),
+        );
+        expectError(
+          await call(page, "open", { name: noRecords }),
+          "corruption",
+          "OfflineCorruptionError",
+        );
+      });
+
+      await check("open rejects malformed record keys and values", async () => {
+        const cases: Array<{
+          readonly name: string;
+          readonly key: IDBValidKey;
+          readonly value: unknown;
+        }> = [
+          { name: "record-bad-key", key: "not-a-triplet", value: { id: "a" } },
+          {
+            name: "record-bad-sequence",
+            key: ["orders", "not-a-number", "a"],
+            value: { id: "a" },
+          },
+          { name: "record-negative-sequence", key: ["orders", -1, "a"], value: { id: "a" } },
+          { name: "record-empty-id", key: ["orders", 1, ""], value: { id: "" } },
+          { name: "record-id-mismatch", key: ["orders", 1, "a"], value: { id: "b" } },
+          {
+            name: "record-non-plain",
+            key: ["orders", 1, "a"],
+            value: { id: "a", nested: { value: 1 } },
+          },
+          {
+            name: "record-bad-scalar",
+            key: ["orders", 1, "a"],
+            value: { id: "a", amount: [] },
+          },
+          { name: "record-unlisted-collection", key: ["other", 1, "a"], value: { id: "a" } },
+        ];
+        for (const fixture of cases) {
+          expectNull(
+            await call(page, "seedMeta", {
+              name: fixture.name,
+              meta: fixtureMeta(fixture.name, ["orders"], {
+                sequences: { orders: 10 },
+              }),
+            }),
+          );
+          expectNull(
+            await call(page, "seedRawRecord", {
+              name: fixture.name,
+              key: fixture.key,
+              value: fixture.value,
+            }),
+          );
+          expectError(
+            await call(page, "open", { name: fixture.name }),
+            "corruption",
+            "OfflineCorruptionError",
+          );
+        }
+
+        const beyondCounter = "record-beyond-counter";
+        expectNull(
+          await call(page, "seedMeta", {
+            name: beyondCounter,
+            meta: fixtureMeta(beyondCounter, ["orders"], {
+              sequences: { orders: 1 },
+            }),
+          }),
+        );
+        expectNull(
+          await call(page, "seedRawRecord", {
+            name: beyondCounter,
+            key: ["orders", 5, "a"],
+            value: { id: "a" },
+          }),
+        );
+        expectError(
+          await call(page, "open", { name: beyondCounter }),
+          "corruption",
+          "OfflineCorruptionError",
+        );
+
+        const duplicateId = "duplicate-id";
+        expectNull(
+          await call(page, "seedMeta", {
+            name: duplicateId,
+            meta: fixtureMeta(duplicateId, ["orders"], {
+              sequences: { orders: 10 },
+            }),
+          }),
+        );
+        expectNull(
+          await call(page, "seedRecords", {
+            name: duplicateId,
+            records: [
+              { collection: "orders", sequence: 1, id: "a", value: { id: "a" } },
+              { collection: "orders", sequence: 2, id: "a", value: { id: "a" } },
+            ],
+          }),
+        );
+        expectError(
+          await call(page, "open", { name: duplicateId }),
+          "corruption",
+          "OfflineCorruptionError",
+        );
+
+        const duplicateSequence = "duplicate-sequence";
+        expectNull(
+          await call(page, "seedMeta", {
+            name: duplicateSequence,
+            meta: fixtureMeta(duplicateSequence, ["orders"], {
+              sequences: { orders: 10 },
+            }),
+          }),
+        );
+        expectNull(
+          await call(page, "seedRecords", {
+            name: duplicateSequence,
+            records: [
+              { collection: "orders", sequence: 1, id: "a", value: { id: "a" } },
+              { collection: "orders", sequence: 1, id: "b", value: { id: "b" } },
+            ],
+          }),
+        );
+        expectError(
+          await call(page, "open", { name: duplicateSequence }),
+          "corruption",
+          "OfflineCorruptionError",
+        );
+      });
+
+      await check("open reports missing metadata as not found and writes none", async () => {
         expectNull(
           await call(page, "seedMeta", {
             name: "no-meta",
@@ -498,6 +902,7 @@ async function main(): Promise<void> {
           "not_found",
           "OfflineNotFoundError",
         );
+        assert.equal(expectOk(await call(page, "readMeta", "no-meta")), null);
       });
 
       await check("second page is busy, then opens after the owner closes", async () => {
@@ -526,6 +931,44 @@ async function main(): Promise<void> {
         await second.close();
       });
 
+      await check("busy, missing, and existing paths do not open IndexedDB", async () => {
+        const owner = expectCreated(await call(page, "open", { name: "main" }));
+        const counterPage = await openPage(
+          activeContext,
+          server.url,
+          `(() => {
+            const original = IDBFactory.prototype.open;
+            let opens = 0;
+            Object.defineProperty(window, "__offlineIdbOpens", {
+              get: () => opens,
+              configurable: true,
+            });
+            IDBFactory.prototype.open = function(...args) {
+              opens += 1;
+              return original.apply(this, args);
+            };
+          })();`,
+        );
+        expectError(
+          await call(counterPage, "create", { name: "main" }),
+          "busy",
+          "OfflineBusyError",
+        );
+        expectError(
+          await call(counterPage, "open", { name: "missing-counter" }),
+          "not_found",
+          "OfflineNotFoundError",
+        );
+        expectNull(await call(page, "close", owner.handle));
+        expectError(
+          await call(counterPage, "create", { name: "main" }),
+          "already_exists",
+          "OfflineAlreadyExistsError",
+        );
+        assert.equal(await idbOpens(counterPage), 0);
+        await counterPage.close();
+      });
+
       await check("closed owner page releases the lock for takeover", async () => {
         const owner = await openPage(activeContext, server.url);
         const created = expectCreated(
@@ -538,22 +981,7 @@ async function main(): Promise<void> {
           "OfflineBusyError",
         );
         await owner.close();
-
-        let opened: CreatedHandle | undefined;
-        const deadline = Date.now() + 3_000;
-        while (Date.now() < deadline) {
-          const result = await call(contender, "open", { name: "takeover" });
-          if (isRecord(result) && result.ok === true) {
-            opened = expectCreated(result);
-            break;
-          }
-          expectError(result, "busy", "OfflineBusyError");
-          await delay(50);
-        }
-        if (opened === undefined) {
-          throw new Error("takeover did not succeed after the owner page closed");
-        }
-        assert.equal(opened.info.dbId, created.info.dbId);
+        const opened = await pollTakeover(contender, "takeover", created.info.dbId);
         expectNull(await call(contender, "close", opened.handle));
         await contender.close();
       });
@@ -606,6 +1034,179 @@ async function main(): Promise<void> {
         await noLocks.close();
       });
 
+      await check("simulated missing IndexedDB maps to capability", async () => {
+        const noIdb = await openPage(
+          activeContext,
+          server.url,
+          `Object.defineProperty(window, "indexedDB", {
+            value: undefined,
+            configurable: true,
+          });`,
+        );
+        expectError(
+          await call(noIdb, "create", { name: "no-idb" }),
+          "capability",
+          "OfflineCapabilityError",
+        );
+        await noIdb.close();
+      });
+
+      await check("simulated missing persist API maps to capability", async () => {
+        const noPersist = await openPage(
+          activeContext,
+          server.url,
+          `(() => {
+            const storage = navigator.storage;
+            const remove = (target) => {
+              Object.defineProperty(target, "persist", {
+                value: undefined,
+                configurable: true,
+              });
+              Object.defineProperty(target, "persisted", {
+                value: undefined,
+                configurable: true,
+              });
+            };
+            try {
+              remove(storage);
+            } catch {
+              remove(Object.getPrototypeOf(storage));
+            }
+          })();`,
+        );
+        expectError(
+          await call(noPersist, "create", { name: "no-persist" }),
+          "capability",
+          "OfflineCapabilityError",
+        );
+        await noPersist.close();
+      });
+
+      await check("ignored strict durability option maps to capability", async () => {
+        const noStrict = await openPage(
+          activeContext,
+          server.url,
+          `(() => {
+            const original = IDBDatabase.prototype.transaction;
+            IDBDatabase.prototype.transaction = function(storeNames, mode) {
+              return original.call(this, storeNames, mode);
+            };
+          })();`,
+        );
+        expectError(
+          await call(noStrict, "create", { name: "no-strict" }),
+          "capability",
+          "OfflineCapabilityError",
+        );
+        await noStrict.close();
+      });
+
+      await check("quota on metadata write cleans up and allows retry", async () => {
+        const quotaPage = await openPage(
+          activeContext,
+          server.url,
+          `(() => {
+            const original = IDBObjectStore.prototype.put;
+            Object.defineProperty(window, "__restorePut", {
+              value: () => {
+                IDBObjectStore.prototype.put = original;
+              },
+              configurable: true,
+            });
+            IDBObjectStore.prototype.put = function(...args) {
+              if (this.name === "meta") {
+                throw new DOMException("quota", "QuotaExceededError");
+              }
+              return original.apply(this, args);
+            };
+          })();`,
+        );
+        expectError(
+          await call(quotaPage, "create", { name: "quota-db" }),
+          "quota",
+          "OfflineQuotaError",
+        );
+        const names = parseStringArray(await call(quotaPage, "listDbs"));
+        assert.ok(!names.includes("koidb:quota-db"), "failed create left a database");
+        await quotaPage.evaluate(() => {
+          const restore: unknown = Reflect.get(window, "__restorePut");
+          if (typeof restore === "function") restore();
+        });
+        const created = expectCreated(
+          await call(quotaPage, "create", { name: "quota-db" }),
+        );
+        assert.equal(created.info.name, "quota-db");
+        expectNull(await call(quotaPage, "close", created.handle));
+        await quotaPage.close();
+      });
+
+      await check("post-upgrade read failure cleans up and allows retry", async () => {
+        const readFailPage = await openPage(
+          activeContext,
+          server.url,
+          `(() => {
+            const originalKeys = IDBObjectStore.prototype.getAllKeys;
+            const originalAll = IDBObjectStore.prototype.getAll;
+            Object.defineProperty(window, "__restoreReads", {
+              value: () => {
+                IDBObjectStore.prototype.getAllKeys = originalKeys;
+                IDBObjectStore.prototype.getAll = originalAll;
+              },
+              configurable: true,
+            });
+            IDBObjectStore.prototype.getAllKeys = function(...args) {
+              if (this.name === "records") {
+                throw new DOMException("read failed", "UnknownError");
+              }
+              return originalKeys.apply(this, args);
+            };
+            IDBObjectStore.prototype.getAll = function(...args) {
+              if (this.name === "records") {
+                throw new DOMException("read failed", "UnknownError");
+              }
+              return originalAll.apply(this, args);
+            };
+          })();`,
+        );
+        expectError(
+          await call(readFailPage, "create", { name: "read-failure" }),
+          "corruption",
+          "OfflineCorruptionError",
+        );
+        const names = parseStringArray(await call(readFailPage, "listDbs"));
+        assert.ok(!names.includes("koidb:read-failure"), "failed create left a database");
+        await readFailPage.evaluate(() => {
+          const restore: unknown = Reflect.get(window, "__restoreReads");
+          if (typeof restore === "function") restore();
+        });
+        const created = expectCreated(
+          await call(readFailPage, "create", { name: "read-failure" }),
+        );
+        assert.equal(created.info.name, "read-failure");
+        expectNull(await call(readFailPage, "close", created.handle));
+        await readFailPage.close();
+      });
+
+      await check("failed open releases the lock for a same-name retry", async () => {
+        const name = "open-failure";
+        expectNull(
+          await call(page, "seedMeta", {
+            name,
+            meta: fixtureMeta(name, ["orders"], { dbId: "" }),
+          }),
+        );
+        expectError(
+          await call(page, "open", { name }),
+          "corruption",
+          "OfflineCorruptionError",
+        );
+        expectError(
+          await call(page, "open", { name }),
+          "corruption",
+          "OfflineCorruptionError",
+        );
+      });
+
       await check("exported error classes expose stable codes", async () => {
         const facts = parseFacts(await call(page, "errorClassFacts"));
         const expected: Record<string, string> = {
@@ -628,13 +1229,43 @@ async function main(): Promise<void> {
         }
       });
 
+      await check("browser SIGKILL releases the lock and data survives", async () => {
+        const owner = await openPage(activeContext, server.url);
+        const created = expectCreated(
+          await call(owner, "create", { name: "kill-recovery" }),
+        );
+        const contender = await openPage(activeContext, server.url);
+        expectError(
+          await call(contender, "open", { name: "kill-recovery" }),
+          "busy",
+          "OfflineBusyError",
+        );
+        killBrowserForProfile(profile);
+        await Promise.race([
+          activeContext.close().catch(() => {}),
+          delay(5_000),
+        ]);
+        context = undefined;
+        await delay(500);
+        const recoveredContext = await launchWithRetry(profile, options.channel);
+        context = recoveredContext;
+        const recoveredPage = await openPage(recoveredContext, server.url);
+        const opened = expectCreated(
+          await call(recoveredPage, "open", { name: "kill-recovery" }),
+        );
+        assert.equal(opened.info.dbId, created.info.dbId);
+        expectNull(await call(recoveredPage, "close", opened.handle));
+        await recoveredContext.close();
+        context = undefined;
+      });
+
       if (pageErrors.length > 0) {
         failures.push(`page errors:\n${pageErrors.join("\n")}`);
       }
       if (failures.length > 0) {
         throw new Error(`offline checks failed:\n${failures.join("\n")}`);
       }
-      console.log(`offline: ${checks} checks passed in ${label} ${browser}`);
+      console.log(`offline: ${checks} checks passed in ${options.label} ${browser}`);
     } finally {
       await server.close();
     }

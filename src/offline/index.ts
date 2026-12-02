@@ -12,6 +12,8 @@ import {
   createMeta,
   databaseExists,
   databaseName,
+  deleteDatabase,
+  ensureStrictDurability,
   openExistingDb,
   openNewDb,
   parseMeta,
@@ -21,12 +23,25 @@ import {
   requestPersistence,
   requireLockSupport,
   requirePersistenceApi,
+  writeMeta,
   type CommittedRecord,
   type HeldLock,
   type StoredMeta,
 } from "./store.js";
 
-export * from "./errors.js";
+export {
+  OfflineAlreadyExistsError,
+  OfflineBusyError,
+  OfflineCapabilityError,
+  OfflineConflictError,
+  OfflineCorruptionError,
+  OfflineError,
+  OfflineFormatTooNewError,
+  OfflineNotFoundError,
+  OfflinePermissionError,
+  OfflineQuotaError,
+} from "./errors.js";
+export type { OfflineErrorCode } from "./errors.js";
 
 export interface OfflineSupport {
   readonly indexedDB: boolean;
@@ -157,33 +172,17 @@ function normalizeCollections(value: unknown): readonly string[] {
   return collections;
 }
 
-async function requireSupport(): Promise<OfflineSupport> {
-  requireLockSupport();
-  requirePersistenceApi();
-  const support = await probeOfflineSupport();
-  if (!support.indexedDB) {
+function requireBasicSupport(): void {
+  if (typeof indexedDB === "undefined" || indexedDB === null) {
     throw new OfflineCapabilityError("IndexedDB is not available");
   }
-  if (!support.locks) {
-    throw new OfflineCapabilityError("Web Locks are not available");
-  }
-  if (!support.persistApi) {
-    throw new OfflineCapabilityError(
-      "The Storage API persist() and persisted() are not available",
-    );
-  }
-  if (!support.strictDurability) {
-    throw new OfflineCapabilityError(
-      "Strict IndexedDB durability is not supported",
-    );
-  }
-  return support;
+  requireLockSupport();
+  requirePersistenceApi();
 }
 
-async function prepare(name: string): Promise<HeldLock> {
-  await requireSupport();
+async function requireDurabilityAndPersistence(): Promise<void> {
+  await ensureStrictDurability();
   await requestPersistence();
-  return acquireLock(name);
 }
 
 export async function createOfflineDb(
@@ -191,20 +190,28 @@ export async function createOfflineDb(
 ): Promise<OfflineDatabase> {
   const name = validateName(options?.name);
   const collections = normalizeCollections(options?.collections);
-  const lock = await prepare(name);
+  requireBasicSupport();
+  const lock = await acquireLock(name);
+  const idbName = databaseName(name);
   let db: IDBDatabase | undefined;
+  let created = false;
 
   try {
-    const idbName = databaseName(name);
     if (await databaseExists(idbName)) {
       throw new OfflineAlreadyExistsError(`Database "${name}" already exists`);
     }
+    await requireDurabilityAndPersistence();
     const meta = createMeta(name, collections);
-    db = await openNewDb(idbName, meta);
-    const committed = await readCommittedRecords(db);
+    db = await openNewDb(idbName);
+    created = true;
+    await writeMeta(db, meta);
+    const committed = await readCommittedRecords(db, meta.collections, meta.sequences);
     return new OfflineDatabaseImpl(meta, db, lock, committed);
   } catch (error) {
     db?.close();
+    if (created) {
+      await deleteDatabase(idbName).catch(() => {});
+    }
     await lock.release().catch(() => {});
     throw toOfflineError(error);
   }
@@ -214,11 +221,12 @@ export async function openOfflineDb(options: {
   readonly name: string;
 }): Promise<OfflineDatabase> {
   const name = validateName(options?.name);
-  const lock = await prepare(name);
+  requireBasicSupport();
+  const lock = await acquireLock(name);
+  const idbName = databaseName(name);
   let db: IDBDatabase | null | undefined;
 
   try {
-    const idbName = databaseName(name);
     if (!(await databaseExists(idbName))) {
       throw new OfflineNotFoundError(`Database "${name}" does not exist`);
     }
@@ -240,7 +248,8 @@ export async function openOfflineDb(options: {
         `Database schema version ${opened.version} is newer than supported version ${FORMAT_VERSION}`,
       );
     }
-    const committed = await readCommittedRecords(opened);
+    const committed = await readCommittedRecords(opened, meta.collections, meta.sequences);
+    await requireDurabilityAndPersistence();
     return new OfflineDatabaseImpl(meta, opened, lock, committed);
   } catch (error) {
     db?.close();

@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
@@ -354,6 +354,27 @@ export {};
     },
   });
   console.log("pack: Chromium consumer bundle ok");
+
+  const packedOfflineEntry = join(installedDirectory, "dist/offline/index.js");
+  const offlineRun = spawnSync(
+    join(root, "node_modules/.bin/tsx"),
+    [
+      join(root, "scripts/browser/offline.ts"),
+      "--entry",
+      packedOfflineEntry,
+      "--label",
+      "packed koidb/offline",
+    ],
+    { cwd: root, encoding: "utf8" },
+  );
+  if (offlineRun.stdout !== undefined) process.stdout.write(offlineRun.stdout);
+  if (offlineRun.stderr !== undefined) process.stderr.write(offlineRun.stderr);
+  if (offlineRun.status !== 0) {
+    throw new Error(
+      `Packed offline suite failed with status ${String(offlineRun.status)}`,
+    );
+  }
+  console.log("pack: packed offline suite ok");
 } finally {
   if (process.env.KEEP_PACK_TEMP === "1") {
     console.log(`pack: kept ${temporary}`);
