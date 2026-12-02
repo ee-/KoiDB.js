@@ -23,7 +23,7 @@ readonly retained: RetainedScale[];
 // state are never shared across rounds.
 export async function runBrowserRound(
 scales: ScaleConfig[] | undefined,
-options: { channel?: string; retainedRows?: number[] } = {},
+options: { channel?: string; retainedRows?: number[]; environment?: Record<string, string> } = {},
 ): Promise<BrowserRoundResult> {
   const temporary = await mkdtemp(join(tmpdir(), "koidb-bench-round-"));
   let server: Awaited<ReturnType<typeof startStaticServer>> | undefined;
@@ -69,7 +69,18 @@ options: { channel?: string; retainedRows?: number[] } = {},
     for (const rows of options.retainedRows ?? []) {
       retained.push(await measureBrowserRetained(page, rows));
     }
-    return { ...result, meta: { ...result.meta, environment: { ...result.meta.environment, browser: `${options.channel ?? "chromium"} ${browserVersion}` } }, retained };
+    return {
+      ...result,
+      meta: {
+        ...result.meta,
+        environment: {
+          ...(options.environment ?? {}),
+          ...result.meta.environment,
+          browser: `${options.channel ?? "chromium"} ${browserVersion}`,
+        },
+      },
+      retained,
+    };
   } finally {
     await browser?.close().catch(() => {});
     await server?.close().catch(() => {});

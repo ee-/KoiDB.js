@@ -6,6 +6,7 @@ import {
   assertBaselineRounds,
   formatReleaseMarkdown,
   summarizeRelease,
+  validateRound,
   type ReleaseRound,
 } from "./release-aggregate.js";
 import type { BenchSuiteResult, ScaleConfig, SizeInfo } from "./core/types.js";
@@ -44,14 +45,20 @@ interface RoundFile extends BenchSuiteResult {
   readonly retained: RetainedScale[];
 }
 
+const expectedScales: readonly ScaleConfig[] = smoke ? smokeScales : SCALES;
+
 async function oneRound(runtime: "node" | "browser", round: number): Promise<ReleaseRound> {
   const file = join(scratch, `${runtime}-${round}.json`);
   const env: NodeJS.ProcessEnv = { ...process.env, KOIDB_RELEASE_OUT: file };
-  if (runtime === "node") env.NODE_OPTIONS = `${process.env.NODE_OPTIONS ?? ""} --expose-gc`.trim();
+  // An inherited KOIDB_RELEASE_SCALES must never turn a baseline into a non-canonical run.
+  delete env.KOIDB_RELEASE_SCALES;
+  if (runtime === "node") env.NODE_OPTIONS = `${env.NODE_OPTIONS ?? ""} --expose-gc`.trim();
   if (smoke) env.KOIDB_RELEASE_SCALES = JSON.stringify(smokeScales);
   await run("npx", ["tsx", "bench/release-round.ts", runtime], env);
   const { retained, ...result } = JSON.parse(await readFile(file, "utf8")) as RoundFile;
-  return { round, result, retained };
+  const releaseRound: ReleaseRound = { round, result, retained };
+  validateRound(releaseRound, runtime, expectedScales);
+  return releaseRound;
 }
 
 await rm(scratch, { recursive: true, force: true });
@@ -67,15 +74,14 @@ const sizeFile = join(scratch, "size.json");
 await run("npx", ["tsx", "bench/release-size.ts"], { ...process.env, KOIDB_RELEASE_OUT: sizeFile });
 const sizes = JSON.parse(await readFile(sizeFile, "utf8")) as { core: SizeInfo; optional: SizeInfo[] };
 
-const scales = smoke ? smokeScales : SCALES;
 const summary = {
   generatedAt: new Date().toISOString(),
   label: smoke ? "smoke" : "baseline",
   smoke,
   roundsRequested: rounds,
-  scales,
-  node: summarizeRelease("node", nodeRounds, sizes),
-  browser: summarizeRelease("browser", browserRounds, sizes),
+  scales: expectedScales,
+  node: summarizeRelease("node", nodeRounds, sizes, expectedScales),
+  browser: summarizeRelease("browser", browserRounds, sizes, expectedScales),
 };
 const stem = smoke ? "smoke" : "baseline";
 const file = join(outDirectory, `${stem}.json`);

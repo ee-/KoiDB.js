@@ -12,9 +12,6 @@ jobs:
   extended-seeds:
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    env:
-      # Default seeds are 1,42,20261202; nightly runs an extended, fixed list.
-      KOIDB_SEEDS: "1,2,3,5,8,13,21,34,42,55,89,144,233,377,610,987,1597,2584,4181,20261202"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -23,6 +20,21 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx playwright install --with-deps chromium
+      - name: Generate nightly seeds
+        run: |
+          node -e '
+            const { mkdirSync, writeFileSync, appendFileSync } = require("node:fs");
+            let state = (Number(process.env.GITHUB_RUN_ID ?? "0") ^ Date.now()) >>> 0;
+            const seeds = [];
+            while (seeds.length < 20) {
+              state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+              if (!seeds.includes(state)) seeds.push(state);
+            }
+            mkdirSync("test-results", { recursive: true });
+            writeFileSync("test-results/seeds.txt", seeds.join("\n") + "\n");
+            appendFileSync(process.env.GITHUB_ENV, "KOIDB_SEEDS=" + seeds.join(",") + "\n");
+            console.log("nightly seeds: " + seeds.join(","));
+          '
       - run: npm run build
       - name: Differential seeds (Node)
         run: npm run test:seeds
@@ -33,7 +45,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: seed-failures-${{ github.run_id }}
-          path: |
-            test-results/
-            playwright-report/
+          path: test-results/
           if-no-files-found: warn

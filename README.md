@@ -166,8 +166,10 @@ npm run test:browser    # esbuild + Playwright Chromium run
 npm run test:offline    # build + Playwright Chromium offline suite
 npm run test:chrome     # offline suite with installed Chrome Stable (optional)
 npm run test:chrome:required # same, but fail if Chrome Stable is missing
+npm run test:seeds      # differential seeds + order backfill in Node
 npm run test:pack       # npm pack + consumers, including the packed offline suite
 npm test                # build, check, and all five test suites
+npm run bench:release   # five-round Node and browser release benchmark
 
 npx tsx --test test/unit/differential.test.ts  # differential seeds + backfill only
 npx tsx --test test/unit/batch-differential.test.ts  # atomic batch seeds only
@@ -191,4 +193,14 @@ reads, and version checks. The backfill scenario loads 120 pending orders and
 checks the top 50 through updates, deletes, and reinserts.
 
 `npm run test:unit` runs all seeds in Node, and `npm run test:browser` replays the
-same scenarios in Chromium.
+same scenarios in Chromium. `npm run test:seeds` runs the differential seeds plus
+the backfill scenario in Node. Set `KOIDB_SEEDS=1,2,3` to override the three
+default seeds in both Node and the browser bundle.
+
+## Benchmarks
+
+`bench/` holds the Node and Chromium comparison suite. `npm run bench:release`
+runs five independent rounds per runtime and writes `bench/results/release/`
+plus the marked-up summary; `KOIDB_RELEASE_SMOKE=1` runs a one-round smoke
+instead. See `bench/README.md` for measurements and `bench/REFERENCE.md` for the
+pre-registered release host and definitions.

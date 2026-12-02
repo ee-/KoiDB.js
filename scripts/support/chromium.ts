@@ -40,14 +40,25 @@ export async function runBrowserBundle<T>(
       try {
         const page = await browser.newPage();
         const pageErrors: string[] = [];
-        page.on("pageerror", (error) => pageErrors.push(String(error)));
+        let rejectPageError: (error: Error) => void = () => {};
+        const pageErrorSignal = new Promise<never>((_, reject) => {
+          rejectPageError = reject;
+        });
+        void pageErrorSignal.catch(() => {});
+        page.on("pageerror", (error) => {
+          pageErrors.push(String(error));
+          rejectPageError(new Error(`${options.label} page errors:\n${pageErrors.join("\n")}`));
+        });
 
         await page.goto(`${server.url}/index.html`, { waitUntil: "load" });
-        await page.waitForFunction(
-          (key: BrowserResultKey) => window[key] !== undefined,
-          options.resultKey,
-          { timeout: 15_000 },
-        );
+        await Promise.race([
+          page.waitForFunction(
+            (key: BrowserResultKey) => window[key] !== undefined,
+            options.resultKey,
+            { timeout: 15_000 },
+          ),
+          pageErrorSignal,
+        ]);
         const value = await page.evaluate(
           (key: BrowserResultKey) => window[key],
           options.resultKey,

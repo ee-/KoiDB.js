@@ -7,7 +7,7 @@ Pre-registered before any five-round baseline is measured.
 - Machine: Apple M5 Max, 18 physical / 18 logical cores, about 36 GiB RAM (38,654,705,664 bytes)
 - OS: macOS 26.5.2 (build 25F84), arm64
 - Node: v26.14.0, npm 10.9.8
-- Browser: release browser rounds default to **real Google Chrome Stable 158.0.8127.89** via Playwright `channel: "chrome"` (`/Applications/Google Chrome.app`). The recorded version is `meta.environment.browser` (`chrome 158.0.8127.89`). Override with `KOIDB_RELEASE_BROWSER_CHANNEL=chromium` to use the bundled Chromium 1.65.2 (`chromium-1223`); CI uses that bundled path because it has no Chrome Stable.
+- Browser: release browser rounds default to **real Google Chrome Stable 158.0.8127.89** via Playwright `channel: "chrome"` (`/Applications/Google Chrome.app`). The recorded version is `meta.environment.browser` (`chrome 158.0.8127.89`). Override with `KOIDB_RELEASE_BROWSER_CHANNEL=chromium` to use the bundled Chromium for Playwright 1.65.2 (`chromium-1255`, Chrome for Testing 159.0.8154.6); CI uses that bundled path because it has no Chrome Stable.
 - Date pre-registered: 2026-12-03
 - Seed: 20261202 (`BENCH_SEED` in `bench/core/dataset.ts`)
 - Benchmarks run alone on the machine: no other builds, tests, or browsers during a round.
@@ -37,9 +37,9 @@ Estimated full-run duration: not yet measured. Expect on the order of one to two
 - Browser rounds run sequentially, never concurrently.
 - Point latency p50/p99 come from the per-operation timed pass; percentiles use nearest-rank.
 - Throughput comes from separately timed operation loops.
-- Retained memory is the heap state reported by the suite for each round.
+- Retained memory is measured per round after forced GC: Node `heapUsed` after `global.gc()`, browser `Runtime.getHeapUsage().usedSize` after CDP `HeapProfiler.collectGarbage`. The loaded Koi store stays reachable through a global across the GC read, then is released.
 - Gzip core size: the `koi` entry from `src/index.ts`, minified with esbuild and gzipped at level 9. Budget: 10,240 bytes, enforced by `bench/release.ts`. Optional comparison entries (LokiJS) are reported separately and are not budgeted.
-- Clock resolution: `timerOverheadMs` per round, the calibrated `performance.now()` pair overhead.
+- Timer-pair overhead: `timerOverheadMs` per round, the calibrated empty `performance.now()` pair overhead (not a clock resolution measurement).
 - Between-round spread: min, max, and relative spread around the median across the five rounds.
 - Raw per-round results are kept in the summary JSON.
 
