@@ -1,9 +1,9 @@
-import type { Collection, Key, Scalar } from "./types.js";
+import type { Collection, Key, Row } from "./types.js";
 import { copyRecord, validateKey, validatePatch, validateRecord } from "./validate.js";
 
 export class CollectionImpl<T extends { readonly id: Key }> implements Collection<T> {
   readonly #name: string;
-  readonly #records = new Map<Key, Record<string, Scalar>>();
+  readonly #records = new Map<Key, Row>();
 
   constructor(name: string) {
     this.#name = name;
@@ -34,11 +34,9 @@ export class CollectionImpl<T extends { readonly id: Key }> implements Collectio
     validatePatch(patch);
     const stored = this.#records.get(id);
     if (stored === undefined) return false;
-    const entries = Object.entries(patch);
-    if (entries.length === 0) return true;
     const updated = Object.fromEntries([
       ...Object.entries(stored),
-      ...entries,
+      ...Object.entries(patch),
     ]);
     this.#records.set(id, updated);
     return true;
