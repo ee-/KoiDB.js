@@ -6,6 +6,10 @@ the package with `npm pack`, installs the tarball into a clean consumer, and
 bundles `app.js` against the installed `koidb/offline` entry. If the published
 entry fails to load, the rehearsal fails.
 
+This is project-built engineering evidence. It is not a third-party
+application/adopter run; the named-adopter release gate remains human-owned and
+open in [`docs/RELEASE-GATES.md`](../docs/RELEASE-GATES.md).
+
 The app keeps orders and inventory in one durable offline database. It shows an
 orders table backed by a live subscription, stages order and inventory edits,
 saves both collections in one `db.batch`, and displays “Saved at version N” only

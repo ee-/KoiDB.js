@@ -383,7 +383,7 @@ The accepted format is documented in `docs/adr/0003-backup-format.md`.
 
 ## Development
 
-Requires Node.js >= 18. Browser tests require a Playwright Chromium build
+Requires Node.js 20 or 22 (Node 18 is EOL and unsupported). Browser tests require a Playwright Chromium build
 (`npx playwright install chromium` if it is not already available).
 
 ```sh

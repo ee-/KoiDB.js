@@ -15,7 +15,7 @@ and is supported only in the environments below.
 
 | Surface | Status | Tested environment | Evidence |
 | --- | --- | --- | --- |
-| In-memory core, Node | Supported | Node 20 and Node 22 in CI. `package.json` declares `node >=18`; Node 18 is end-of-life and is not in the CI matrix. | `.github/workflows/ci.yml`, `npm test` |
+| In-memory core, Node | Supported | Node 20 and Node 22 in CI. `package.json` requires `node >=20`; Node 18 is EOL and unsupported. | `.github/workflows/ci.yml`, `npm test` |
 | In-memory core, browser | Supported | Bundled Playwright Chromium 1255 (Chrome for Testing 159.0.8154.6) on `ubuntu-latest`; local Chromium and Chrome Stable runs. | `npm run test:browser`, `npm run test:pack` |
 | Offline durable mode | Supported on tested desktop Chromium only | **Google Chrome Stable 158.0.8127.89**, macOS 26.5.2 (Darwin 25.5.0), arm64, Apple M5 Max (18 physical/logical cores, about 36 GiB RAM). Tested with Playwright persistent profiles through `channel: "chrome"` on 2026-12-02 and 2026-12-03. | `bench/REFERENCE.md`, `npm run test:chrome:required`, `npm run test:rehearsal` |
 | Offline durable mode, CI | Supported as a Chromium check | Bundled Playwright Chromium 1255 (Chrome for Testing 159.0.8154.6) on `ubuntu-latest`, Node 20/22. | `npm run test:offline`, `npm run test:pack` |

@@ -74,8 +74,9 @@ not yet tagged or published it from this tree.
   are the first released formats; see [`MIGRATION.md`](MIGRATION.md).
 - No runtime dependencies, Node built-ins in the browser entries, `eval`, or
   `new Function`.
-- Node.js `>=18` is declared by `engines`; CI exercises Node 20 and 22. See
-  [`docs/SUPPORT.md`](docs/SUPPORT.md) for the tested matrix and limits.
+- Node.js `>=20` is declared by `engines`; CI exercises Node 20 and 22. Node
+  18 is EOL and unsupported. See [`docs/SUPPORT.md`](docs/SUPPORT.md) for the
+  tested matrix and limits.
 
 ## 1.0.0-rc.2 (candidate)
 

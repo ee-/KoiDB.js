@@ -34,7 +34,8 @@ transaction handle for all batch writes.
 ### Package
 
 1.0.0 is still ESM-only, still has zero runtime dependencies, and still ships
-declarations. `package.json` now declares `./offline` in `exports`, and the
+declarations. It requires Node.js >=20; CI tests Node 20 and 22, and Node 18 is
+EOL and unsupported. `package.json` now declares `./offline` in `exports`, and the
 tarball includes `LICENSE`, `SECURITY.md`, `CHANGELOG.md`, `MIGRATION.md`, and
 `docs/SUPPORT.md`.
 
