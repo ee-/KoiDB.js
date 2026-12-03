@@ -477,8 +477,9 @@ describe("subscriptions: listeners and unsubscribe", () => {
 
 describe("subscriptions: ordering and reentrancy", () => {
   it("queues direct writes made during a notification after the current notification", () => {
-    const { orders } = emptySetup();
+    const { db, orders } = emptySetup();
     const events: string[] = [];
+    const observed: unknown[] = [];
     let wrote = false;
 
     const a = orders.where({}).subscribe((rows) => {
@@ -489,6 +490,7 @@ describe("subscriptions: ordering and reentrancy", () => {
       }
     });
     const b = orders.where({}).subscribe((rows) => {
+      observed.push([ids(rows), ids(orders.where({}).exec()), db.version]);
       events.push(`b:${ids(rows).join(",")}`);
     });
 
@@ -502,6 +504,8 @@ describe("subscriptions: ordering and reentrancy", () => {
       "a:first,second",
       "b:first,second",
     ]);
+
+    assert.deepEqual(observed, [[[], [], 0], [["first"], ["first"], 1], [["first", "second"], ["first", "second"], 2]]);
 
     a();
     b();
