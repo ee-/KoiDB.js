@@ -47,6 +47,7 @@ interface Snapshot {
     readonly persistApi: boolean;
     readonly persisted: boolean | null;
     readonly strictDurability: boolean;
+    readonly checksum: boolean;
   } | null;
   readonly persisted: boolean | null;
   readonly online: boolean;
@@ -65,6 +66,7 @@ interface Snapshot {
         readonly collections: string[];
         readonly error?: ErrorFact;
       };
+  readonly secondaryCollection: string | null;
   readonly pending: unknown[];
   readonly saving: boolean;
   readonly lastSave:
@@ -152,6 +154,7 @@ interface BackupFacts {
   readonly file: string;
   readonly sha256: string;
   readonly bytes: number;
+  readonly formatVersion: number;
   readonly version: number;
   readonly dbId: string;
   readonly records: number;
@@ -162,10 +165,6 @@ interface Options {
   readonly channel: PersistentChannel;
   readonly out: string;
   readonly keepProfiles: boolean;
-  readonly upgradeProfile: string | undefined;
-  readonly upgradeBackup: string | undefined;
-  readonly upgradeDb: string | undefined;
-  readonly upgradeExpect: string | undefined;
 }
 
 function optionValue(args: readonly string[], index: number, name: string): string {
@@ -185,10 +184,6 @@ function parseOptions(args: readonly string[]): Options {
   let channel: PersistentChannel = "chrome";
   let out: string | undefined;
   let keepProfiles = false;
-  let upgradeProfile: string | undefined;
-  let upgradeBackup: string | undefined;
-  let upgradeDb: string | undefined;
-  let upgradeExpect: string | undefined;
 
   for (let index = 0; index < args.length; index += 1) {
     const argument = args[index]!;
@@ -204,41 +199,9 @@ function parseOptions(args: readonly string[]): Options {
       out = argument.slice("--out=".length);
     } else if (argument === "--keep-profiles") {
       keepProfiles = true;
-    } else if (argument === "--upgrade-profile") {
-      upgradeProfile = optionValue(args, index, "--upgrade-profile");
-      index += 1;
-    } else if (argument.startsWith("--upgrade-profile=")) {
-      upgradeProfile = argument.slice("--upgrade-profile=".length);
-    } else if (argument === "--upgrade-backup") {
-      upgradeBackup = optionValue(args, index, "--upgrade-backup");
-      index += 1;
-    } else if (argument.startsWith("--upgrade-backup=")) {
-      upgradeBackup = argument.slice("--upgrade-backup=".length);
-    } else if (argument === "--upgrade-db") {
-      upgradeDb = optionValue(args, index, "--upgrade-db");
-      index += 1;
-    } else if (argument.startsWith("--upgrade-db=")) {
-      upgradeDb = argument.slice("--upgrade-db=".length);
-    } else if (argument === "--upgrade-expect") {
-      upgradeExpect = optionValue(args, index, "--upgrade-expect");
-      index += 1;
-    } else if (argument.startsWith("--upgrade-expect=")) {
-      upgradeExpect = argument.slice("--upgrade-expect=".length);
     } else {
       throw new Error(`Unknown rehearsal option "${argument}"`);
     }
-  }
-
-  if (upgradeProfile !== undefined && upgradeBackup !== undefined) {
-    throw new Error("Use only one of --upgrade-profile or --upgrade-backup");
-  }
-  if ((upgradeProfile !== undefined || upgradeBackup !== undefined) && upgradeExpect === undefined) {
-    throw new Error(
-      "--upgrade-profile/--upgrade-backup require --upgrade-expect with the old-version facts to verify",
-    );
-  }
-  if (upgradeProfile !== undefined && upgradeDb === undefined) {
-    throw new Error("--upgrade-profile requires --upgrade-db with the existing database name");
   }
 
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
@@ -246,10 +209,6 @@ function parseOptions(args: readonly string[]): Options {
     channel,
     out: resolve(out ?? join(root, "test-results/rehearsal", stamp)),
     keepProfiles,
-    upgradeProfile,
-    upgradeBackup,
-    upgradeDb,
-    upgradeExpect,
   };
 }
 
@@ -505,6 +464,243 @@ function assertAcknowledged(label: string, expected: Acknowledgement, actual: Sn
   assert.equal(actual.persisted, true, `${label}: persistent storage is not protected`);
 }
 
+const fixtureDirectory = join(root, "test/fixtures/offline-v1");
+
+interface FixtureProvenance {
+  readonly candidate: {
+    readonly packageVersion: string;
+    readonly sourceCommit: string;
+    readonly tarballSha256: string;
+  };
+  readonly database: {
+    readonly name: string;
+    readonly formatVersion: number;
+    readonly version: number;
+    readonly collections: string[];
+    readonly sequences: Record<string, number>;
+    readonly recordCount: number;
+  };
+  readonly fixtures: Record<string, string>;
+}
+
+async function readFixtureProvenance(): Promise<FixtureProvenance> {
+  const provenance = JSON.parse(
+    await readFile(join(fixtureDirectory, "provenance.json"), "utf8"),
+  ) as FixtureProvenance;
+  for (const file of ["v1-client.iife.js", "rc1-db.json", "rc1-backup.json"]) {
+    const expected = provenance.fixtures[file];
+    if (typeof expected !== "string") {
+      throw new Error(`provenance has no hash for ${file}`);
+    }
+    assert.equal(
+      sha256(await readFile(join(fixtureDirectory, file))),
+      expected,
+      `${file} does not match provenance`,
+    );
+  }
+  return provenance;
+}
+
+interface V1Seed {
+  readonly firstOrders: readonly Row[];
+  readonly firstInventory: readonly Row[];
+  readonly secondOrder: Row;
+  readonly firstOrderUpdate: { readonly id: string; readonly patch: Row };
+  readonly inventoryUpdate: { readonly id: string; readonly patch: Row };
+}
+
+interface V1Created {
+  readonly dbId: string;
+  readonly version: number;
+  readonly formatVersion: number;
+  readonly backup: BackupView;
+}
+
+async function openV1Page(context: BrowserContext, appUrl: string): Promise<Page> {
+  const page = await context.newPage();
+  await page.goto(`${appUrl}/v1.html`, { waitUntil: "load" });
+  await page.waitForFunction(
+    () => Reflect.get(window, "KoidbV1") !== undefined,
+    undefined,
+    { timeout: 20_000 },
+  );
+  return page;
+}
+
+async function v1Create(page: Page, name: string, seed: V1Seed): Promise<V1Created> {
+  const value: unknown = await page.evaluate(
+    async (input) => {
+      interface V1Collection {
+        insert(record: unknown): void;
+        update(id: unknown, patch: unknown): boolean;
+      }
+      const api = Reflect.get(window, "KoidbV1") as {
+        createOfflineDb(options: {
+          name: string;
+          collections: readonly string[];
+        }): Promise<{
+          dbId: string;
+          version: number;
+          formatVersion: number;
+          batch(fn: (tx: { collection(name: string): V1Collection }) => unknown): Promise<unknown>;
+          exportBackup(): Promise<unknown>;
+          close(): Promise<void>;
+        }>;
+      };
+      const db = await api.createOfflineDb({
+        name: input.name,
+        collections: ["orders", "inventory"],
+      });
+      await db.batch((tx) => {
+        for (const record of input.seed.firstOrders) {
+          tx.collection("orders").insert(record);
+        }
+        for (const record of input.seed.firstInventory) {
+          tx.collection("inventory").insert(record);
+        }
+      });
+      await db.batch((tx) => {
+        tx.collection("orders").update(
+          input.seed.firstOrderUpdate.id,
+          input.seed.firstOrderUpdate.patch,
+        );
+        tx.collection("orders").insert(input.seed.secondOrder);
+        tx.collection("inventory").update(
+          input.seed.inventoryUpdate.id,
+          input.seed.inventoryUpdate.patch,
+        );
+      });
+      const backup = await db.exportBackup();
+      const info = {
+        dbId: db.dbId,
+        version: db.version,
+        formatVersion: db.formatVersion,
+        backup,
+      };
+      await db.close();
+      return info;
+    },
+    { name, seed },
+  );
+  if (!isRecord(value)) throw new Error("v1 client returned a malformed create result");
+  if (typeof value.dbId !== "string" || typeof value.version !== "number") {
+    throw new Error("v1 client returned malformed database facts");
+  }
+  return {
+    dbId: value.dbId,
+    version: value.version,
+    formatVersion:
+      typeof value.formatVersion === "number" ? value.formatVersion : 0,
+    backup: expectBackup(value.backup),
+  };
+}
+
+interface V1OpenResult {
+  readonly opened: boolean;
+  readonly code: string;
+  readonly name: string;
+  readonly version: number | null;
+  readonly formatVersion: number | null;
+  readonly dbId: string | null;
+  readonly backup: unknown | null;
+}
+
+async function v1Open(page: Page, name: string): Promise<V1OpenResult> {
+  return page.evaluate(async (databaseName) => {
+    const api = Reflect.get(window, "KoidbV1") as {
+      openOfflineDb(options: { name: string }): Promise<{
+        dbId: string;
+        version: number;
+        formatVersion: number;
+        exportBackup(): Promise<unknown>;
+        close(): Promise<void>;
+      }>;
+    };
+    try {
+      const db = await api.openOfflineDb({ name: databaseName });
+      const backup = await db.exportBackup();
+      const result = {
+        opened: true,
+        code: "",
+        name: "",
+        version: db.version,
+        formatVersion: db.formatVersion,
+        dbId: db.dbId,
+        backup,
+      };
+      await db.close();
+      return result;
+    } catch (error) {
+      const value = error as { name?: unknown; code?: unknown };
+      return {
+        opened: false,
+        code: typeof value.code === "string" ? value.code : "unknown",
+        name: typeof value.name === "string" ? value.name : "Error",
+        version: null,
+        formatVersion: null,
+        dbId: null,
+        backup: null,
+      };
+    }
+  }, name);
+}
+
+async function v1Restore(
+  page: Page,
+  backup: unknown,
+  name: string,
+): Promise<{ restored: boolean; code: string; name: string }> {
+  return page.evaluate(
+    async (input) => {
+      const api = Reflect.get(window, "KoidbV1") as {
+        restoreBackup(
+          value: unknown,
+          options: { name: string },
+        ): Promise<{ close(): Promise<void> }>;
+      };
+      try {
+        const db = await api.restoreBackup(input.backup, { name: input.name });
+        await db.close();
+        return { restored: true, code: "", name: "" };
+      } catch (error) {
+        const value = error as { name?: unknown; code?: unknown };
+        return {
+          restored: false,
+          code: typeof value.code === "string" ? value.code : "unknown",
+          name: typeof value.name === "string" ? value.name : "Error",
+        };
+      }
+    },
+    { backup, name },
+  );
+}
+
+async function appRecovery(page: Page, name: string): Promise<BackupView | null> {
+  const value: unknown = await page.evaluate(async (databaseName) => {
+    const api = Reflect.get(window, "__rehearsal") as {
+      recovery(name: string): Promise<unknown>;
+    };
+    return api.recovery(databaseName);
+  }, name);
+  return value === null ? null : expectBackup(value);
+}
+
+async function appClearRecovery(page: Page, name: string): Promise<void> {
+  await page.evaluate(async (databaseName) => {
+    const api = Reflect.get(window, "__rehearsal") as {
+      clearRecovery(name: string): Promise<void>;
+    };
+    await api.clearRecovery(databaseName);
+  }, name);
+}
+
+async function openCandidateDatabase(page: Page, name: string): Promise<Snapshot> {
+  await fill(page, "#db-name", name);
+  await click(page, "#open");
+  await waitForState(page, "#connection-status", "open");
+  return snapshot(page);
+}
+
 interface BackupRecordView {
   readonly collection: string;
   readonly sequence: number;
@@ -517,6 +713,7 @@ interface BackupView {
   readonly formatVersion: number;
   readonly exportedAt: string;
   readonly database: {
+    readonly formatVersion?: number;
     readonly dbId: string;
     readonly name: string;
     readonly collections: string[];
@@ -530,7 +727,10 @@ interface BackupView {
 
 function expectBackup(value: unknown): BackupView {
   if (!isRecord(value)) throw new Error("Backup is not an object");
-  if (value.format !== "koidb-backup" || value.formatVersion !== 1) {
+  if (
+    value.format !== "koidb-backup" ||
+    (value.formatVersion !== 1 && value.formatVersion !== 2)
+  ) {
     throw new Error("Backup has an unexpected format or version");
   }
   if (!isRecord(value.database) || !Array.isArray(value.records) || !isRecord(value.checksum)) {
@@ -544,6 +744,12 @@ function expectBackup(value: unknown): BackupView {
     typeof value.database.createdAt !== "string"
   ) {
     throw new Error("Backup database metadata is malformed");
+  }
+  if (
+    value.database.formatVersion !== undefined &&
+    value.database.formatVersion !== value.formatVersion
+  ) {
+    throw new Error("Backup database formatVersion does not match the backup");
   }
   if (
     value.checksum.algorithm !== "SHA-256" ||
@@ -577,12 +783,37 @@ function backupRows(backup: BackupView): { orders: Row[]; inventory: Row[] } {
   return { orders: normalizeOrders(orders), inventory: normalizeInventory(inventory) };
 }
 
+function backupCollectionRows(
+  backup: BackupView,
+  collection: string,
+): Row[] {
+  return backup.records
+    .filter((record) => record.collection === collection)
+    .map((record) => record.value);
+}
+
+async function backupFactsFrom(path: string, backup: BackupView): Promise<BackupFacts> {
+  const bytes = await readFile(path);
+  return {
+    file: path,
+    sha256: sha256(bytes),
+    bytes: bytes.byteLength,
+    formatVersion: backup.formatVersion,
+    version: backup.database.version,
+    dbId: backup.database.dbId,
+    records: backup.records.length,
+    exportedAt: backup.exportedAt,
+  };
+}
+
 async function verifyBackupFile(
   path: string,
   expected: Acknowledgement,
 ): Promise<BackupFacts> {
   const text = await readFile(path, "utf8");
   const backup = expectBackup(JSON.parse(text) as unknown);
+  assert.equal(backup.formatVersion, 2, "backup formatVersion");
+  assert.equal(backup.database.formatVersion, 2, "backup database formatVersion");
   assert.equal(backup.database.dbId, expected.dbId, "backup dbId");
   assert.equal(backup.database.version, expected.version, "backup version");
   assert.deepEqual(backup.database.collections, ["orders", "inventory"], "backup collections");
@@ -598,6 +829,7 @@ async function verifyBackupFile(
     file: path,
     sha256: sha256(text),
     bytes: Buffer.byteLength(text, "utf8"),
+    formatVersion: backup.formatVersion,
     version: backup.database.version,
     dbId: backup.database.dbId,
     records: backup.records.length,
@@ -677,7 +909,7 @@ ${backupRows || "| — | — | — | — |"}
 
 ${screenshotRows || "No screenshots."}
 
-## Upgrade slot
+## Upgrade and migration
 
 ${JSON.stringify(summary.upgrade, null, 2)}
 
@@ -701,17 +933,17 @@ async function main(): Promise<void> {
   let restoreContext: BrowserContext | undefined;
   let upgradeContext: BrowserContext | undefined;
   let ownerProfile: string | undefined;
+  let upgradeProfile: string | undefined;
+  let v1Created: V1Created | undefined;
+  let v2Backup: BackupView | undefined;
   let secondPage: Page | undefined;
   let restoreProfile: string | undefined;
   let restorePage: Page | undefined;
   let packageFacts: PackFacts | undefined;
+  let fixtureProvenance: FixtureProvenance | undefined;
+  let fixtureBackup: BackupView | undefined;
   let lastAcknowledgement: Acknowledgement | null = null;
-  let upgradeFacts: unknown = {
-    status: "pending",
-    issue: "#16",
-    reason:
-      "The old-candidate upgrade fixture is not available yet. Pass --upgrade-profile with --upgrade-db, or --upgrade-backup, plus --upgrade-expect after #16 lands.",
-  };
+  let upgradeFacts: unknown = { status: "not_run" };
   let failure: Error | null = null;
 
   const runStep = async <T>(
@@ -849,6 +1081,14 @@ async function main(): Promise<void> {
         }
         await copyFile(join(consumer, "index.html"), join(serve, "index.html"));
         await copyFile(join(consumer, "styles.css"), join(serve, "styles.css"));
+        await copyFile(
+          join(fixtureDirectory, "v1-client.iife.js"),
+          join(serve, "v1-client.js"),
+        );
+        await writeFile(
+          join(serve, "v1.html"),
+          '<!doctype html><html><body><h1>KoiDB rc.1 frozen client</h1><script src="/v1-client.js"></script></body></html>',
+        );
         return {
           name: manifestJson.name,
           version: manifestJson.version,
@@ -863,6 +1103,36 @@ async function main(): Promise<void> {
     server = await startStaticServer(join(workspace, "serve"));
     const appUrl = server.url;
     const origin = new URL(appUrl).origin;
+
+    await runStep(
+      "fixture-provenance",
+      "Verify the frozen rc.1 client and database/backup fixture hashes",
+      async () => {
+        fixtureProvenance = await readFixtureProvenance();
+        fixtureBackup = expectBackup(
+          JSON.parse(
+            await readFile(join(fixtureDirectory, "rc1-backup.json"), "utf8"),
+          ) as unknown,
+        );
+        assert.equal(fixtureBackup.formatVersion, 1, "fixture backup format");
+        assert.equal(fixtureBackup.database.version, 2, "fixture backup version");
+        assert.deepEqual(
+          fixtureBackup.database.collections,
+          ["orders", "stock"],
+          "fixture backup collections",
+        );
+        assert.deepEqual(
+          fixtureBackup.database.sequences,
+          { orders: 3, stock: 1 },
+          "fixture backup sequences",
+        );
+        return {
+          candidate: fixtureProvenance.candidate,
+          fixtures: fixtureProvenance.fixtures,
+          database: fixtureProvenance.database,
+        };
+      },
+    );
 
     await runStep("owner-profile", "Launch a seeded persistent owner profile", async () => {
       ownerProfile = join(workspace, "profiles", "owner");
@@ -885,6 +1155,7 @@ async function main(): Promise<void> {
         assert.equal(snap.support.locks, true);
         assert.equal(snap.support.persistApi, true);
         assert.equal(snap.support.strictDurability, true);
+        assert.equal(snap.support.checksum, true);
         const product = await browserProduct(ownerContext!, page);
         return { support: snap.support, product };
       },
@@ -897,7 +1168,7 @@ async function main(): Promise<void> {
       const snap = await snapshot(page);
       assert.ok(snap.db !== null, "create did not attach a database");
       assert.equal(snap.db.name, "rehearsal-orders");
-      assert.equal(snap.db.formatVersion, 1);
+      assert.equal(snap.db.formatVersion, 2);
       assert.equal(snap.db.version, 0);
       assert.deepEqual(snap.db.collections, ["orders", "inventory"]);
       assert.equal(snap.persisted, true, "persistent storage was not granted");
@@ -1148,92 +1419,422 @@ async function main(): Promise<void> {
       return { version: snap.db?.version, dbId: snap.db?.dbId };
     });
 
-    if (options.upgradeProfile !== undefined || options.upgradeBackup !== undefined) {
-      const expectPath = options.upgradeExpect!;
-      const expectations = JSON.parse(await readFile(expectPath, "utf8")) as unknown;
-      upgradeFacts = await runStep(
-        "upgrade",
-        "Open or restore a candidate old-version database and verify its records (#16)",
-        async () => {
-          let upgradePage: Page;
-          if (options.upgradeProfile !== undefined) {
-            const profile = join(workspace, "profiles", "upgrade");
-            await cp(options.upgradeProfile!, profile, { recursive: true });
-            await seedProfile(profile, options.channel, origin, { width: 1200, height: 900 });
-            upgradeContext = await launchWithRetry(profile, options.channel, {
-              width: 1200,
-              height: 900,
-            });
-            upgradePage = await openApp(upgradeContext, appUrl);
-            await fill(upgradePage, "#db-name", options.upgradeDb!);
-            await click(upgradePage, "#open");
-          } else {
-            const seeded = await launchSeededProfile(options.channel, origin, {
-              width: 1200,
-              height: 900,
-            });
-            upgradeContext = seeded.context;
-            upgradePage = await openApp(upgradeContext, appUrl);
-            await upgradePage.setInputFiles("#restore-file", resolve(options.upgradeBackup!));
-            await fill(upgradePage, "#restore-name", "rehearsal-upgrade");
-            await click(upgradePage, "#restore-button");
-          }
-          await waitForState(
-            upgradePage,
-            "#connection-status",
-            options.upgradeProfile !== undefined ? "open" : "restored",
+    const upgradeName = "rehearsal-upgrade";
+    const interruptedName = "rehearsal-interrupt";
+    const upgradeSeed: V1Seed = {
+      firstOrders: [
+        { id: "u-1", status: "open", amount: 420, note: "Legacy packaging" },
+        { id: "u-2", status: "paid", amount: 180, note: "Legacy labels" },
+      ],
+      firstInventory: [
+        { id: "tape", quantity: 24 },
+        { id: "labels", quantity: 50 },
+      ],
+      secondOrder: { id: "u-3", status: "open", amount: 310, note: "Legacy film" },
+      firstOrderUpdate: { id: "u-1", patch: { amount: 430 } },
+      inventoryUpdate: { id: "tape", patch: { quantity: 20 } },
+    };
+    const expectedUpgradeOrders: Row[] = [
+      { id: "u-1", status: "open", amount: 430, note: "Legacy packaging" },
+      { id: "u-3", status: "open", amount: 310, note: "Legacy film" },
+      { id: "u-2", status: "paid", amount: 180, note: "Legacy labels" },
+    ];
+    const expectedUpgradeInventory: Row[] = [
+      { id: "labels", quantity: 50 },
+      { id: "tape", quantity: 20 },
+    ];
+    const expectedUpgradeSequences = { orders: 3, inventory: 2 };
+    const upgradeEvidence: Record<string, unknown> = {};
+
+    await runStep(
+      "upgrade-profile",
+      "Launch a seeded profile for the rc.1 upgrade phase",
+      async () => {
+        upgradeProfile = join(workspace, "profiles", "upgrade");
+        await mkdir(upgradeProfile, { recursive: true });
+        await seedProfile(upgradeProfile, options.channel, origin, {
+          width: 1200,
+          height: 900,
+        });
+        upgradeContext = await launchContext(upgradeProfile, options.channel, {
+          width: 1200,
+          height: 900,
+        });
+        return { profile: relative(workspace, upgradeProfile) };
+      },
+    );
+
+    await runStep(
+      "upgrade-create-v1",
+      "Create a real rc.1 v1 database with the frozen old client",
+      async () => {
+        assert.ok(upgradeContext !== undefined);
+        const old = await openV1Page(upgradeContext, appUrl);
+        try {
+          const created = await v1Create(old, upgradeName, upgradeSeed);
+          v1Created = created;
+          assert.equal(created.formatVersion, 1);
+          assert.equal(created.version, 2);
+          assert.equal(created.backup.formatVersion, 1);
+          assert.equal(created.backup.database.version, 2);
+          assert.deepEqual(created.backup.database.sequences, expectedUpgradeSequences);
+          assert.deepEqual(backupRows(created.backup).orders, expectedUpgradeOrders);
+          assert.deepEqual(backupRows(created.backup).inventory, expectedUpgradeInventory);
+          const path = join(out, "backups", "v1-source-backup.json");
+          await writeFile(path, `${JSON.stringify(created.backup, null, 2)}\n`);
+          backups.push(await backupFactsFrom(path, created.backup));
+          upgradeEvidence.v1 = {
+            dbId: created.dbId,
+            version: created.version,
+            formatVersion: created.formatVersion,
+            sequences: created.backup.database.sequences,
+            records: created.backup.records.length,
+            backup: relative(out, path),
+          };
+          return upgradeEvidence.v1;
+        } finally {
+          await old.close().catch(() => {});
+        }
+      },
+    );
+
+    await runStep(
+      "upgrade-migrate",
+      "Open the rc.1 database with the candidate package and verify migration",
+      async () => {
+        assert.ok(upgradeContext !== undefined);
+        assert.ok(v1Created !== undefined);
+        const created = v1Created;
+        const page = await openApp(upgradeContext, appUrl);
+        page.on("pageerror", (error) => pageErrors.push(String(error)));
+        try {
+          const snap = await openCandidateDatabase(page, upgradeName);
+          assert.ok(snap.db !== null, "migration did not open a database");
+          assert.equal(snap.db.formatVersion, 2);
+          assert.equal(snap.db.version, 2);
+          assert.equal(snap.db.dbId, created.dbId);
+          assert.deepEqual(snap.db.collections, ["orders", "inventory"]);
+          assert.equal(snap.secondaryCollection, "inventory");
+          assert.deepEqual(normalizeOrders(snap.subscription.orders.rows), expectedUpgradeOrders);
+          assert.deepEqual(
+            normalizeInventory(snap.subscription.inventory.rows),
+            expectedUpgradeInventory,
           );
-          const snap = await snapshot(upgradePage);
-          assert.ok(snap.db !== null, "upgrade did not open a database");
-          if (isRecord(expectations)) {
-            if (typeof expectations.dbId === "string") assert.equal(snap.db.dbId, expectations.dbId);
-            if (typeof expectations.version === "number") assert.equal(snap.db.version, expectations.version);
-            if (Array.isArray(expectations.collections)) {
-              assert.deepEqual(snap.db.collections, expectations.collections);
-            }
-            if (Array.isArray(expectations.orders)) {
-              assert.deepEqual(normalizeOrders(snap.subscription.orders.rows), normalizeOrders(expectations.orders as Row[]));
-            }
-            if (Array.isArray(expectations.inventory)) {
-              assert.deepEqual(
-                normalizeInventory(snap.subscription.inventory.rows),
-                normalizeInventory(expectations.inventory as Row[]),
-              );
-            }
-          }
-          const path = await download(upgradePage, "#export", "backup-after-upgrade.json");
-          await waitForState(upgradePage, "#export-status", "done");
-          const bytes = await readFile(path);
-          const after = expectBackup(JSON.parse(bytes.toString("utf8")) as unknown);
-          backups.push({
-            file: path,
-            sha256: sha256(bytes),
-            bytes: bytes.byteLength,
-            version: after.database.version,
-            dbId: after.database.dbId,
-            records: after.records.length,
-            exportedAt: after.exportedAt,
-          });
-          await screenshot(upgradePage, "10-upgrade.png");
-          return {
-            mode: options.upgradeProfile !== undefined ? "profile" : "backup",
+          await verifyRenderedState(page, snap);
+          assert.equal(await appRecovery(page, upgradeName), null);
+          const path = await download(page, "#export", "v2-after-upgrade.json");
+          await waitForState(page, "#export-status", "done");
+          const migrated = expectBackup(
+            JSON.parse(await readFile(path, "utf8")) as unknown,
+          );
+          assert.equal(migrated.formatVersion, 2);
+          assert.equal(migrated.database.formatVersion, 2);
+          assert.equal(migrated.database.version, 2);
+          assert.equal(migrated.database.dbId, created.dbId);
+          assert.equal(
+            migrated.database.createdAt,
+            created.backup.database.createdAt,
+          );
+          assert.deepEqual(migrated.database.sequences, expectedUpgradeSequences);
+          assert.deepEqual(backupRows(migrated).orders, expectedUpgradeOrders);
+          assert.deepEqual(backupRows(migrated).inventory, expectedUpgradeInventory);
+          v2Backup = migrated;
+          backups.push(await backupFactsFrom(path, migrated));
+          await screenshot(page, "10-upgrade-migrated.png");
+          upgradeEvidence.migrated = {
+            dbId: snap.db.dbId,
+            formatVersion: snap.db.formatVersion,
+            version: snap.db.version,
+            sequences: migrated.database.sequences,
+            records: migrated.records.length,
+            backup: relative(out, path),
+            recoveryCleared: true,
+          };
+          return upgradeEvidence.migrated;
+        } finally {
+          await page.close().catch(() => {});
+        }
+      },
+    );
+
+    await runStep(
+      "upgrade-v1-refuse",
+      "The frozen v1 client refuses the v2 database and backup",
+      async () => {
+        assert.ok(upgradeContext !== undefined);
+        assert.ok(v1Created !== undefined);
+        assert.ok(v2Backup !== undefined);
+        const backup = v2Backup;
+        const old = await openV1Page(upgradeContext, appUrl);
+        try {
+          const databaseResult = await v1Open(old, upgradeName);
+          assert.equal(databaseResult.opened, false);
+          assert.equal(databaseResult.code, "format_too_new");
+          assert.equal(databaseResult.name, "OfflineFormatTooNewError");
+          const backupResult = await v1Restore(old, backup, "v1-refused");
+          assert.equal(backupResult.restored, false);
+          assert.equal(backupResult.code, "format_too_new");
+          assert.equal(backupResult.name, "OfflineFormatTooNewError");
+          upgradeEvidence.downgrade = {
+            database: databaseResult.code,
+            databaseError: databaseResult.name,
+            backup: backupResult.code,
+            backupError: backupResult.name,
+          };
+        } finally {
+          await old.close().catch(() => {});
+        }
+
+        const page = await openApp(upgradeContext, appUrl);
+        page.on("pageerror", (error) => pageErrors.push(String(error)));
+        try {
+          const snap = await openCandidateDatabase(page, upgradeName);
+          assert.equal(snap.db?.formatVersion, 2);
+          assert.equal(snap.db?.version, 2);
+          assert.deepEqual(
+            normalizeOrders(snap.subscription.orders.rows),
+            expectedUpgradeOrders,
+          );
+          await screenshot(page, "11-v1-refuses-v2.png");
+        } finally {
+          await page.close().catch(() => {});
+        }
+        return upgradeEvidence.downgrade;
+      },
+    );
+
+    await runStep(
+      "upgrade-fixture-restore",
+      "Restore the checked-in rc.1 v1 backup as v2 and verify the fixture",
+      async () => {
+        assert.ok(upgradeContext !== undefined);
+        assert.ok(fixtureBackup !== undefined);
+        const fixture = fixtureBackup;
+        const page = await openApp(upgradeContext, appUrl);
+        page.on("pageerror", (error) => pageErrors.push(String(error)));
+        try {
+          await page.setInputFiles(
+            "#restore-file",
+            join(fixtureDirectory, "rc1-backup.json"),
+          );
+          await fill(page, "#restore-name", "rehearsal-fixture-restored");
+          await click(page, "#restore-button");
+          await waitForState(page, "#restore-status", "done");
+          await waitForState(page, "#connection-status", "restored");
+          const snap = await snapshot(page);
+          assert.ok(snap.db !== null, "fixture restore did not open a database");
+          assert.equal(snap.db.formatVersion, 2);
+          assert.equal(snap.db.version, 2);
+          assert.equal(snap.db.dbId, fixture.database.dbId);
+          assert.deepEqual(snap.db.collections, ["orders", "stock"]);
+          assert.equal(snap.secondaryCollection, "stock");
+          assert.deepEqual(
+            normalizeOrders(snap.subscription.orders.rows),
+            normalizeOrders(backupCollectionRows(fixture, "orders")),
+          );
+          assert.deepEqual(
+            normalizeInventory(snap.subscription.inventory.rows),
+            normalizeInventory(backupCollectionRows(fixture, "stock")),
+          );
+          await verifyRenderedState(page, snap);
+          const path = await download(page, "#export", "fixture-restored-export.json");
+          await waitForState(page, "#export-status", "done");
+          const after = expectBackup(
+            JSON.parse(await readFile(path, "utf8")) as unknown,
+          );
+          assert.equal(after.formatVersion, 2);
+          assert.equal(after.database.formatVersion, 2);
+          assert.equal(after.database.dbId, fixture.database.dbId);
+          assert.equal(after.database.createdAt, fixture.database.createdAt);
+          assert.equal(after.database.version, fixture.database.version);
+          assert.deepEqual(after.database.sequences, fixture.database.sequences);
+          assert.deepEqual(
+            backupCollectionRows(after, "orders"),
+            backupCollectionRows(fixture, "orders"),
+          );
+          assert.deepEqual(
+            backupCollectionRows(after, "stock"),
+            backupCollectionRows(fixture, "stock"),
+          );
+          backups.push(await backupFactsFrom(path, after));
+          await screenshot(page, "12-fixture-restored.png");
+          upgradeEvidence.fixture = {
             dbId: snap.db.dbId,
             version: snap.db.version,
+            sequences: after.database.sequences,
             records: after.records.length,
+            backup: relative(out, path),
           };
-        },
-      );
-    } else {
-      steps.push({
-        id: "upgrade",
-        title: "Open or restore a candidate old-version database and verify its records (#16)",
-        status: "pending",
-        startedAt: nowIso(),
-        durationMs: 0,
-        pendingReason:
-          "Waiting for #16: pass --upgrade-profile with --upgrade-db, or --upgrade-backup, plus --upgrade-expect.",
-      });
-    }
+          return upgradeEvidence.fixture;
+        } finally {
+          await page.close().catch(() => {});
+        }
+      },
+    );
+
+    await runStep(
+      "upgrade-interrupted",
+      "Interrupt migration at the meta boundary, recover the retained v1 copy, and retry",
+      async () => {
+        assert.ok(upgradeContext !== undefined);
+        assert.ok(upgradeProfile !== undefined);
+        const old = await openV1Page(upgradeContext, appUrl);
+        let interrupted: V1Created;
+        try {
+          interrupted = await v1Create(old, interruptedName, upgradeSeed);
+        } finally {
+          await old.close().catch(() => {});
+        }
+        assert.equal(interrupted.formatVersion, 1);
+        assert.equal(interrupted.version, 2);
+
+        const blocked = await upgradeContext.newPage();
+        blocked.on("pageerror", (error) => pageErrors.push(String(error)));
+        await blocked.addInitScript(() => {
+          const original = IDBObjectStore.prototype.put;
+          let armed = true;
+          Object.defineProperty(IDBObjectStore.prototype, "put", {
+            configurable: true,
+            writable: true,
+            value: function (
+              this: IDBObjectStore,
+              ...args: unknown[]
+            ): IDBRequest<IDBValidKey> {
+              if (armed && this.name === "meta") {
+                armed = false;
+                console.log("__koidb_rehearsal_migration_block__:before-meta");
+                const until = performance.now() + 15_000;
+                while (performance.now() < until) {
+                  // Hold the migration transaction so the test can terminate the page.
+                }
+              }
+              return Reflect.apply(original, this, args) as IDBRequest<IDBValidKey>;
+            },
+          });
+        });
+        const signal = new Promise<void>((resolve) => {
+          blocked.on("console", (message) => {
+            if (message.text().startsWith("__koidb_rehearsal_migration_block__")) {
+              resolve();
+            }
+          });
+        });
+        await blocked.goto(appUrl, { waitUntil: "load" });
+        await blocked.waitForFunction(
+          () => {
+            const api = Reflect.get(window, "__rehearsal") as
+              | { ready?: boolean }
+              | undefined;
+            return api !== undefined && api.ready === true;
+          },
+          undefined,
+          { timeout: 20_000 },
+        );
+        await fill(blocked, "#db-name", interruptedName);
+        await click(blocked, "#open");
+        let timedOut = false;
+        await Promise.race([
+          signal,
+          delay(10_000).then(() => {
+            timedOut = true;
+          }),
+        ]);
+        if (timedOut) {
+          throw new Error("interrupted migration did not reach the meta boundary");
+        }
+        await Promise.race([blocked.close().catch(() => {}), delay(5_000)]);
+        if (!blocked.isClosed()) {
+          await upgradeContext.close().catch(() => {});
+          upgradeContext = await launchWithRetry(upgradeProfile, options.channel, {
+            width: 1200,
+            height: 900,
+          });
+        }
+        await delay(500);
+
+        const recoveryPage = await openApp(upgradeContext, appUrl);
+        recoveryPage.on("pageerror", (error) => pageErrors.push(String(error)));
+        const recoveryPath = join(out, "backups", "recovery-interrupted.json");
+        try {
+          const recovery = await appRecovery(recoveryPage, interruptedName);
+          assert.ok(recovery !== null, "the retained v1 recovery copy is missing");
+          assert.equal(recovery.formatVersion, 1);
+          assert.equal(recovery.database.version, 2);
+          assert.deepEqual(recovery.database.sequences, expectedUpgradeSequences);
+          assert.deepEqual(backupRows(recovery).orders, expectedUpgradeOrders);
+          assert.deepEqual(backupRows(recovery).inventory, expectedUpgradeInventory);
+          await writeFile(recoveryPath, `${JSON.stringify(recovery, null, 2)}\n`);
+          backups.push(await backupFactsFrom(recoveryPath, recovery));
+
+          await recoveryPage.setInputFiles("#restore-file", recoveryPath);
+          await fill(
+            recoveryPage,
+            "#restore-name",
+            `${interruptedName}-recovered`,
+          );
+          await click(recoveryPage, "#restore-button");
+          await waitForState(recoveryPage, "#restore-status", "done");
+          await waitForState(recoveryPage, "#connection-status", "restored");
+          const recovered = await snapshot(recoveryPage);
+          assert.equal(recovered.db?.formatVersion, 2);
+          assert.equal(recovered.db?.version, 2);
+          assert.equal(recovered.db?.dbId, interrupted.dbId);
+          assert.deepEqual(
+            normalizeOrders(recovered.subscription.orders.rows),
+            expectedUpgradeOrders,
+          );
+          assert.deepEqual(
+            normalizeInventory(recovered.subscription.inventory.rows),
+            expectedUpgradeInventory,
+          );
+          await screenshot(recoveryPage, "13-interrupted-recovery.png");
+        } finally {
+          await recoveryPage.close().catch(() => {});
+        }
+
+        const oldCheck = await openV1Page(upgradeContext, appUrl);
+        try {
+          const intact = await v1Open(oldCheck, interruptedName);
+          assert.equal(intact.opened, true, "interrupted migration changed the v1 database");
+          assert.equal(intact.formatVersion, 1);
+          assert.equal(intact.version, 2);
+          assert.ok(intact.backup !== null);
+          const intactBackup = expectBackup(intact.backup);
+          assert.deepEqual(backupRows(intactBackup).orders, expectedUpgradeOrders);
+        } finally {
+          await oldCheck.close().catch(() => {});
+        }
+
+        const retryPage = await openApp(upgradeContext, appUrl);
+        retryPage.on("pageerror", (error) => pageErrors.push(String(error)));
+        try {
+          const retried = await openCandidateDatabase(retryPage, interruptedName);
+          assert.equal(retried.db?.formatVersion, 2);
+          assert.equal(retried.db?.version, 2);
+          assert.equal(retried.db?.dbId, interrupted.dbId);
+          assert.deepEqual(
+            normalizeOrders(retried.subscription.orders.rows),
+            expectedUpgradeOrders,
+          );
+          assert.equal(await appRecovery(retryPage, interruptedName), null);
+          await screenshot(retryPage, "14-interrupted-retry.png");
+        } finally {
+          await retryPage.close().catch(() => {});
+        }
+
+        upgradeEvidence.interrupted = {
+          boundary: "before-meta-put",
+          recoveryFormatVersion: 1,
+          recoveryBackup: relative(out, recoveryPath),
+          recoveredVersion: 2,
+          retryVersion: 2,
+          recoveryCleared: true,
+        };
+        return upgradeEvidence.interrupted;
+      },
+    );
+
+    upgradeFacts = { status: "passed", ...upgradeEvidence };
 
     if (pageErrors.length > 0) {
       throw new Error(`Page errors:\n${pageErrors.join("\n")}`);

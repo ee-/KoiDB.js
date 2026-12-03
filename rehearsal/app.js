@@ -1,7 +1,9 @@
 import {
+  clearMigrationRecovery,
   createOfflineDb,
   openOfflineDb,
   probeOfflineSupport,
+  readMigrationRecovery,
   restoreBackup,
 } from "koidb/offline";
 
@@ -11,6 +13,7 @@ const state = {
   support: null,
   db: null,
   dbName: "",
+  secondaryCollection: "inventory",
   connectionState: "idle",
   lastError: null,
   lastAttempt: null,
@@ -105,6 +108,7 @@ function renderSupport() {
     "support-locks": support.locks,
     "support-persist": support.persistApi,
     "support-strict": support.strictDurability,
+    "support-checksum": support.checksum,
     "support-persisted": support.persisted,
   };
   for (const [id, value] of Object.entries(values)) {
@@ -130,6 +134,7 @@ function renderMeta() {
   $("inventory-delivery").textContent = String(
     state.subscription.inventory.deliveries,
   );
+  $("inventory-label").textContent = state.secondaryCollection ?? "inventory";
 }
 
 function orderRow(record) {
@@ -263,6 +268,11 @@ function stageOrder() {
 
 function stageInventory() {
   if (state.db === null || state.saving) return;
+  const collection = state.secondaryCollection;
+  if (collection === null) {
+    setSave("error", "This database has no inventory collection.", "validation");
+    return;
+  }
   const id = $("inventory-id").value.trim();
   const quantity = Number($("inventory-quantity").value);
   if (id.length === 0) {
@@ -275,15 +285,15 @@ function stageInventory() {
   }
   let existing;
   try {
-    existing = state.db.collection("inventory").get(id);
+    existing = state.db.collection(collection).get(id);
   } catch (error) {
     setSave("error", `Could not read inventory: ${formatError(error).message}`, "read");
     return;
   }
   stagePending(
     existing === undefined
-      ? { collection: "inventory", id, kind: "insert", record: { id, quantity } }
-      : { collection: "inventory", id, kind: "update", patch: { quantity } },
+      ? { collection, id, kind: "insert", record: { id, quantity } }
+      : { collection, id, kind: "update", patch: { quantity } },
   );
   setSave("idle", `Staged ${existing === undefined ? "insert" : "update"} for inventory ${id}.`);
 }
@@ -404,6 +414,7 @@ function detachSubscriptions() {
   }
   state.unsubs = [];
   state.db = null;
+  state.secondaryCollection = "inventory";
   $("export").disabled = true;
   state.subscription = {
     orders: { deliveries: 0, lastVersion: null, rows: [], error: null },
@@ -445,23 +456,30 @@ function attach(db) {
       ),
   );
 
-  const inventory = db.collection("inventory");
-  state.unsubs.push(
-    inventory
-      .where({})
-      .orderBy("id", "asc")
-      .subscribe(
-        (rows) => {
-          state.subscription.inventory.deliveries += 1;
-          state.subscription.inventory.lastVersion = safeVersion();
-          state.subscription.inventory.rows = rows.map((row) => ({ ...row }));
-          state.subscription.inventory.error = null;
-          renderInventory();
-          renderMeta();
-        },
-        (error) => reportSubscriptionError("inventory", error),
-      ),
-  );
+  const secondary = db.collections.find((name) => name !== "orders") ?? null;
+  state.secondaryCollection = secondary;
+  $("inventory-label").textContent = secondary ?? "inventory";
+  if (secondary !== null) {
+    const inventory = db.collection(secondary);
+    state.unsubs.push(
+      inventory
+        .where({})
+        .orderBy("id", "asc")
+        .subscribe(
+          (rows) => {
+            state.subscription.inventory.deliveries += 1;
+            state.subscription.inventory.lastVersion = safeVersion();
+            state.subscription.inventory.rows = rows.map((row) => ({ ...row }));
+            state.subscription.inventory.error = null;
+            renderInventory();
+            renderMeta();
+          },
+          (error) => reportSubscriptionError("inventory", error),
+        ),
+    );
+  } else {
+    renderInventory();
+  }
 
   $("workspace").hidden = false;
   $("export").disabled = false;
@@ -621,8 +639,8 @@ function editOrder(id) {
 }
 
 function editInventory(id) {
-  if (state.db === null) return;
-  const record = state.db.collection("inventory").get(id);
+  if (state.db === null || state.secondaryCollection === null) return;
+  const record = state.db.collection(state.secondaryCollection).get(id);
   if (record === undefined) return;
   $("inventory-id").value = String(record.id);
   $("inventory-quantity").value = String(record.quantity);
@@ -693,6 +711,7 @@ async function snapshot() {
       error: clone(state.lastError),
     },
     db: clone(db),
+    secondaryCollection: state.secondaryCollection,
     pending: clone(state.pending),
     saving: state.saving,
     lastSave: clone(state.lastSave),
@@ -710,10 +729,15 @@ async function start() {
   try {
     state.support = await probeOfflineSupport();
     renderSupport();
-    if (!state.support.indexedDB || !state.support.locks || !state.support.persistApi) {
+    if (
+      !state.support.indexedDB ||
+      !state.support.locks ||
+      !state.support.persistApi ||
+      !state.support.checksum
+    ) {
       setConnection(
         "error",
-        "This context lacks IndexedDB, Web Locks, or the Persistent Storage API. Offline single-copy mode is unavailable.",
+        "This context lacks IndexedDB, Web Locks, persistent storage, or Web Crypto checksums. Offline single-copy mode is unavailable.",
       );
     } else {
       setConnection(
@@ -725,7 +749,12 @@ async function start() {
     const failure = formatError(error);
     setConnection("error", `Support probe failed (${failure.code}): ${failure.message}`, failure);
   }
-  window.__rehearsal = { ready: true, snapshot };
+  window.__rehearsal = {
+    ready: true,
+    snapshot,
+    recovery: (name) => readMigrationRecovery(name),
+    clearRecovery: (name) => clearMigrationRecovery(name),
+  };
 }
 
 void start();
