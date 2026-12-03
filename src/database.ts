@@ -35,6 +35,9 @@ export class DatabaseImpl implements Database, QuerySubscriptionHost {
   #version = 0;
   #batchActive = false;
   #activeTransaction: TransactionImpl | undefined;
+  #notifying = false;
+  readonly #pendingCommits: Array<() => void> = [];
+  readonly #pendingRows = new Map<string, RowMap>();
   readonly #subscriptions = new SubscriptionStore();
   readonly supportsIncrementalTopK = true;
 
@@ -53,7 +56,9 @@ export class DatabaseImpl implements Database, QuerySubscriptionHost {
       this.#activeTransaction?.recordFailure(error);
       throw error;
     }
-    return this.#subscriptions.subscribe(evaluate, listener, onError, incremental);
+    return this.#notify(() =>
+      this.#subscriptions.subscribe(evaluate, listener, onError, incremental),
+    );
   }
 
   createCollection<T extends CollectionRecord<T>>(name: string): Collection<T> {
@@ -139,6 +144,10 @@ export class DatabaseImpl implements Database, QuerySubscriptionHost {
     return rows;
   }
 
+  rowsForWrite(name: string): RowMap {
+    return this.#pendingRows.get(name) ?? this.rowsOf(name);
+  }
+
   rangeAccess(name: string): RangeIndexAccess {
     return {
       name,
@@ -165,7 +174,7 @@ export class DatabaseImpl implements Database, QuerySubscriptionHost {
     this.#assertDirectWrite();
     const snapshot = snapshotRecord(record);
     const id = snapshot.id;
-    const rows = this.rowsOf(name);
+    const rows = this.rowsForWrite(name);
     if (rows.has(id)) {
       throw duplicateKeyError(name, id);
     }
@@ -178,7 +187,7 @@ export class DatabaseImpl implements Database, QuerySubscriptionHost {
     this.#assertDirectWrite();
     validateKey(id);
     const snapshot = snapshotPatch(patch);
-    const rows = this.rowsOf(name);
+    const rows = this.rowsForWrite(name);
     const stored = rows.get(id);
     if (stored === undefined) return false;
     const updated = applyPatch(stored, snapshot);
@@ -192,7 +201,7 @@ export class DatabaseImpl implements Database, QuerySubscriptionHost {
   deleteRecord(name: string, id: unknown): boolean {
     this.#assertDirectWrite();
     validateKey(id);
-    const rows = this.rowsOf(name);
+    const rows = this.rowsForWrite(name);
     const stored = rows.get(id);
     if (stored === undefined) return false;
     this.commitChanges(
@@ -202,30 +211,43 @@ export class DatabaseImpl implements Database, QuerySubscriptionHost {
   }
 
   /** Internal publish path shared by direct writes and batches. */
-  commitChanges(
-    changes: CommitChanges,
-    staged?: ReadonlyMap<string, RowMap>,
-  ): CommitDelta {
-    if (staged !== undefined) {
-      const next = new Map(this.#collections);
-      for (const name of changes.keys()) {
-        const rows = staged.get(name);
-        if (rows === undefined) {
-          throw new Error(`Collection "${name}" has no staged rows`);
+  commitChanges(changes: CommitChanges, staged?: ReadonlyMap<string, RowMap>): CommitDelta {
+    if (!this.#notifying) {
+      const version = this.#version + 1;
+      this.#applyCommit(changes, staged);
+      return { version, changes };
+    }
+
+    // Keep synchronous write validation and batch reads in request order while
+    // public reads continue to see the commit being delivered.
+    const pending = new Map<string, RowMap>();
+    for (const [name, deltas] of changes) {
+      const rows = staged?.get(name) ?? new Map(this.rowsForWrite(name));
+      if (staged === undefined) {
+        for (const [id, delta] of deltas) {
+          if (delta.after === undefined) rows.delete(id);
+          else rows.set(id, delta.after);
         }
-        next.set(name, rows);
       }
-      this.#collections = next;
-    } else {
-      for (const [name, deltas] of changes) {
+      pending.set(name, rows);
+      this.#pendingRows.set(name, rows);
+    }
+    this.#pendingCommits.push(() => this.#applyCommit(changes, pending));
+    return { version: this.#version + this.#pendingCommits.length, changes };
+  }
+
+  #applyCommit(changes: CommitChanges, staged?: ReadonlyMap<string, RowMap>): void {
+    for (const [name, deltas] of changes) {
+      const stagedRows = staged?.get(name);
+      if (stagedRows !== undefined) {
+        this.#collections.set(name, stagedRows);
+      } else {
         const rows = this.rowsOf(name);
         for (const [id, delta] of deltas) {
           if (delta.after === undefined) rows.delete(id);
           else rows.set(id, delta.after);
         }
       }
-    }
-    for (const [name, deltas] of changes) {
       const indexes = this.#rangeIndexes.get(name);
       if (indexes === undefined) continue;
       for (const index of indexes.values()) {
@@ -235,9 +257,26 @@ export class DatabaseImpl implements Database, QuerySubscriptionHost {
       }
     }
     this.#version += 1;
-    const version = this.#version;
-    this.#subscriptions.publish(changes);
-    return { version, changes };
+    this.#notify(() => this.#subscriptions.publish(changes));
+  }
+
+  #notify<R>(deliver: () => R): R {
+    if (this.#notifying) return deliver();
+    this.#notifying = true;
+    try {
+      return deliver();
+    } finally {
+      try {
+        // Remain in notification mode while draining. Each commit may add more work.
+        while (this.#pendingCommits.length > 0) {
+          const commit = this.#pendingCommits.shift()!;
+          if (this.#pendingCommits.length === 0) this.#pendingRows.clear();
+          commit();
+        }
+      } finally {
+        this.#notifying = false;
+      }
+    }
   }
 
   #assertDirectWrite(): void {

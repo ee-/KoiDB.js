@@ -419,7 +419,7 @@ evidence must fail instead of skipping.
 
 ## Fault injection replay
 
-The offline suite runs sixteen seeded interruption and quota scenarios before it
+The offline suite runs seventeen seeded interruption, quota, and corruption scenarios before it
 finishes. Each seed starts from the same acknowledged base commit, then either
 SIGKILLs the real browser at one save boundary, injects a quota/abort failure, or
 plants corrupt, unknown-newer, permission-denied, or capability-missing state.

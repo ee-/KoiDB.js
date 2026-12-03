@@ -1,3 +1,4 @@
+import { consumeThenable, isThenable } from "../thenable.js";
 import {
   SubscriptionStore,
   type QuerySubscriptionHost,
@@ -14,7 +15,6 @@ import {
   type RestoreBackupOptions,
 } from "./backup.js";
 import { OfflineCollectionImpl } from "./collection.js";
-import { OfflineCommitBus, type OfflineCommitListener } from "./commit-bus.js";
 import {
   OfflineAlreadyExistsError,
   OfflineCapabilityError,
@@ -47,6 +47,7 @@ import {
   requireLockSupport,
   requirePersistenceApi,
   writeMeta,
+  verifyRecordCount,
   type CommittedRecord,
   type HeldLock,
   type StoredMeta,
@@ -217,28 +218,6 @@ function buildState(
   return state;
 }
 
-function isThenable(value: unknown): boolean {
-  if (
-    (typeof value !== "object" || value === null) &&
-    typeof value !== "function"
-  ) {
-    return false;
-  }
-  try {
-    return typeof Reflect.get(value, "then") === "function";
-  } catch {
-    return true;
-  }
-}
-
-function neutraliseThenable(value: unknown): void {
-  try {
-    Promise.resolve(value).catch(() => {});
-  } catch {
-    // A hostile thenable cannot be observed further.
-  }
-}
-
 class OfflineDatabaseImpl implements OfflineDatabase, QuerySubscriptionHost {
   readonly name: string;
   readonly dbId: string;
@@ -249,7 +228,6 @@ class OfflineDatabaseImpl implements OfflineDatabase, QuerySubscriptionHost {
   #version: number;
   readonly #db: IDBDatabase;
   readonly #lock: HeldLock;
-  readonly #commitBus = new OfflineCommitBus();
   readonly #subscriptions = new SubscriptionStore();
   #queue: Promise<void> = Promise.resolve();
   #batchActive = false;
@@ -271,9 +249,6 @@ class OfflineDatabaseImpl implements OfflineDatabase, QuerySubscriptionHost {
     this.#version = meta.version;
     this.#db = db;
     this.#lock = lock;
-    this.#commitBus.add(() => {
-      this.#subscriptions.publish();
-    });
   }
 
   subscribe(
@@ -316,11 +291,6 @@ class OfflineDatabaseImpl implements OfflineDatabase, QuerySubscriptionHost {
     }, this);
   }
 
-  // Internal seam for #11; not part of the public OfflineDatabase interface yet.
-  onCommit(listener: OfflineCommitListener): () => void {
-    return this.#commitBus.add(listener);
-  }
-
   batch<R>(fn: (tx: OfflineTransaction) => R): Promise<CommitResult> {
     if (this.#closing !== undefined) {
       return Promise.reject(new Error("Database is closed"));
@@ -361,7 +331,6 @@ class OfflineDatabaseImpl implements OfflineDatabase, QuerySubscriptionHost {
   close(): Promise<void> {
     this.#closing ??= (async () => {
       this.#subscriptions.close();
-      this.#commitBus.clear();
       await this.#queue.catch(() => {});
       try {
         this.#db.close();
@@ -387,23 +356,14 @@ class OfflineDatabaseImpl implements OfflineDatabase, QuerySubscriptionHost {
     try {
       const result = fn(facade);
       if (isThenable(result)) {
-        neutraliseThenable(result);
-        transaction.abort();
+        consumeThenable(result, () => {});
         throw new Error("db.batch callback must not return a thenable");
       }
       if (transaction.hasFailed) {
-        const failure = transaction.failure;
-        transaction.abort();
-        throw failure;
+        throw transaction.failure;
       }
 
-      let plan: OfflineCommitPlan;
-      try {
-        plan = transaction.plan(this.#version);
-      } catch (error) {
-        transaction.abort();
-        throw error;
-      }
+      const plan = transaction.plan(this.#version);
       transaction.finish();
 
       if (!plan.changed) {
@@ -413,6 +373,9 @@ class OfflineDatabaseImpl implements OfflineDatabase, QuerySubscriptionHost {
       this.#batchActive = false;
       this.#activeTransaction = undefined;
       return await this.#commitPlan(plan);
+    } catch (error) {
+      transaction.abort();
+      throw error;
     } finally {
       this.#batchActive = false;
       this.#activeTransaction = undefined;
@@ -420,6 +383,16 @@ class OfflineDatabaseImpl implements OfflineDatabase, QuerySubscriptionHost {
   }
 
   async #commitPlan(plan: OfflineCommitPlan): Promise<CommitResult> {
+    let recordCount = 0;
+    for (const collection of plan.collections.values()) {
+      recordCount += collection.rows.size;
+    }
+    const nextMeta = {
+      ...this.#meta,
+      sequences: plan.sequences,
+      version: plan.version,
+      recordCount,
+    };
     const values = await Promise.all(
       plan.operations.map((operation) =>
         operation.type === "put"
@@ -455,17 +428,10 @@ class OfflineDatabaseImpl implements OfflineDatabase, QuerySubscriptionHost {
       transaction.oncomplete = () => {
         if (settled) return;
         settled = true;
-        this.#meta = {
-          ...this.#meta,
-          sequences: plan.sequences,
-          version: plan.version,
-        };
+        this.#meta = nextMeta;
         this.#state = plan.collections;
         this.#version = plan.version;
-        this.#commitBus.notify({
-          version: plan.version,
-          changes: plan.changes,
-        });
+        this.#subscriptions.publish();
         resolve({ version: plan.version });
       };
       transaction.onerror = () => {
@@ -517,14 +483,7 @@ class OfflineDatabaseImpl implements OfflineDatabase, QuerySubscriptionHost {
               );
             }
           }
-          metaStore.put(
-            {
-              ...this.#meta,
-              sequences: plan.sequences,
-              version: plan.version,
-            },
-            META_KEY,
-          );
+          metaStore.put(nextMeta, META_KEY);
         } catch (error) {
           try {
             transaction.abort();
@@ -697,9 +656,13 @@ export async function openOfflineDb(options: {
       meta.sequences,
       FORMAT_VERSION,
     );
+    verifyRecordCount(meta, committed.length);
     await requireDurabilityAndPersistence();
+    // Existing v2 databases predate the count. Establish it under the writer lock.
+    const verifiedMeta = { ...meta, recordCount: committed.length };
+    if (meta.recordCount === undefined) await writeMeta(opened, verifiedMeta);
     await clearStaleRecovery(name);
-    return new OfflineDatabaseImpl(meta, opened, lock, committed);
+    return new OfflineDatabaseImpl(verifiedMeta, opened, lock, committed);
   } catch (error) {
     db?.close();
     await lock.release().catch(() => {});

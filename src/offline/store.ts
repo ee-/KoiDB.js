@@ -22,6 +22,7 @@ export interface StoredMeta {
   readonly dbId: string;
   readonly name: string;
   readonly collections: readonly string[];
+  readonly recordCount?: number;
   readonly sequences: Readonly<Record<string, number>>;
   readonly version: number;
   readonly createdAt: string;
@@ -64,6 +65,7 @@ export function createMeta(name: string, collections: readonly string[]): Stored
     name,
     collections: [...collections],
     sequences,
+    recordCount: 0,
     version: 0,
     createdAt: new Date().toISOString(),
   };
@@ -179,12 +181,20 @@ export function parseMeta(
     throw new OfflineCorruptionError("Database creation time is missing");
   }
 
+  const recordCount = meta.get("recordCount");
+  if (recordCount !== undefined &&
+    (typeof recordCount !== "number" || !Number.isSafeInteger(recordCount) || recordCount < 0)
+  ) {
+    throw new OfflineCorruptionError("Database record count is invalid");
+  }
+
   return {
     formatVersion,
     dbId,
     name: expectedName,
     collections: [...collections],
     sequences,
+    ...(recordCount === undefined ? {} : { recordCount }),
     version,
     createdAt,
   };
@@ -532,6 +542,12 @@ export async function parseCommittedRecords(
     return left.sequence - right.sequence;
   });
   return records;
+}
+
+export function verifyRecordCount(meta: StoredMeta, actual: number): void {
+  if (meta.recordCount !== undefined && meta.recordCount !== actual) {
+    throw new OfflineCorruptionError("Database record count does not match the committed snapshot");
+  }
 }
 
 export async function readCommittedRecords(

@@ -1,4 +1,3 @@
-import type { CommitChanges, RowDelta } from "../internal.js";
 import { applyPatch, rowsEqual } from "../internal.js";
 import { QueryImpl } from "../query.js";
 import type { CollectionRecord, Key, Query, Range, Row } from "../types.js";
@@ -44,7 +43,6 @@ export type OfflineRecordOperation = OfflineRecordPut | OfflineRecordDelete;
 export interface OfflineCommitPlan {
   readonly changed: boolean;
   readonly version: number;
-  readonly changes: CommitChanges;
   readonly operations: readonly OfflineRecordOperation[];
   readonly collections: OfflineState;
   readonly sequences: Readonly<Record<string, number>>;
@@ -215,7 +213,6 @@ export class OfflineTransactionImpl implements OfflineTransaction {
   plan(version: number): OfflineCommitPlan {
     this.#assertUsable();
 
-    const changes = new Map<string, Map<Key, RowDelta>>();
     const operations: OfflineRecordOperation[] = [];
     const collections = new Map(this.#state);
     const sequences = new Map<string, number>();
@@ -230,9 +227,9 @@ export class OfflineTransactionImpl implements OfflineTransaction {
       }
       if (stagedMatchesOriginal(staged, original)) continue;
 
+      const operationsBefore = operations.length;
       const nextRows = new Map<Key, Row>();
       const nextSequences = new Map<Key, number>();
-      const changed = new Map<Key, RowDelta>();
       let nextSequence = original.nextSequence;
 
       for (const [id, entry] of staged) {
@@ -257,7 +254,6 @@ export class OfflineTransactionImpl implements OfflineTransaction {
             id,
             value: entry.row,
           });
-          changed.set(id, { before: originalRow, after: entry.row });
           nextRows.set(id, entry.row);
           nextSequences.set(id, sequence);
           continue;
@@ -276,22 +272,19 @@ export class OfflineTransactionImpl implements OfflineTransaction {
             id,
             value: entry.row,
           });
-          changed.set(id, { before: originalRow, after: entry.row });
         }
       }
 
-      for (const [id, row] of original.rows) {
+      for (const id of original.rows.keys()) {
         if (staged.has(id)) continue;
         const sequence = original.sequences.get(id);
         if (sequence === undefined) {
           throw new OfflineCorruptionError("Database record sequence is missing");
         }
         operations.push({ type: "delete", collection: name, sequence, id });
-        changed.set(id, { before: row, after: undefined });
       }
 
-      if (changed.size > 0) {
-        changes.set(name, changed);
+      if (operations.length > operationsBefore) {
         collections.set(name, {
           rows: nextRows,
           sequences: nextSequences,
@@ -302,9 +295,8 @@ export class OfflineTransactionImpl implements OfflineTransaction {
     }
 
     return {
-      changed: changes.size > 0,
+      changed: operations.length > 0,
       version: version + 1,
-      changes,
       operations,
       collections,
       sequences: Object.fromEntries(sequences),

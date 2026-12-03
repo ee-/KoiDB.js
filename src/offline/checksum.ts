@@ -53,7 +53,7 @@ export async function sha256Hex(text: string): Promise<string> {
 
 export const RECORD_CHECKSUM_ALGORITHM = "SHA-256";
 
-/** Canonical content authenticated by a v2 record checksum. */
+/** Canonical content covered by a v2 record checksum. */
 export function recordContent(
   collection: string,
   sequence: number,

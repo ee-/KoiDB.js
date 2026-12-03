@@ -905,7 +905,7 @@ type FaultScenario =
   | (FaultScenarioBase & { readonly kind: "conflict" })
   | (FaultScenarioBase & {
       readonly kind: "corrupt";
-      readonly fixture: "record" | "meta" | "newer-format" | "newer-schema";
+      readonly fixture: "record" | "missing-record" | "meta" | "newer-format" | "newer-schema";
     })
   | (FaultScenarioBase & {
       readonly kind: "simulated";
@@ -1002,6 +1002,13 @@ const FAULT_SCENARIOS: readonly FaultScenario[] = [
     description: "Malformed persisted record is refused without overwriting",
     kind: "corrupt",
     fixture: "record",
+  },
+  {
+    seed: 1317,
+    id: "missing-committed-record",
+    description: "An incomplete committed snapshot is refused without overwriting",
+    kind: "corrupt",
+    fixture: "missing-record",
   },
   {
     seed: 1312,
@@ -2019,6 +2026,35 @@ async function runFaultScenario(
             value: { id: "different" },
           }),
         );
+      } else if (scenario.fixture === "missing-record") {
+        expectedErrorCode = "corruption";
+        expectedErrorClass = "OfflineCorruptionError";
+        const { handle } = expectCreated(await call(page, "create", {
+          name, collections: [...FAULT_COLLECTIONS],
+        }));
+        expectNull(await call(page, "installCompletionProbe"));
+        expectStrictBatch(await callArgs(page, "batch", [handle, [{
+          kind: "insert", collection: "orders", record: { id: "o1", amount: 1 },
+        }]]));
+        expectNull(await call(page, "close", handle));
+        expectedMeta = expectOk(await call(page, "readMeta", name));
+        await page.evaluate(async (name) => {
+          const db = await new Promise<IDBDatabase>((resolve, reject) => {
+            const request = indexedDB.open(`koidb:${name}`);
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => reject(request.error);
+          });
+          try {
+            await new Promise<void>((resolve, reject) => {
+              const transaction = db.transaction("records", "readwrite");
+              transaction.oncomplete = () => resolve();
+              transaction.onabort = () => reject(transaction.error);
+              transaction.objectStore("records").delete(["orders", 0, "o1"]);
+            });
+          } finally {
+            db.close();
+          }
+        }, name);
       } else if (scenario.fixture === "meta") {
         expectedErrorCode = "corruption";
         expectedErrorClass = "OfflineCorruptionError";
@@ -3402,6 +3438,7 @@ async function main(): Promise<void> {
         );
         await assertUnchanged();
 
+        expectNull(await callArgs(page, "checkFailedBatchHandles", [handle]));
         expectRejected(await callArgs(page, "batchThenable", [handle]));
         await assertUnchanged();
 
@@ -3890,7 +3927,7 @@ async function main(): Promise<void> {
         expectNull(await call(page, "close", handle));
       });
 
-      await check("commit bus notifies once and isolates listener errors", async () => {
+      await check("commit delivery notifies once and isolates listener errors", async () => {
         const created = expectCreated(
           await call(page, "create", {
             name: "commit-observer",

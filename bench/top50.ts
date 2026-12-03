@@ -1,4 +1,5 @@
-import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { execFileSync, spawn } from "node:child_process";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -160,6 +161,19 @@ await rm(scratch, { recursive: true, force: true });
 await mkdir(scratch, { recursive: true });
 await mkdir(outDirectory, { recursive: true });
 
+const packed = JSON.parse(execFileSync(
+  "npm", ["pack", "--json", "--pack-destination", scratch],
+  { cwd: root, encoding: "utf8" },
+)) as Array<{ filename: string }>;
+const archive = join(scratch, packed[0]!.filename);
+const tarballSha256 = createHash("sha256").update(await readFile(archive)).digest("hex");
+execFileSync("tar", ["-xzf", archive, "-C", scratch]);
+const packageDirectory = join(scratch, "package");
+const manifest = JSON.parse(await readFile(join(packageDirectory, "package.json"), "utf8")) as {
+  exports: { ".": { import: string } };
+};
+const packedEntry = join(packageDirectory, manifest.exports["."].import);
+
 const preflight = machineSnapshot([process.pid]);
 const preflightHeavy = preflight.heavy.filter((process) => process.kind !== "other");
 if (preflightHeavy.length > 0) {
@@ -181,7 +195,7 @@ const rounds: RoundReport[] = [];
 try {
   for (let round = 1; round <= roundsRequested; round += 1) {
     const file = join(scratch, `round-${round}.json`);
-    const env: NodeJS.ProcessEnv = { ...process.env, KOIDB_TOP50_OUT: file };
+    const env: NodeJS.ProcessEnv = { ...process.env, KOIDB_TOP50_OUT: file, KOIDB_TOP50_ENTRY: packedEntry };
     env.NODE_OPTIONS = `${env.NODE_OPTIONS ?? ""} --expose-gc`.trim();
     await run("npx", ["tsx", "bench/top50-round.ts", String(round)], env);
     rounds.push(JSON.parse(await readFile(file, "utf8")) as RoundReport);
@@ -291,6 +305,7 @@ const summary = {
   rows: rounds[0]?.rows ?? 0,
   limit: rounds[0]?.limit ?? 0,
   roundsRequested,
+  tarballSha256,
   environment: rounds[0]?.environment ?? null,
   runtime: rounds[0]?.runtime ?? null,
   quiet,
@@ -369,10 +384,12 @@ const markdown: string[] = [
   "",
   "## Method",
   "",
+  `- Packed public ESM entry. Tarball SHA-256: \`${tarballSha256}\`.`,
+  "",
   "- Gate dataset: 100,000 rows, 50% `status: pending`, 1,000 duplicated amount values, string ids with key-ascending tie order.",
   "- Each round starts a fresh OS process, captures load/process/runtime evidence at start and end, fills the dataset, builds the subscription and shared amount index, then runs 100 warmup updates followed by 1,000 timed updates.",
   "- A preflight/postflight `ps` snapshot plus a 2 s monitor excludes the benchmark process tree and records other node/chrome/playwright work; the gate aborts if another such process is heavy.",
-  "- Each timed interval starts before `orders.update(id, { amount })` and ends in the subscriber callback. Validation against full `query.exec()` runs every 10 updates and against an independent array model every 50 updates, outside the timed interval.",
+  "- Each timed interval starts before `orders.update(id, { amount })` and ends in the subscriber callback. Every timed gate delivery is compared with full `query.exec()` with the range index disabled and with an independent array model, outside the timed interval.",
   "- The full re-execution comparison uses the same process after unsubscribing the incremental subscription and disabling the range index; it shares the already-maintained index write cost and runs 300 timed updates after 50 warmups.",
   "- The multiple-subscriber comparison uses five independent subscriptions on the same query; latency ends at the last subscriber callback. Match-rate scenarios use 25%, 50%, and 75% boolean match fields.",
   "- The random-target arbitrary-amount trace updates a random row to a random 0–999 amount. Latency covers `orders.update()` including the synchronous commit, index splice, and any notification. It is write-cost evidence for middle/head splices, not a second ordered top-K comparison.",
