@@ -1,19 +1,19 @@
 # Package verification
 
-- Generated: 2026-12-03T00:21:57.873Z
-- Commit: `94a0c8eddb97fd0ebcd493ec4b56d2d339962734`
+- Generated: 2026-12-03T00:28:55.071Z
+- Commit: `e0bc3d5dcc9f412da57734f0201f11deef0cd4c9`
 - Result: **pass**
-- Tarball: `koidb-1.0.0.tgz`, 50244 B, SHA-256 `b1a1c36d6aa906318cb27fbcfba10973c631a349f2a46f12946d157774ebbbe7`
+- Tarball: `koidb-1.0.0.tgz`, 50277 B, SHA-256 `caf54ede6aa821f99269b4df67dfb91c202b6d6e1a1afbf977a2096956abfa6b`
 
 ## Checks
 
 | Check | Result | Detail |
 | --- | --- | --- |
-| pack | pass | koidb-1.0.0.tgz 50244 B, SHA-256 b1a1c36d6aa906318cb27fbcfba10973c631a349f2a46f12946d157774ebbbe7 |
+| pack | pass | koidb-1.0.0.tgz 50277 B, SHA-256 caf54ede6aa821f99269b4df67dfb91c202b6d6e1a1afbf977a2096956abfa6b |
 | install | pass | installed the packed tarball into a clean consumer |
 | identity-and-license | pass | koidb@1.0.0 MIT license present |
 | zero-runtime-dependencies | pass | dependencies {} and no peer dependencies |
-| engines | pass | node >=18 |
+| engines | pass | node >=20 |
 | exports-and-declarations | pass | core and koidb/offline expose runtime and declarations |
 | dist-isolation | pass | 24 JavaScript files use only relative imports and no Node/eval |
 | documents | pass | security, changelog, migration, and support documents are packaged |
