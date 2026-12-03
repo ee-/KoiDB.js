@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to KoiDB.js are recorded here. The format follows
+All notable changes to bananaDB are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the package follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
@@ -25,7 +25,7 @@ not yet tagged or published it from this tree.
 - Incremental ordered top-K maintenance for ordered `limit` queries and
   subscriptions, using the shared range index and bounded array maintenance.
   Every result is checked against full re-execution and an independent model.
-- `koidb/offline`: an optional durable browser database with explicit
+- `bananadb/offline`: an optional durable browser database with explicit
   `createOfflineDb` and `openOfflineDb`, IndexedDB storage, strict-durability
   readwrite commits, persistent-storage probing, and a single exclusive writer
   per database through Web Locks.
@@ -55,7 +55,7 @@ not yet tagged or published it from this tree.
 
 ### Changed
 
-- The package now exposes `koidb/offline` in addition to `koidb`, and includes
+- The package now exposes `bananadb/offline` in addition to `bananadb`, and includes
   TypeScript declarations for both entries.
 - Persisted insertion order is explicit (`[collection, sequence, id]`) and no
   longer depends on id ordering.
@@ -63,7 +63,7 @@ not yet tagged or published it from this tree.
   one-write operations remain O(1).
 - The core ESM gzip entry is **5,305 B** in the top-K source measurement and
   **5,319 B** from the packed tarball, within the 10,240-byte budget, after
-  range queries, subscriptions, and incremental top-K. `koidb/offline` is
+  range queries, subscriptions, and incremental top-K. `bananadb/offline` is
   reported separately at 12,223 B source / 12,220 B packed.
 
 ### Compatibility

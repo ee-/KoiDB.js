@@ -107,7 +107,7 @@ function expectObject(value: unknown, label: string): Record<string, unknown> {
 
 async function main(): Promise<void> {
   const options = parseOptions(process.argv.slice(2));
-  const workspace = await mkdtemp(join(tmpdir(), "koidb-release-verify-"));
+  const workspace = await mkdtemp(join(tmpdir(), "bananadb-release-verify-"));
   const checks: Check[] = [];
   const sizes: SizeFact[] = [];
   let packageFact: PackageFact | null = null;
@@ -134,7 +134,7 @@ async function main(): Promise<void> {
     await writeFile(
       join(consumer, "package.json"),
       JSON.stringify(
-        { name: "koidb-release-consumer", private: true, version: "0.0.0", type: "module" },
+        { name: "bananadb-release-consumer", private: true, version: "0.0.0", type: "module" },
         null,
         2,
       ),
@@ -205,14 +205,14 @@ async function main(): Promise<void> {
     });
     if (!installedOk) throw new Error("tarball installation failed");
 
-    const installed = join(consumer, "node_modules/koidb");
+    const installed = join(consumer, "node_modules/bananadb");
     const manifest = JSON.parse(await readFile(join(installed, "package.json"), "utf8")) as Record<
       string,
       unknown
     >;
 
     await check("identity-and-license", async () => {
-      assert.equal(manifest.name, "koidb");
+      assert.equal(manifest.name, "bananadb");
       assert.equal(manifest.version, packageFact!.version);
       assert.equal(manifest.license, "MIT");
       assert.equal(manifest.type, "module");
@@ -221,7 +221,7 @@ async function main(): Promise<void> {
       if (!license.includes("Permission is hereby granted")) {
         throw new Error("LICENSE is missing the MIT grant");
       }
-      return `koidb@${String(manifest.version)} MIT license present`;
+      return `bananadb@${String(manifest.version)} MIT license present`;
     });
 
     await check("zero-runtime-dependencies", async () => {
@@ -264,7 +264,7 @@ async function main(): Promise<void> {
         const text = await readFile(join(installed, path), "utf8");
         if (text.length === 0) throw new Error(`${path} is empty`);
       }
-      return "core and koidb/offline expose runtime and declarations";
+      return "core and bananadb/offline expose runtime and declarations";
     });
 
     await check("dist-isolation", async () => {
@@ -304,13 +304,13 @@ async function main(): Promise<void> {
     await writeFile(
       join(consumer, "consumer.mjs"),
       `import assert from "node:assert/strict";
-import { createDb } from "koidb";
+import { createDb } from "bananadb";
 import {
   OfflineCapabilityError,
   createOfflineDb,
   probeOfflineSupport,
   restoreBackup,
-} from "koidb/offline";
+} from "bananadb/offline";
 
 const db = createDb();
 const orders = db.createCollection("orders");
@@ -366,7 +366,7 @@ console.log("release-node-consumer: ok");
       if (!output.includes("release-node-consumer: ok")) {
         throw new Error(`unexpected Node consumer output: ${output}`);
       }
-      return "Node ESM imported koidb and koidb/offline from the tarball";
+      return "Node ESM imported bananadb and bananadb/offline from the tarball";
     });
 
     await writeFile(
@@ -377,12 +377,12 @@ console.log("release-node-consumer: ok");
   type Key,
   type Query,
   type Range,
-} from "koidb";
+} from "bananadb";
 import {
   restoreBackup,
   type OfflineBackup,
   type OfflineDatabase,
-} from "koidb/offline";
+} from "bananadb/offline";
 
 interface Order {
   readonly id: string;
@@ -456,8 +456,8 @@ void restore;
 
     await writeFile(
       join(consumer, "browser-consumer.mjs"),
-      `import { createDb } from "koidb";
-import { probeOfflineSupport, restoreBackup } from "koidb/offline";
+      `import { createDb } from "bananadb";
+import { probeOfflineSupport, restoreBackup } from "bananadb/offline";
 
 const db = createDb();
 const orders = db.createCollection("orders");
@@ -478,7 +478,7 @@ const support = await probeOfflineSupport();
 for (const field of ["indexedDB", "locks", "persistApi", "strictDurability"]) {
   if (typeof support[field] !== "boolean") throw new Error("malformed support flag " + field);
 }
-window.__koidbConsumer = {
+window.__bananadbConsumer = {
   ok: true,
   checks: 5,
   indexedDB: support.indexedDB,
@@ -491,7 +491,7 @@ window.__koidbConsumer = {
     await check("browser-consumer", async () => {
       const value = await runBrowserBundle({
         entryPoint: join(consumer, "browser-consumer.mjs"),
-        resultKey: "__koidbConsumer",
+        resultKey: "__bananadbConsumer",
         label: "Release browser consumer",
         validate(result) {
           if (!isRecord(result) || result.ok !== true || result.checks !== 5) {
@@ -507,7 +507,7 @@ window.__koidbConsumer = {
       const size = await bundleSize(join(installed, "dist/index.js"));
       const within = size.gzipBytes <= CORE_BUDGET_BYTES;
       sizes.push({
-        entry: "koidb",
+        entry: "bananadb",
         minifiedBytes: size.minifiedBytes,
         gzipBytes: size.gzipBytes,
         budgetBytes: CORE_BUDGET_BYTES,
@@ -524,7 +524,7 @@ window.__koidbConsumer = {
     await check("optional-size", async () => {
       const size = await bundleSize(join(installed, "dist/offline/index.js"));
       sizes.push({
-        entry: "koidb/offline",
+        entry: "bananadb/offline",
         minifiedBytes: size.minifiedBytes,
         gzipBytes: size.gzipBytes,
         budgetBytes: null,

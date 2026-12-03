@@ -5,7 +5,7 @@ import {
   probeOfflineSupport,
   readMigrationRecovery,
   restoreBackup,
-} from "koidb/offline";
+} from "bananadb/offline";
 
 const $ = (id) => document.getElementById(id);
 
@@ -375,7 +375,7 @@ function triggerDownload(backup, json) {
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
   anchor.href = url;
-  anchor.download = `koidb-${backup.database.name}-v${backup.database.version}.json`;
+  anchor.download = `bananadb-${backup.database.name}-v${backup.database.version}.json`;
   document.body.append(anchor);
   anchor.click();
   anchor.remove();

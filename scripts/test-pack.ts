@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { runBrowserBundle } from "./support/chromium.js";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const temporary = await mkdtemp(join(tmpdir(), "koidb-pack-"));
+const temporary = await mkdtemp(join(tmpdir(), "bananadb-pack-"));
 
 async function listFiles(directory: string): Promise<string[]> {
   const entries = await readdir(directory, { withFileTypes: true });
@@ -62,11 +62,11 @@ try {
   await mkdir(consumer, { recursive: true });
   await writeFile(
     join(consumer, "package.json"),
-    JSON.stringify({ name: "koidb-consumer", private: true, version: "0.0.0", type: "module" }, null, 2),
+    JSON.stringify({ name: "bananadb-consumer", private: true, version: "0.0.0", type: "module" }, null, 2),
   );
   await writeFile(
     join(consumer, "consumer.mjs"),
-    `import { createDb } from "koidb";
+    `import { createDb } from "bananadb";
 import {
   BACKUP_FORMAT_VERSION,
   FORMAT_VERSION,
@@ -78,7 +78,7 @@ import {
   probeOfflineSupport,
   readMigrationRecovery,
   restoreBackup,
-} from "koidb/offline";
+} from "bananadb/offline";
 
 const db = createDb();
 const orders = db.createCollection("orders");
@@ -262,7 +262,7 @@ if (typeof indexedDB === "undefined") {
     throw new Error("offline create outside a browser did not report capability");
   }
 }
-globalThis.__koidbConsumer = {
+globalThis.__bananadbConsumer = {
   ok: true,
   stringKey: orders.get("1").status,
   numberKey: orders.get(1).status,
@@ -279,7 +279,7 @@ console.log("pack-consumer-node: ok");
   type Query,
   type Range,
   type Transaction,
-} from "koidb";
+} from "bananadb";
 import {
   BACKUP_FORMAT_VERSION,
   FORMAT_VERSION,
@@ -288,12 +288,12 @@ import {
   clearMigrationRecovery,
   readMigrationRecovery,
   restoreBackup,
-} from "koidb/offline";
+} from "bananadb/offline";
 import type {
   OfflineBackup,
   OfflineDatabase,
   OfflineSupport,
-} from "koidb/offline";
+} from "bananadb/offline";
 
 interface Order {
   readonly id: string;
@@ -406,7 +406,7 @@ export {};
     encoding: "utf8",
   });
 
-  const installedDirectory = join(consumer, "node_modules/koidb");
+  const installedDirectory = join(consumer, "node_modules/bananadb");
   const installedManifest = JSON.parse(
     await readFile(join(installedDirectory, "package.json"), "utf8"),
   ) as {
@@ -467,7 +467,7 @@ export {};
 
   await runBrowserBundle({
     entryPoint: join(consumer, "consumer.mjs"),
-    resultKey: "__koidbConsumer",
+    resultKey: "__bananadbConsumer",
     label: "Packaged consumer",
     validate(value) {
       if (
@@ -491,7 +491,7 @@ export {};
       "--entry",
       packedOfflineEntry,
       "--label",
-      "packed koidb/offline",
+      "packed bananadb/offline",
     ],
     { cwd: root, encoding: "utf8", timeout: 10 * 60 * 1000 },
   );

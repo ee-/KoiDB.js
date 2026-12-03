@@ -296,4 +296,4 @@ check("incremental top-K replay", () => {
   }
 });
 
-window.__koidbBrowser = { ok: failures.length === 0, checks, failures };
+window.__bananadbBrowser = { ok: failures.length === 0, checks, failures };

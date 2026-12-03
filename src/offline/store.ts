@@ -243,7 +243,7 @@ export function openNewDb(name: string): Promise<IDBDatabase> {
           settled = true;
           reject(
             new OfflineCorruptionError(
-              `Database "${name}" already exists without KoiDB metadata`,
+              `Database "${name}" already exists without bananaDB metadata`,
             ),
           );
         }
@@ -631,7 +631,7 @@ export async function ensureStrictDurability(): Promise<void> {
     // TypeError. Engines that ignore the option cannot honor strict durability.
     // The cast is intentional: the value is invalid by design.
     const invalidOptions = {
-      durability: "koidb-invalid",
+      durability: "bananadb-invalid",
     } as unknown as IDBTransactionOptions;
     let ignored = false;
     try {

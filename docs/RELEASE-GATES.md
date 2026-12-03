@@ -1,5 +1,8 @@
 # KoiDB.js 1.0 release gates
 
+This record covers the candidate built before the rename to bananaDB. The
+recorded tarball digests refer to `koidb`. Publication is paused.
+
 This is the final gate record for GitHub issue #17 and release spec #5. Every row
 has a rerunnable command, a measured result, an evidence link, and a verdict.
 The release owner decides whether to merge, tag, and publish; this table does not
