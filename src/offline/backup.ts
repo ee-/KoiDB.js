@@ -20,6 +20,7 @@ import {
   parseMeta,
   requestResult,
   transactionDone,
+  verifyRecordCount,
   type CommittedRecord,
   type StoredMeta,
 } from "./store.js";
@@ -343,6 +344,7 @@ async function readSnapshotVersion(
       meta.sequences,
       formatVersion,
     );
+    verifyRecordCount(meta, records.length);
     return { meta, records };
   } catch (error) {
     done.catch(() => {});
@@ -379,7 +381,7 @@ function parseBackupJson(value: string): unknown {
 }
 
 /**
- * Validate and authenticate a complete backup before any database is created.
+ * Validate the structure and integrity of a complete backup before any database is created.
  * Legacy v1 backups are accepted and are always restored as v2.
  * The checksum is checked last, after the whole structure is known to be sound.
  */
@@ -600,7 +602,7 @@ export async function writeDatabaseSnapshot(
         record.id,
       ]);
     }
-    metaStore.put(meta, META_KEY);
+    metaStore.put({ ...meta, recordCount: records.length }, META_KEY);
     await done;
   } catch (error) {
     try {

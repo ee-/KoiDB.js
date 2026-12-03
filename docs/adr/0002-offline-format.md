@@ -90,6 +90,14 @@ Opening a v2 database rejects the whole open as `corruption` when:
 Opening also rejects missing metadata/stores, malformed metadata, and unknown
 formats. `formatVersion > 2` is `format_too_new` and is never rewritten.
 
+Current writers store the live record count in metadata in the same strict
+transaction as record changes. Reopen and export compare that count with the
+snapshot, so a missing row is distinguishable from a sequence gap left by a
+legitimate delete. Early v2 snapshots without a count are checked with their
+existing per-record checksums and acquire a count on first open under the
+writer lock. A count cannot establish completeness for snapshots written
+before it was recorded.
+
 ## Migration from v1
 
 `openOfflineDb` detects `formatVersion: 1`, validates the complete v1 snapshot,

@@ -1,14 +1,8 @@
 import { writeFile } from "node:fs/promises";
 import { arch, cpus, platform, release } from "node:os";
 import { isDeepStrictEqual } from "node:util";
-import {
-  createDb,
-  type Collection,
-  type Key,
-  type Query,
-} from "../src/index.js";
-import { setRangeIndexEnabled } from "../src/range-index.js";
-import { topKStats } from "../src/top-k.js";
+import { pathToFileURL } from "node:url";
+import type { Collection, Key, Query } from "../src/index.js";
 import { machineSnapshot, type MachineSnapshot } from "./machine.js";
 
 // One fresh OS process per round. Invoked by bench/top50.ts.
@@ -39,6 +33,15 @@ const MODEL_EVERY = 50;
 const round = Number(process.argv[2] ?? "1");
 const out = process.env.KOIDB_TOP50_OUT;
 if (out === undefined) throw new Error("KOIDB_TOP50_OUT is required");
+
+const entryPath = process.env.KOIDB_TOP50_ENTRY;
+if (entryPath === undefined) throw new Error("KOIDB_TOP50_ENTRY is required");
+const entry = pathToFileURL(entryPath);
+const { createDb }: typeof import("../src/index.js") = await import(entry.href);
+const { setRangeIndexEnabled }: typeof import("../src/range-index.js") =
+  await import(new URL("./range-index.js", entry).href);
+const { topKStats }: typeof import("../src/top-k.js") =
+  await import(new URL("./top-k.js", entry).href);
 
 const machineStart = machineSnapshot([process.pid]);
 
@@ -235,6 +238,7 @@ function runUpdates(options: {
   readonly warmup: number;
   readonly validateEvery: number;
   readonly modelEvery: number;
+  readonly validateWithFullScan?: boolean;
 }): LoopResult {
   const {
     orders,
@@ -246,6 +250,7 @@ function runUpdates(options: {
     warmup,
     validateEvery,
     modelEvery,
+    validateWithFullScan,
   } = options;
   let latest = captures[0]!.latest;
   if (latest === undefined || latest.length === 0) {
@@ -285,7 +290,13 @@ function runUpdates(options: {
     const count = step + 1;
 
     if (count % validateEvery === 0 || count === updates) {
-      const expected = query.exec();
+      if (validateWithFullScan) setRangeIndexEnabled(false);
+      let expected: Row[];
+      try {
+        expected = query.exec();
+      } finally {
+        if (validateWithFullScan) setRangeIndexEnabled(true);
+      }
       for (let index = 0; index < captures.length; index += 1) {
         if (!deepEqual(captures[index]!.latest, expected)) {
           throw new Error(
@@ -409,8 +420,9 @@ const gate = runUpdates({
   predicate: predicateFor("status"),
   updates: GATE_UPDATES,
   warmup: GATE_WARMUP,
-  validateEvery: VALIDATE_EVERY,
-  modelEvery: MODEL_EVERY,
+  validateEvery: 1,
+  modelEvery: 1,
+  validateWithFullScan: true,
 });
 gateSubscription.unsubscribe();
 

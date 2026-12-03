@@ -40,6 +40,27 @@ perform any of those actions.
 | Real offline application rehearsal | A real app runs from the packed tarball through offline editing, browser termination, takeover, off-site backup, restore in a fresh profile, rc.1 upgrade, v1 downgrade refusal, and interrupted-migration recovery; every acknowledged record/order/subscription is verified. | This PR; upgrade from [#29](https://github.com/ee-/KoiDB.js/pull/29) | `npm run test:rehearsal -- --channel chrome` | All 22 steps passed in Chrome Stable 158.0.8127.89 from the installed tarball, not `src/`: v0 create, v1 batch save, v2 edit, v3 offline save, export, SIGKILL, reopen, busy, takeover, final export, fresh-profile `not_found`, restore, fixture provenance, v1 creation, v2 migration, v1 refusal, fixture restore, interrupted migration, recovery restore, v1-intact check, retry, and recovery cleanup. | [`summary.md`](../rehearsal/evidence/2026-12-03-chrome-158.0.8127.89/summary.md), [`package-verification.md`](../rehearsal/evidence/2026-12-03-chrome-158.0.8127.89/package-verification.md) | **PASS (PROJECT-BUILT)** |
 | Named real offline application/adopter | A named, real application or external adopter runs the release candidate and accepts the offline results. | **HUMAN-OWNED** | External run; no repository-only command can satisfy this gate | No external adopter run is recorded. The `rehearsal/` app is project-built engineering evidence; it does not satisfy this gate. | [`rehearsal/README.md`](../rehearsal/README.md) | **HUMAN-OWNED / OPEN** |
 
+## Review follow-up
+
+The release-candidate follow-up reran the [Top-50 workload from the packed
+ESM entry](../bench/TOP50.md). The report records the tarball digest, runtime,
+five independent processes, and full-query and reference-model checks for
+every timed update.
+
+The packed offline suite also measured eight consecutive one-record insert
+batches in Chrome for Testing 159.0.8154.6, Node v22.23.2, on macOS 26.5.2 arm64
+with a persistent browser profile and one active collection-query subscriber.
+The browser clock measured from immediately before calling `db.batch` through
+strict IndexedDB completion and then through promise resolution. Reproduce with
+`npm run test:pack` and locate the packed offline subscription latency output.
+
+| Interval | Samples (ms, rounded to the browser clock's 0.1 ms resolution) |
+| --- | --- |
+| Batch start to strict transaction complete | 0.9, 0.5, 0.6, 0.5, 0.4, 0.6, 0.4, 0.4 |
+| Batch start to acknowledgement | 1.0, 0.5, 0.6, 0.5, 0.4, 0.6, 0.4, 0.4 |
+
+These samples describe the one-row workload and its subscription delivery.
+
 ## Release decision
 
 **Engineering gates PASS; release is BLOCKED.** The measured engineering rows

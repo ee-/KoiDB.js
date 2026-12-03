@@ -382,6 +382,7 @@ export interface OfflineTestApi {
   ): Promise<OfflineCallResult<number>>;
   awaitBatch(pending: number): Promise<OfflineCallResult<OfflineBatchResult>>;
   batchSettled(pending: number): Promise<OfflineCallResult<boolean>>;
+  checkFailedBatchHandles(handle: number): Promise<OfflineCallResult<null>>;
   batchThenable(handle: number): Promise<OfflineCallResult<null>>;
   installCompletionProbe(): Promise<OfflineCallResult<null>>;
   removeCompletionProbe(): Promise<OfflineCallResult<null>>;
@@ -1221,32 +1222,19 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
 
   function armNotifyBlock(handle: number, blockMs = 30_000): void {
     const db = getDb(handle);
-    const onCommit: unknown = Reflect.get(db, "onCommit");
-    if (typeof onCommit !== "function") {
-      throw new Error("Offline commit bus is not available");
-    }
-    let armed = true;
+    let initial = true;
     const waitMs = Math.max(1_000, Math.min(blockMs, 120_000));
-    Reflect.apply(onCommit, db, [
-      (commit: unknown) => {
-        if (!armed) return;
-        armed = false;
-        const version: unknown =
-          typeof commit === "object" && commit !== null && "version" in commit
-            ? commit.version
-            : null;
-        const settled =
-          latestPending !== null && settledBatches.has(latestPending);
-        console.log(
-          `__koidb_fault_notified__:${String(version)}:settled=${String(settled)}`,
-        );
-        const until = performance.now() + waitMs;
-        while (performance.now() < until) {
-          // Harness-only: hold the page after publishing the commit. The
-          // caller promise cannot settle while this task is still running.
-        }
-      },
-    ]);
+    const unsubscribe = db.collection<TestRecord>(db.collections[0]!).where({}).subscribe(() => {
+      if (initial) return;
+      unsubscribe();
+      const settled = latestPending !== null && settledBatches.has(latestPending);
+      console.log(`__koidb_fault_notified__:${db.version}:settled=${String(settled)}`);
+      const until = performance.now() + waitMs;
+      while (performance.now() < until) {
+        // Hold the page in delivery so the caller promise cannot settle.
+      }
+    });
+    initial = false;
   }
 
   let commitNotificationCount = 0;
@@ -1254,30 +1242,19 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
 
   function observeCommits(handle: number, throwInListener = false): void {
     const db = getDb(handle);
-    const onCommit: unknown = Reflect.get(db, "onCommit");
-    if (typeof onCommit !== "function") {
-      throw new Error("Offline commit bus is not available");
-    }
+    const query = db.collection<TestRecord>(db.collections[0]!).where({});
+    let initial = true;
     if (throwInListener) {
-      Reflect.apply(onCommit, db, [
-        () => {
-          throw new Error("Harness-injected listener failure");
-        },
-      ]);
+      query.subscribe(() => {
+        if (!initial) throw new Error("Harness-injected listener failure");
+      });
     }
-    Reflect.apply(onCommit, db, [
-      (commit: unknown) => {
-        commitNotificationCount += 1;
-        if (
-          typeof commit === "object" &&
-          commit !== null &&
-          "version" in commit
-        ) {
-          const version: unknown = commit.version;
-          if (typeof version === "number") commitNotificationVersion = version;
-        }
-      },
-    ]);
+    query.subscribe(() => {
+      if (initial) return;
+      commitNotificationCount += 1;
+      commitNotificationVersion = db.version;
+    });
+    initial = false;
   }
 
   function resetCommitNotifications(): void {
@@ -1884,9 +1861,45 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
       return capture(() => batchSettled(pending));
     },
 
+    checkFailedBatchHandles(handle) {
+      return capture(async () => {
+        const failure = new Error("callback failed");
+        const useHandles: Array<() => unknown> = [];
+        try {
+          await getDb(handle).batch((transaction) => {
+            const collection = transaction.collection<TestRecord>("orders");
+            const query = collection.where({});
+            collection.insert({ id: "never-committed" });
+            useHandles.push(
+              () => transaction.collection("orders"),
+              () => collection.get("never-committed"),
+              () => query.exec(),
+            );
+            throw failure;
+          });
+        } catch (error) {
+          if (error !== failure) throw error;
+        }
+        for (const use of useHandles) {
+          try {
+            use();
+          } catch (error) {
+            if (error instanceof Error && /no longer active/.test(error.message)) continue;
+            throw error;
+          }
+          throw new Error("Failed batch left a handle active");
+        }
+        return null;
+      });
+    },
+
     batchThenable(handle) {
       return capture(async () => {
-        await getDb(handle).batch(() => Promise.resolve(null));
+        await getDb(handle).batch(() => {
+          const rejected = Promise.reject(new Error("returned promise rejected"));
+          rejected.catch = () => { throw new Error("overridden catch"); };
+          return rejected;
+        });
         return null;
       });
     },
