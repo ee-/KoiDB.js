@@ -1,13 +1,16 @@
-# KoiDB.js
+# bananaDB
 
-Zero-dependency in-memory database for browsers and Node. KoiDB.js stores flat,
+Zero-dependency in-memory database for browsers and Node. bananaDB stores flat,
 typed records in named collections and reads them by business key.
 
 ## Install
 
 ```sh
-npm install koidb
+npm install bananadb
 ```
+
+bananaDB is the project formerly named KoiDB.js. The `bananadb` package
+name is used by this release candidate. Publication is paused.
 
 The package is ESM only and ships its TypeScript declarations. It has no runtime
 dependencies and does not use Node built-ins, `eval`, or `new Function`.
@@ -15,7 +18,7 @@ dependencies and does not use Node built-ins, `eval`, or `new Function`.
 ## Usage
 
 ```ts
-import { createDb } from "koidb";
+import { createDb } from "bananadb";
 
 interface Order {
   readonly id: string;
@@ -181,7 +184,7 @@ symbol keys, and invalid ids.
 
 ## Offline (browser, optional)
 
-`koidb/offline` is a separate entry point for a durable single-writer database.
+`bananadb/offline` is a separate entry point for a durable single-writer database.
 It requires a secure context and a tested desktop Chromium; other engines must
 pass the same capability matrix before they are supported. The in-memory API is
 unchanged and remains dependency-free.
@@ -192,7 +195,7 @@ import {
   openOfflineDb,
   probeOfflineSupport,
   restoreBackup,
-} from "koidb/offline";
+} from "bananadb/offline";
 
 const support = await probeOfflineSupport();
 if (
@@ -278,7 +281,7 @@ Downgrade is refused: a v1 client opening a v2 database reports
 delete, recreate, or downgrade it. Current clients read v1 only to migrate and
 never write it. `FORMAT_VERSION` (2), `LEGACY_FORMAT_VERSION` (1),
 `BACKUP_FORMAT_VERSION` (2), and `OFFLINE_ERROR_CODES` are exported from
-`koidb/offline`; error codes are `capability`, `permission`, `busy`,
+`bananadb/offline`; error codes are `capability`, `permission`, `busy`,
 `not_found`, `already_exists`, `format_too_new`, `corruption`, `quota`, and
 `conflict`.
 
@@ -298,7 +301,7 @@ import {
   clearMigrationRecovery,
   readMigrationRecovery,
   restoreBackup,
-} from "koidb/offline";
+} from "bananadb/offline";
 
 const recovery = await readMigrationRecovery("orders");
 if (recovery) {
@@ -412,7 +415,7 @@ npx tsx --test test/unit/subscription-differential.test.ts  # subscription seeds
 ```
 
 `npm run test:chrome` prints a skip message when Chrome Stable is not installed.
-Set `KOIDB_REQUIRE_CHROME=1` (or run `npm run test:chrome:required`) when release
+Set `BANANADB_REQUIRE_CHROME=1` (or run `npm run test:chrome:required`) when release
 evidence must fail instead of skipping.
 
 `npm pack` runs `prepack` and rebuilds `dist/` first.
@@ -456,9 +459,9 @@ separate abort code.
 Replay one seed or a comma-separated list by seed number or id:
 
 ```sh
-KOIDB_FAULT_SEED=1304 npx tsx scripts/browser/offline.ts --fault-only
-KOIDB_FAULT_SEED=kill-after-notify-before-resolve npm run test:fault
-KOIDB_FAULT_SEED=all npm run test:fault
+BANANADB_FAULT_SEED=1304 npx tsx scripts/browser/offline.ts --fault-only
+BANANADB_FAULT_SEED=kill-after-notify-before-resolve npm run test:fault
+BANANADB_FAULT_SEED=all npm run test:fault
 ```
 
 The same seeds run inside `npm run test:offline`, `npm run test:chrome:required`,
@@ -472,13 +475,13 @@ Release documentation is part of the package and the repository:
 
 - [`docs/SUPPORT.md`](docs/SUPPORT.md) — tested browser/Node matrix, known
   limits, error handling, and the release owner.
-- [`docs/RELEASE-GATES.md`](https://github.com/ee-/KoiDB.js/blob/main/docs/RELEASE-GATES.md) — one row per release gate
+- [`docs/RELEASE-GATES.md`](https://github.com/ee-/bananaDB/blob/main/docs/RELEASE-GATES.md) — one row per release gate
   with the rerunnable command, measured result, evidence link, and verdict.
 - [`MIGRATION.md`](MIGRATION.md) — 1.0 API/format, backup and restore, downgrade
   and unknown-format rules.
 - [`CHANGELOG.md`](CHANGELOG.md), [`SECURITY.md`](SECURITY.md), and
   [`LICENSE`](LICENSE).
-- [`rehearsal/`](https://github.com/ee-/KoiDB.js/tree/main/rehearsal) — a small offline application and Playwright driver
+- [`rehearsal/`](https://github.com/ee-/bananaDB/tree/main/rehearsal) — a small offline application and Playwright driver
   that runs from the packed tarball, not `src/`. See its README for the exact
   path and the #16 upgrade slot.
 
@@ -498,13 +501,13 @@ through updates, deletes, and reinserts.
 
 `npm run test:unit` runs all seeds in Node, and `npm run test:browser` replays the
 same scenarios in Chromium. `npm run test:seeds` runs the differential seeds plus
-the backfill scenario in Node. Set `KOIDB_SEEDS=1,2,3` to override the three
+the backfill scenario in Node. Set `BANANADB_SEEDS=1,2,3` to override the three
 default seeds in both Node and the browser bundle.
 
 ## Benchmarks
 
 `bench/` holds the Node and Chromium comparison suite. `npm run bench:release`
 runs five independent rounds per runtime and writes `bench/results/release/`
-plus the marked-up summary; `KOIDB_RELEASE_SMOKE=1` runs a one-round smoke
+plus the marked-up summary; `BANANADB_RELEASE_SMOKE=1` runs a one-round smoke
 instead. See `bench/README.md` for measurements and `bench/REFERENCE.md` for the
 pre-registered release host and definitions.

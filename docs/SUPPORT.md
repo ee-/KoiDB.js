@@ -2,15 +2,15 @@
 
 ## Release owner
 
-**@ee-** is the release owner for KoiDB.js 1.0. The owner approves
-the gates in [`RELEASE-GATES.md`](https://github.com/ee-/KoiDB.js/blob/main/docs/RELEASE-GATES.md), assigns the version, and
+**@ee-** is the release owner for bananaDB 1.0. The owner approves
+the gates in [`RELEASE-GATES.md`](https://github.com/ee-/bananaDB/blob/main/docs/RELEASE-GATES.md), assigns the version, and
 makes the tag and npm publication decision. Security reports go to
 **https://github.com/ee-/bananaDB/security/advisories/new** as described in [`SECURITY.md`](../SECURITY.md).
 
 ## Support matrix
 
-KoiDB.js has two modes. The in-memory core is synchronous and dependency-free.
-The optional `koidb/offline` entry is a durable single-writer browser database
+bananaDB has two modes. The in-memory core is synchronous and dependency-free.
+The optional `bananadb/offline` entry is a durable single-writer browser database
 and is supported only in the environments below.
 
 | Surface | Status | Tested environment | Evidence |

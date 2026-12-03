@@ -1,8 +1,15 @@
 # Migration and compatibility
 
-KoiDB 1.0 offline storage uses **database format v2** and **backup format v2**.
+bananaDB 1.0 offline storage uses **database format v2** and **backup format v2**.
 The real `1.0.0-rc.1` candidate wrote database/backup format v1. Current clients
 read v1 for upgrade, write only v2, and refuse newer formats.
+
+## Project rename
+
+The bananaDB package uses the lowercase name `bananadb`. Update imports from
+`koidb` and `koidb/offline` to `bananadb` and `bananadb/offline`.
+Existing offline databases keep their IndexedDB names, writer locks, and
+recovery database names. Existing `koidb-backup` files remain readable.
 
 ## From 0.1.0 to 1.0.0
 
@@ -24,7 +31,7 @@ numeric and string key separation, boundary copies, and validation. 1.0.0 adds:
 | `db.batch(fn)` | Groups writes across collections into one commit; a throw aborts all writes. The callback must be synchronous. |
 | `query.range(field, bounds)` | Typed `gt`/`gte`/`lt`/`lte` predicates with the v0.1 scalar ordering. |
 | `query.subscribe(listener, onError?)` | Initial ordered snapshot, then at most one delivery per relevant commit. |
-| `koidb/offline` | Optional IndexedDB-backed single-writer database. |
+| `bananadb/offline` | Optional IndexedDB-backed single-writer database. |
 
 Direct writes stay synchronous. Inside `db.batch`, direct collection writes,
 nested batches, `createCollection`, subscriptions, and thenable callback results
@@ -85,7 +92,7 @@ import {
   openOfflineDb,
   readMigrationRecovery,
   restoreBackup,
-} from "koidb/offline";
+} from "bananadb/offline";
 
 try {
   const db = await openOfflineDb({ name: "orders" });
@@ -157,7 +164,7 @@ or notifies subscribers.
 
 ## Frozen API and error codes
 
-Current offline format constants exported from `koidb/offline`:
+Current offline format constants exported from `bananadb/offline`:
 
 - `FORMAT_VERSION` (`2`)
 - `LEGACY_FORMAT_VERSION` (`1`)
