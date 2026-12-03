@@ -1,13 +1,7 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { build } from "esbuild";
-import {
-  chromium,
-  type BrowserContext,
-  type ConsoleMessage,
-  type Page,
-} from "playwright";
+import { type BrowserContext, type ConsoleMessage, type Page } from "playwright";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { release as osRelease, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -15,6 +9,14 @@ import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { startStaticServer } from "../support/static-server.js";
 import { isRecord } from "../support/is-record.js";
+import {
+  browserProduct,
+  killBrowserForProfile,
+  launchContext,
+  launchSeededProfile,
+  launchWithRetry,
+  seedSiteEngagement,
+} from "../support/persistent-profile.js";
 import type {
   CommitFailureMode,
   FaultPutBoundary,
@@ -178,113 +180,6 @@ async function buildHarness(output: string, entryPoint: string): Promise<void> {
     join(output, "v1-client.js"),
     await readFile(join(root, "test/fixtures/offline-v1/v1-client.iife.js")),
   );
-}
-
-function launchContext(profile: string, channel: Channel): Promise<BrowserContext> {
-  return chromium.launchPersistentContext(profile, {
-    headless: true,
-    channel,
-    viewport: { width: 900, height: 700 },
-  });
-}
-
-async function launchSeededProfile(
-  channel: Channel,
-  origin: string,
-): Promise<{ readonly profile: string; readonly context: BrowserContext }> {
-  const profile = await mkdtemp(join(tmpdir(), "koidb-profile-restore-"));
-  try {
-    const first = await launchContext(profile, channel);
-    await first.close();
-    await seedSiteEngagement(profile, origin);
-    return { profile, context: await launchContext(profile, channel) };
-  } catch (error) {
-    await rm(profile, { recursive: true, force: true });
-    throw error;
-  }
-}
-
-async function launchWithRetry(
-  profile: string,
-  channel: Channel,
-): Promise<BrowserContext> {
-  let lastError: unknown;
-  for (let attempt = 0; attempt < 8; attempt += 1) {
-    try {
-      return await launchContext(profile, channel);
-    } catch (error) {
-      lastError = error;
-      await delay(500);
-    }
-  }
-  throw lastError instanceof Error
-    ? lastError
-    : new Error(`Could not relaunch the browser: ${String(lastError)}`);
-}
-
-function killBrowserForProfile(profile: string): void {
-  let output = "";
-  try {
-    output = execFileSync("pgrep", ["-f", profile], { encoding: "utf8" });
-  } catch {
-    throw new Error("Could not find the browser process to kill");
-  }
-  const pids = output
-    .split(/\s+/)
-    .filter((value) => value.length > 0)
-    .map((value) => Number(value))
-    .filter((value) => Number.isSafeInteger(value) && value > 0);
-  if (pids.length === 0) throw new Error("Could not find the browser process to kill");
-  for (const pid of pids) {
-    try {
-      process.kill(pid, "SIGKILL");
-    } catch {
-      // A child process may already have exited.
-    }
-  }
-}
-
-async function browserProduct(context: BrowserContext, page: Page): Promise<string> {
-  const session = await context.newCDPSession(page);
-  try {
-    const version: unknown = await session.send("Browser.getVersion");
-    if (isRecord(version) && typeof version.product === "string") return version.product;
-    return "unknown";
-  } finally {
-    await session.detach();
-  }
-}
-
-async function seedSiteEngagement(profile: string, origin: string): Promise<void> {
-  const preferencesPath = join(profile, "Default", "Preferences");
-  const parsed: unknown = JSON.parse(await readFile(preferencesPath, "utf8"));
-  if (!isRecord(parsed)) throw new Error("Chrome Preferences is not an object");
-  const profileSection = ensureRecord(parsed, "profile");
-  const contentSettings = ensureRecord(profileSection, "content_settings");
-  const exceptions = ensureRecord(contentSettings, "exceptions");
-  const engagement = ensureRecord(exceptions, "site_engagement");
-  const now = Date.now() * 1000 + 11644473600000000;
-  engagement[`${origin},*`] = {
-    last_modified: String(now),
-    setting: {
-      lastEngagementTime: now,
-      lastShortcutLaunchTime: 0,
-      pointsAddedToday: 100,
-      rawScore: 100,
-    },
-  };
-  await writeFile(preferencesPath, JSON.stringify(parsed));
-}
-
-function ensureRecord(
-  parent: Record<string, unknown>,
-  key: string,
-): Record<string, unknown> {
-  const value = parent[key];
-  if (isRecord(value)) return value;
-  const created: Record<string, unknown> = {};
-  parent[key] = created;
-  return created;
 }
 
 function fixtureMeta(

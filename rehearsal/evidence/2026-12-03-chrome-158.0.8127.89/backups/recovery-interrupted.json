@@ -1,0 +1,76 @@
+{
+  "format": "koidb-backup",
+  "formatVersion": 1,
+  "exportedAt": "2026-12-03T00:49:21.641Z",
+  "database": {
+    "dbId": "f1a0273b-542a-4eae-8ab3-6132240e5a7e",
+    "name": "rehearsal-interrupt",
+    "collections": [
+      "orders",
+      "inventory"
+    ],
+    "sequences": {
+      "orders": 3,
+      "inventory": 2
+    },
+    "version": 2,
+    "createdAt": "2026-12-03T00:49:21.008Z"
+  },
+  "records": [
+    {
+      "collection": "orders",
+      "sequence": 0,
+      "id": "u-1",
+      "value": {
+        "id": "u-1",
+        "status": "open",
+        "amount": 430,
+        "note": "Legacy packaging"
+      }
+    },
+    {
+      "collection": "orders",
+      "sequence": 1,
+      "id": "u-2",
+      "value": {
+        "id": "u-2",
+        "status": "paid",
+        "amount": 180,
+        "note": "Legacy labels"
+      }
+    },
+    {
+      "collection": "orders",
+      "sequence": 2,
+      "id": "u-3",
+      "value": {
+        "id": "u-3",
+        "status": "open",
+        "amount": 310,
+        "note": "Legacy film"
+      }
+    },
+    {
+      "collection": "inventory",
+      "sequence": 0,
+      "id": "tape",
+      "value": {
+        "id": "tape",
+        "quantity": 20
+      }
+    },
+    {
+      "collection": "inventory",
+      "sequence": 1,
+      "id": "labels",
+      "value": {
+        "id": "labels",
+        "quantity": 50
+      }
+    }
+  ],
+  "checksum": {
+    "algorithm": "SHA-256",
+    "value": "3ab870727ca76f51ddaa4434bf6cf7745405a3b30e2dbbbc16c84ad763254662"
+  }
+}

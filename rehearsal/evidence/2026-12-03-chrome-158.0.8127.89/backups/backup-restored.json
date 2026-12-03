@@ -1,0 +1,116 @@
+{
+  "format": "koidb-backup",
+  "formatVersion": 2,
+  "exportedAt": "2026-12-03T00:49:19.438Z",
+  "database": {
+    "formatVersion": 2,
+    "dbId": "ff1f2f7b-b3e6-4835-9f28-10ff673a9f03",
+    "name": "rehearsal-orders",
+    "collections": [
+      "orders",
+      "inventory"
+    ],
+    "sequences": {
+      "orders": 5,
+      "inventory": 3
+    },
+    "version": 3,
+    "createdAt": "2026-12-03T00:49:15.496Z"
+  },
+  "records": [
+    {
+      "collection": "orders",
+      "sequence": 0,
+      "id": "o-1001",
+      "value": {
+        "id": "o-1001",
+        "status": "open",
+        "amount": 430,
+        "note": "Packaging tape"
+      },
+      "checksum": "b26ecc14ccfa09a57e2bad3445bc2a387a633940071b41b57e4427a71b0bcf7c"
+    },
+    {
+      "collection": "orders",
+      "sequence": 1,
+      "id": "o-1002",
+      "value": {
+        "id": "o-1002",
+        "status": "paid",
+        "amount": 180,
+        "note": "Shipping labels"
+      },
+      "checksum": "8622cb818ee891887a61d66525f1a5da3aebbd99d680eb780815e7c8216e3053"
+    },
+    {
+      "collection": "orders",
+      "sequence": 2,
+      "id": "o-1003",
+      "value": {
+        "id": "o-1003",
+        "status": "paid",
+        "amount": 265,
+        "note": "Boxes"
+      },
+      "checksum": "533dc2390ea1ac227f13859d1f8db037df97894c75025502afcc7bb4152d516b"
+    },
+    {
+      "collection": "orders",
+      "sequence": 3,
+      "id": "o-1004",
+      "value": {
+        "id": "o-1004",
+        "status": "backorder",
+        "amount": 95,
+        "note": "Bubble wrap"
+      },
+      "checksum": "1dd984c085db39a98b83d8e1cde01d37b7fb13fff33c3f20f13f47776e02ab08"
+    },
+    {
+      "collection": "orders",
+      "sequence": 4,
+      "id": "o-1005",
+      "value": {
+        "id": "o-1005",
+        "status": "open",
+        "amount": 310,
+        "note": "Stretch film"
+      },
+      "checksum": "04199dd217baea334292944d0327ee7f04bd4c53c507666bc143ac6faa04a3b0"
+    },
+    {
+      "collection": "inventory",
+      "sequence": 0,
+      "id": "tape",
+      "value": {
+        "id": "tape",
+        "quantity": 20
+      },
+      "checksum": "fd2e4b8264564bef18ab71634a788db46c754ec43950da1ab4647fec7fa9a862"
+    },
+    {
+      "collection": "inventory",
+      "sequence": 1,
+      "id": "labels",
+      "value": {
+        "id": "labels",
+        "quantity": 45
+      },
+      "checksum": "48ed23c220cdadf6e6a074b2d94fc6aebb7f4cafcaf54aeda074ff21c6e842f6"
+    },
+    {
+      "collection": "inventory",
+      "sequence": 2,
+      "id": "boxes",
+      "value": {
+        "id": "boxes",
+        "quantity": 10
+      },
+      "checksum": "dd5e75850a2d016b0538e939592b5b9627d3448175f3424b5afdd9a06566f1f6"
+    }
+  ],
+  "checksum": {
+    "algorithm": "SHA-256",
+    "value": "83a9303f25261405d7682444f43865fa0343e98dab8f06bf443d5e573e07bcb2"
+  }
+}

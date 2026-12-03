@@ -1,0 +1,69 @@
+{
+  "format": "koidb-backup",
+  "formatVersion": 2,
+  "exportedAt": "2026-12-03T00:49:20.910Z",
+  "database": {
+    "formatVersion": 2,
+    "dbId": "a206a136-6d6f-40c4-923d-d0b2de5bc299",
+    "name": "rehearsal-fixture-restored",
+    "collections": [
+      "orders",
+      "stock"
+    ],
+    "sequences": {
+      "orders": 3,
+      "stock": 1
+    },
+    "version": 2,
+    "createdAt": "2026-12-02T22:50:29.045Z"
+  },
+  "records": [
+    {
+      "collection": "orders",
+      "sequence": 0,
+      "id": "o-1",
+      "value": {
+        "id": "o-1",
+        "status": "paid",
+        "amount": 10
+      },
+      "checksum": "0d0cb891a60e4ce445d9d24c995c374feb4ad027cb93a2d9520605a5bd5d9130"
+    },
+    {
+      "collection": "orders",
+      "sequence": 1,
+      "id": "o-2",
+      "value": {
+        "id": "o-2",
+        "status": "open",
+        "amount": 5
+      },
+      "checksum": "2d77d66b2b4bff9b2625cc91a7c0393863e9aff9a28c6791bcae8b1f8c6d3822"
+    },
+    {
+      "collection": "orders",
+      "sequence": 2,
+      "id": "o-3",
+      "value": {
+        "id": "o-3",
+        "status": "open",
+        "amount": 7
+      },
+      "checksum": "e59b7e2e700f7ea691d45f25fd137094a203fc0a39e4d0efbaa2c2468e89eef1"
+    },
+    {
+      "collection": "stock",
+      "sequence": 0,
+      "id": "s-1",
+      "value": {
+        "id": "s-1",
+        "quantity": 2
+      },
+      "checksum": "8330a5c41bb83a6938458ba19e7798f2a5b0d83e36eb39fb56da3c36b8d1f6c0"
+    }
+  ],
+  "checksum": {
+    "algorithm": "SHA-256",
+    "value": "29580367fb1c6427084b17101fbc7b4c6ec2740d0f9dd00a8477687777852474"
+  }
+}

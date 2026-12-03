@@ -1,0 +1,177 @@
+{
+  "schemaVersion": 1,
+  "ticket": 17,
+  "generatedAt": "2026-12-03T00:49:13.315Z",
+  "commit": {
+    "sha": "7e26845ab202a5d55a29cc168e148c72dface459",
+    "dirty": false,
+    "dirtyFiles": []
+  },
+  "environment": {
+    "node": "v26.14.0",
+    "npm": "11.21.3",
+    "os": "darwin 25.5.0",
+    "arch": "arm64"
+  },
+  "package": {
+    "name": "koidb",
+    "version": "1.0.0",
+    "filename": "koidb-1.0.0.tgz",
+    "sha256": "caf54ede6aa821f99269b4df67dfb91c202b6d6e1a1afbf977a2096956abfa6b",
+    "bytes": 50277,
+    "files": [
+      "CHANGELOG.md",
+      "LICENSE",
+      "MIGRATION.md",
+      "README.md",
+      "SECURITY.md",
+      "dist/collection.d.ts",
+      "dist/collection.js",
+      "dist/database.d.ts",
+      "dist/database.js",
+      "dist/index.d.ts",
+      "dist/index.js",
+      "dist/internal.d.ts",
+      "dist/internal.js",
+      "dist/offline/backup.d.ts",
+      "dist/offline/backup.js",
+      "dist/offline/checksum.d.ts",
+      "dist/offline/checksum.js",
+      "dist/offline/collection.d.ts",
+      "dist/offline/collection.js",
+      "dist/offline/commit-bus.d.ts",
+      "dist/offline/commit-bus.js",
+      "dist/offline/errors.d.ts",
+      "dist/offline/errors.js",
+      "dist/offline/index.d.ts",
+      "dist/offline/index.js",
+      "dist/offline/migration.d.ts",
+      "dist/offline/migration.js",
+      "dist/offline/store.d.ts",
+      "dist/offline/store.js",
+      "dist/offline/transaction.d.ts",
+      "dist/offline/transaction.js",
+      "dist/offline/types.d.ts",
+      "dist/offline/types.js",
+      "dist/order.d.ts",
+      "dist/order.js",
+      "dist/predicate.d.ts",
+      "dist/predicate.js",
+      "dist/query.d.ts",
+      "dist/query.js",
+      "dist/range-index.d.ts",
+      "dist/range-index.js",
+      "dist/subscription.d.ts",
+      "dist/subscription.js",
+      "dist/thenable.d.ts",
+      "dist/thenable.js",
+      "dist/top-k.d.ts",
+      "dist/top-k.js",
+      "dist/transaction.d.ts",
+      "dist/transaction.js",
+      "dist/types.d.ts",
+      "dist/types.js",
+      "dist/validate.d.ts",
+      "dist/validate.js",
+      "docs/SUPPORT.md",
+      "package.json"
+    ]
+  },
+  "checks": [
+    {
+      "id": "pack",
+      "status": "pass",
+      "detail": "koidb-1.0.0.tgz 50277 B, SHA-256 caf54ede6aa821f99269b4df67dfb91c202b6d6e1a1afbf977a2096956abfa6b"
+    },
+    {
+      "id": "install",
+      "status": "pass",
+      "detail": "installed the packed tarball into a clean consumer"
+    },
+    {
+      "id": "identity-and-license",
+      "status": "pass",
+      "detail": "koidb@1.0.0 MIT license present"
+    },
+    {
+      "id": "zero-runtime-dependencies",
+      "status": "pass",
+      "detail": "dependencies {} and no peer dependencies"
+    },
+    {
+      "id": "engines",
+      "status": "pass",
+      "detail": "node >=20"
+    },
+    {
+      "id": "node-18-rejected",
+      "status": "pass",
+      "detail": "a manifest declaring node >=18 is rejected"
+    },
+    {
+      "id": "exports-and-declarations",
+      "status": "pass",
+      "detail": "core and koidb/offline expose runtime and declarations"
+    },
+    {
+      "id": "dist-isolation",
+      "status": "pass",
+      "detail": "24 JavaScript files use only relative imports and no Node/eval"
+    },
+    {
+      "id": "documents",
+      "status": "pass",
+      "detail": "security, changelog, migration, and support documents are packaged"
+    },
+    {
+      "id": "node-consumer",
+      "status": "pass",
+      "detail": "Node ESM imported koidb and koidb/offline from the tarball"
+    },
+    {
+      "id": "declarations",
+      "status": "pass",
+      "detail": "TypeScript resolved core and offline declarations from the tarball"
+    },
+    {
+      "id": "browser-consumer",
+      "status": "pass",
+      "detail": "Chromium imported both entries and ran 5 checks ({\"ok\":true,\"checks\":5,\"indexedDB\":true,\"locks\":true,\"persistApi\":true,\"strictDurability\":true})"
+    },
+    {
+      "id": "core-size",
+      "status": "pass",
+      "detail": "5319 B of 10240 B (minified 16767 B)"
+    },
+    {
+      "id": "optional-size",
+      "status": "pass",
+      "detail": "12220 B (minified 42080 B), reported without a budget"
+    }
+  ],
+  "sizes": [
+    {
+      "entry": "koidb",
+      "minifiedBytes": 16767,
+      "gzipBytes": 5319,
+      "budgetBytes": 10240,
+      "withinBudget": true
+    },
+    {
+      "entry": "koidb/offline",
+      "minifiedBytes": 42080,
+      "gzipBytes": 12220,
+      "budgetBytes": null,
+      "withinBudget": null
+    }
+  ],
+  "failure": null,
+  "commands": [
+    "npm pack --json --pack-destination <tmp>/pack",
+    "npm install --no-audit --no-fund <tarball>",
+    "node consumer.mjs",
+    "tsc -p consumer/tsconfig.json",
+    "esbuild bundle + gzip -9 of dist/index.js and dist/offline/index.js",
+    "Playwright Chromium browser consumer from the installed tarball"
+  ]
+}

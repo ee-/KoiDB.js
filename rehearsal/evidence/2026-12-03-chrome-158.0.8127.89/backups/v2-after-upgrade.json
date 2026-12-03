@@ -1,0 +1,82 @@
+{
+  "format": "koidb-backup",
+  "formatVersion": 2,
+  "exportedAt": "2026-12-03T00:49:20.359Z",
+  "database": {
+    "formatVersion": 2,
+    "dbId": "5de6219f-77a7-4a8e-aed0-47cf1efd10ec",
+    "name": "rehearsal-upgrade",
+    "collections": [
+      "orders",
+      "inventory"
+    ],
+    "sequences": {
+      "orders": 3,
+      "inventory": 2
+    },
+    "version": 2,
+    "createdAt": "2026-12-03T00:49:20.157Z"
+  },
+  "records": [
+    {
+      "collection": "orders",
+      "sequence": 0,
+      "id": "u-1",
+      "value": {
+        "id": "u-1",
+        "status": "open",
+        "amount": 430,
+        "note": "Legacy packaging"
+      },
+      "checksum": "4dc8cdf1f23d3086e0b5b2d0d1b7aa06c9291d8c6aadeef8922e3908f5a60ee5"
+    },
+    {
+      "collection": "orders",
+      "sequence": 1,
+      "id": "u-2",
+      "value": {
+        "id": "u-2",
+        "status": "paid",
+        "amount": 180,
+        "note": "Legacy labels"
+      },
+      "checksum": "559732abe16230ea31f465df5c7ec9cbb7c4866b9bd4af269f039990706d586d"
+    },
+    {
+      "collection": "orders",
+      "sequence": 2,
+      "id": "u-3",
+      "value": {
+        "id": "u-3",
+        "status": "open",
+        "amount": 310,
+        "note": "Legacy film"
+      },
+      "checksum": "ce7f71e6da0151c800b3d6326ca1d8f35f453921eb47e7443158b07f8bc2585a"
+    },
+    {
+      "collection": "inventory",
+      "sequence": 0,
+      "id": "tape",
+      "value": {
+        "id": "tape",
+        "quantity": 20
+      },
+      "checksum": "fd2e4b8264564bef18ab71634a788db46c754ec43950da1ab4647fec7fa9a862"
+    },
+    {
+      "collection": "inventory",
+      "sequence": 1,
+      "id": "labels",
+      "value": {
+        "id": "labels",
+        "quantity": 50
+      },
+      "checksum": "71062ac4219229815adc23fda29b588cf4538ef82d60ea8800baf77f153ca6f4"
+    }
+  ],
+  "checksum": {
+    "algorithm": "SHA-256",
+    "value": "237543b312c26ab189240f011c1cf9d923316bc996518c9e5cf8acbd6bf7a50f"
+  }
+}
