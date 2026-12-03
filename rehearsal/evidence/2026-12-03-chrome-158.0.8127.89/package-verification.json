@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "ticket": 17,
-  "generatedAt": "2026-12-03T00:20:47.576Z",
+  "generatedAt": "2026-12-03T00:21:57.873Z",
   "commit": {
-    "sha": "03282a3726165f818cb4384450564d541ed3f725",
+    "sha": "94a0c8eddb97fd0ebcd493ec4b56d2d339962734",
     "dirty": false,
     "dirtyFiles": []
   },
@@ -17,8 +17,8 @@
     "name": "koidb",
     "version": "1.0.0",
     "filename": "koidb-1.0.0.tgz",
-    "sha256": "0f67cb4947f7a0f979df2cd4073baf40f18798bdd6b44fba59d1797283042425",
-    "bytes": 50185,
+    "sha256": "b1a1c36d6aa906318cb27fbcfba10973c631a349f2a46f12946d157774ebbbe7",
+    "bytes": 50244,
     "files": [
       "CHANGELOG.md",
       "LICENSE",
@@ -81,7 +81,7 @@
     {
       "id": "pack",
       "status": "pass",
-      "detail": "koidb-1.0.0.tgz 50185 B, SHA-256 0f67cb4947f7a0f979df2cd4073baf40f18798bdd6b44fba59d1797283042425"
+      "detail": "koidb-1.0.0.tgz 50244 B, SHA-256 b1a1c36d6aa906318cb27fbcfba10973c631a349f2a46f12946d157774ebbbe7"
     },
     {
       "id": "install",

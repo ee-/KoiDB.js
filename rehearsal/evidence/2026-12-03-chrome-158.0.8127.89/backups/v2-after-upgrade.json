@@ -1,10 +1,10 @@
 {
   "format": "koidb-backup",
   "formatVersion": 2,
-  "exportedAt": "2026-12-03T00:20:14.792Z",
+  "exportedAt": "2026-12-03T00:22:09.985Z",
   "database": {
     "formatVersion": 2,
-    "dbId": "b8407557-dd75-404f-8754-4f2da99109f7",
+    "dbId": "353f462c-a400-41f3-9775-9f68c5d43b1e",
     "name": "rehearsal-upgrade",
     "collections": [
       "orders",
@@ -15,7 +15,7 @@
       "inventory": 2
     },
     "version": 2,
-    "createdAt": "2026-12-03T00:20:14.564Z"
+    "createdAt": "2026-12-03T00:22:09.772Z"
   },
   "records": [
     {
@@ -77,6 +77,6 @@
   ],
   "checksum": {
     "algorithm": "SHA-256",
-    "value": "7ebc1eea498f13959fcbd3a0df7f3298f0f8050860ff24093e17b3341e487c90"
+    "value": "04f15c16c28d4c29f6e9f965e5786d8e197861a393c71ea09636d387786da76e"
   }
 }

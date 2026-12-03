@@ -1,9 +1,9 @@
 {
   "format": "koidb-backup",
   "formatVersion": 1,
-  "exportedAt": "2026-12-03T00:20:16.230Z",
+  "exportedAt": "2026-12-03T00:22:11.335Z",
   "database": {
-    "dbId": "24fee0e1-4e93-4cff-b6c9-a8b982d6c0c7",
+    "dbId": "ee457c5e-bc45-4c9b-a7c8-d6e32cbab598",
     "name": "rehearsal-interrupt",
     "collections": [
       "orders",
@@ -14,7 +14,7 @@
       "inventory": 2
     },
     "version": 2,
-    "createdAt": "2026-12-03T00:20:15.581Z"
+    "createdAt": "2026-12-03T00:22:10.676Z"
   },
   "records": [
     {
@@ -71,6 +71,6 @@
   ],
   "checksum": {
     "algorithm": "SHA-256",
-    "value": "7afc25de7baa7cfccd8f9f28be21ce5d2b30d1d64507c377de035012b4a3ebf6"
+    "value": "63b60f79844a02f715c7602b46a5ef0219142ad1e7c5d038352b4c91c6de8704"
   }
 }
