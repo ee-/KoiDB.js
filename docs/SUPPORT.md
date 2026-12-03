@@ -10,7 +10,7 @@ makes the tag and npm publication decision. Security reports go to
 ## Support matrix
 
 bananaDB has two modes. The in-memory core is synchronous and dependency-free.
-The optional `bananadb/offline` entry is a durable single-writer browser database
+The optional `@ee-/bananadb/offline` entry is a durable single-writer browser database
 and is supported only in the environments below.
 
 | Surface | Status | Tested environment | Evidence |

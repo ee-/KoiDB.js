@@ -66,7 +66,7 @@ try {
   );
   await writeFile(
     join(consumer, "consumer.mjs"),
-    `import { createDb } from "bananadb";
+    `import { createDb } from "@ee-/bananadb";
 import {
   BACKUP_FORMAT_VERSION,
   FORMAT_VERSION,
@@ -78,7 +78,7 @@ import {
   probeOfflineSupport,
   readMigrationRecovery,
   restoreBackup,
-} from "bananadb/offline";
+} from "@ee-/bananadb/offline";
 
 const db = createDb();
 const orders = db.createCollection("orders");
@@ -279,7 +279,7 @@ console.log("pack-consumer-node: ok");
   type Query,
   type Range,
   type Transaction,
-} from "bananadb";
+} from "@ee-/bananadb";
 import {
   BACKUP_FORMAT_VERSION,
   FORMAT_VERSION,
@@ -288,12 +288,12 @@ import {
   clearMigrationRecovery,
   readMigrationRecovery,
   restoreBackup,
-} from "bananadb/offline";
+} from "@ee-/bananadb/offline";
 import type {
   OfflineBackup,
   OfflineDatabase,
   OfflineSupport,
-} from "bananadb/offline";
+} from "@ee-/bananadb/offline";
 
 interface Order {
   readonly id: string;
@@ -406,7 +406,7 @@ export {};
     encoding: "utf8",
   });
 
-  const installedDirectory = join(consumer, "node_modules/bananadb");
+  const installedDirectory = join(consumer, "node_modules/@ee-/bananadb");
   const installedManifest = JSON.parse(
     await readFile(join(installedDirectory, "package.json"), "utf8"),
   ) as {
@@ -491,7 +491,7 @@ export {};
       "--entry",
       packedOfflineEntry,
       "--label",
-      "packed bananadb/offline",
+      "packed @ee-/bananadb/offline",
     ],
     { cwd: root, encoding: "utf8", timeout: 10 * 60 * 1000 },
   );

@@ -1070,11 +1070,11 @@ async function main(): Promise<void> {
           logLevel: "silent",
         });
         const inputs = Object.keys(result.metafile?.inputs ?? {});
-        if (!inputs.some((input) => input.includes("node_modules/bananadb/dist/offline/index.js"))) {
-          throw new Error("The app bundle did not resolve bananadb/offline from the installed tarball");
+        if (!inputs.some((input) => input.includes("node_modules/@ee-/bananadb/dist/offline/index.js"))) {
+          throw new Error("The app bundle did not resolve @ee-/bananadb/offline from the installed tarball");
         }
-        if (!inputs.some((input) => input.includes("node_modules/bananadb/dist/"))) {
-          throw new Error("The app bundle has no packed bananadb entry");
+        if (!inputs.some((input) => input.includes("node_modules/@ee-/bananadb/dist/"))) {
+          throw new Error("The app bundle has no packed @ee-/bananadb entry");
         }
         if (inputs.some((input) => input.includes("/src/"))) {
           throw new Error("The app bundle resolved source files instead of the packed dist");
@@ -1095,7 +1095,7 @@ async function main(): Promise<void> {
           filename: manifest.filename,
           sha256: sha256(tarballBytes),
           bytes: tarballBytes.byteLength,
-          bundleInputs: inputs.filter((input) => input.includes("bananadb")),
+          bundleInputs: inputs.filter((input) => input.includes("@ee-/bananadb")),
         };
       },
     );

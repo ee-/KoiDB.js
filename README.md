@@ -6,10 +6,10 @@ typed records in named collections and reads them by business key.
 ## Install
 
 ```sh
-npm install bananadb
+npm install @ee-/bananadb
 ```
 
-bananaDB is the project formerly named KoiDB.js. The `bananadb` package
+bananaDB is the project formerly named KoiDB.js. The `@ee-/bananadb` package
 name is used by this release candidate. Publication is paused.
 
 The package is ESM only and ships its TypeScript declarations. It has no runtime
@@ -18,7 +18,7 @@ dependencies and does not use Node built-ins, `eval`, or `new Function`.
 ## Usage
 
 ```ts
-import { createDb } from "bananadb";
+import { createDb } from "@ee-/bananadb";
 
 interface Order {
   readonly id: string;
@@ -184,7 +184,7 @@ symbol keys, and invalid ids.
 
 ## Offline (browser, optional)
 
-`bananadb/offline` is a separate entry point for a durable single-writer database.
+`@ee-/bananadb/offline` is a separate entry point for a durable single-writer database.
 It requires a secure context and a tested desktop Chromium; other engines must
 pass the same capability matrix before they are supported. The in-memory API is
 unchanged and remains dependency-free.
@@ -195,7 +195,7 @@ import {
   openOfflineDb,
   probeOfflineSupport,
   restoreBackup,
-} from "bananadb/offline";
+} from "@ee-/bananadb/offline";
 
 const support = await probeOfflineSupport();
 if (
@@ -281,7 +281,7 @@ Downgrade is refused: a v1 client opening a v2 database reports
 delete, recreate, or downgrade it. Current clients read v1 only to migrate and
 never write it. `FORMAT_VERSION` (2), `LEGACY_FORMAT_VERSION` (1),
 `BACKUP_FORMAT_VERSION` (2), and `OFFLINE_ERROR_CODES` are exported from
-`bananadb/offline`; error codes are `capability`, `permission`, `busy`,
+`@ee-/bananadb/offline`; error codes are `capability`, `permission`, `busy`,
 `not_found`, `already_exists`, `format_too_new`, `corruption`, `quota`, and
 `conflict`.
 
@@ -301,7 +301,7 @@ import {
   clearMigrationRecovery,
   readMigrationRecovery,
   restoreBackup,
-} from "bananadb/offline";
+} from "@ee-/bananadb/offline";
 
 const recovery = await readMigrationRecovery("orders");
 if (recovery) {
