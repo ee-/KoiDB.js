@@ -3,7 +3,7 @@
 This directory holds a small, real application used for the bananaDB 1.0
 release rehearsal. It is not a demo that reads `src/` directly: the driver packs
 the package with `npm pack`, installs the tarball into a clean consumer, and
-bundles `app.js` against the installed `bananadb/offline` entry. If the published
+bundles `app.js` against the installed `@ee-/bananadb/offline` entry. If the published
 entry fails to load, the rehearsal fails.
 
 This is project-built engineering evidence. It is not a third-party
@@ -74,7 +74,7 @@ upgrade step.
 
 1. **Fixture provenance.** The driver hashes `test/fixtures/offline-v1/v1-client.iife.js`,
    `rc1-db.json`, and `rc1-backup.json` and compares them with
-   `provenance.json`. The fixture was produced by the real `bananadb@1.0.0-rc.1`
+   `provenance.json`. The fixture was produced by the real `koidb@1.0.0-rc.1`
    client at commit `08d451960fa2cbb4f1ddb0bc0f25d71aa1f30b76`.
 2. **Old-version phase.** A page loads the frozen rc.1 client, creates
    a `rehearsal-upgrade` v1 database with `orders` and `inventory`, runs two v1

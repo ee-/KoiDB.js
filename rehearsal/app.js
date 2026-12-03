@@ -5,7 +5,7 @@ import {
   probeOfflineSupport,
   readMigrationRecovery,
   restoreBackup,
-} from "bananadb/offline";
+} from "@ee-/bananadb/offline";
 
 const $ = (id) => document.getElementById(id);
 
