@@ -25,8 +25,8 @@ and is supported only in the environments below.
 
 A secure context is required for offline mode: HTTPS, or a loopback origin such
 as `http://127.0.0.1` during development. `probeOfflineSupport()` reports
-IndexedDB, Web Locks, the Persistent Storage API, persistent status, and strict
-IndexedDB durability. `createOfflineDb` and `openOfflineDb` request persistent
+IndexedDB, Web Locks, the Persistent Storage API, persistent status, strict
+IndexedDB durability, and Web Crypto checksum capability. `createOfflineDb` and `openOfflineDb` request persistent
 storage and require strict durability; if the browser denies either, they fail
 with `permission` or `capability` and do not create a database.
 
@@ -61,17 +61,22 @@ with `permission` or `capability` and do not create a database.
   export. Restore needs enough free space for a second full copy until the old
   database is deleted, and it requires an unused destination name.
 - **A hard kill during restore can leave an empty destination.** It has the
-  version-1 stores but no metadata, so a same-name retry reports
-  `already_exists`. Remove that record-free database with browser site-data or
+  v2 stores but no metadata, so a same-name retry reports `already_exists`. Remove that record-free database with browser site-data or
   IndexedDB tooling, then retry. Ordinary validation, quota, and transaction
   failures are cleaned up by `restoreBackup` itself.
-- **The 1.0 offline format is the first released format.** Pre-release candidate
-  databases are not a compatibility promise; see [`MIGRATION.md`](../MIGRATION.md).
-  The old-candidate upgrade rehearsal is issue #16.
-- **The interactive p99 release gate is pending.** Issue #15 covers incremental
-  maintenance of the top 50 over 100,000 orders and the five-round p99 evidence.
-  No 1.0 release claim should be made until that gate and the upgrade gate are
-  recorded in [`RELEASE-GATES.md`](https://github.com/ee-/KoiDB.js/blob/main/docs/RELEASE-GATES.md).
+- **The current database format is v2; v1 is read-only upgrade input.** A real
+  `1.0.0-rc.1` fixture and frozen client are rehearsed: opening v1 in the
+  current client migrates it atomically to v2, and a v1 client refuses the v2
+  database or backup as `format_too_new`. See [`MIGRATION.md`](../MIGRATION.md).
+- **Migration needs space for a full v1 recovery copy.** `openOfflineDb` writes
+  a standard v1 backup to `koidb-recovery:${name}` before rewriting records and
+  removes it only after the v2 snapshot verifies. A quota failure or interruption
+  leaves the v1 database intact and a restorable copy; `readMigrationRecovery`
+  and `restoreBackup` are the documented recovery path.
+- **The ordered top-50 gate passes.** Five quiet rounds over 100,000 orders
+  recorded per-round p99 **0.0646–0.0927 ms** and pooled p99 **0.0781 ms**
+  against the <16 ms gate and the 1 ms stretch, at a median **51,566
+  updates/s**. See `bench/TOP50.md` and `bench/results/top50.json`.
 
 ## Error handling guide
 

@@ -6,10 +6,10 @@ All notable changes to KoiDB.js are recorded here. The format follows
 
 ## 1.0.0 — Unreleased
 
-The 1.0.0 release is prepared but not released until the gates in
-[`docs/RELEASE-GATES.md`](https://github.com/ee-/KoiDB.js/blob/main/docs/RELEASE-GATES.md) pass and the release owner
-approves. The current candidate package is `1.0.0-rc.2`; no 1.0.0 tag or npm
-publication has been made from this tree.
+The 1.0.0 release is prepared and every gate in
+[`docs/RELEASE-GATES.md`](https://github.com/ee-/KoiDB.js/blob/main/docs/RELEASE-GATES.md)
+has recorded evidence. The package version is `1.0.0`; the release owner has
+not yet tagged or published it from this tree.
 
 ### Added
 
@@ -22,6 +22,9 @@ publication has been made from this tree.
 - Typed range predicates through `collection.range` and `query.range`, with an
   optional lazy per-collection secondary index for `range(...).orderBy(same
   field)` queries. Indexed and full-scan paths return identical results.
+- Incremental ordered top-K maintenance for ordered `limit` queries and
+  subscriptions, using the shared range index and bounded array maintenance.
+  Every result is checked against full re-execution and an independent model.
 - `koidb/offline`: an optional durable browser database with explicit
   `createOfflineDb` and `openOfflineDb`, IndexedDB storage, strict-durability
   readwrite commits, persistent-storage probing, and a single exclusive writer
@@ -58,9 +61,9 @@ publication has been made from this tree.
   longer depends on id ordering.
 - A data-changing batch costs O(total rows in the touched collections); direct
   one-write operations remain O(1).
-- The recorded core ESM gzip size grew with range queries and subscriptions;
-  `npm run verify:release` measures the current packed entry against the
-  10,240-byte budget.
+- The core ESM gzip entry is **5,305 B** of the 10,240-byte budget after
+  range queries, subscriptions, and incremental top-K. `koidb/offline` is
+  reported separately at 12,223 B gzip.
 
 ### Compatibility
 

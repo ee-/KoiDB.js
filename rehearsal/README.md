@@ -63,33 +63,46 @@ default deletes them.
    subscription snapshot. Re-export and compare the restored records with the
    source backup.
 
-## Upgrade slot (#16)
+## Upgrade and interrupted-migration rehearsal (#16)
 
-The old-candidate upgrade step is deliberately pending, not simulated. After
-issue #16 produces a fixture from the preceding candidate build, run the driver
-with one of:
+Every run now includes the real upgrade phase; there is no pending or simulated
+upgrade step.
 
-```sh
-# A full Chromium profile containing the candidate database.
-npm run test:rehearsal -- --channel chrome \
-  --upgrade-profile /path/to/candidate-profile \
-  --upgrade-db orders \
-  --upgrade-expect /path/to/expected.json
+1. **Fixture provenance.** The driver hashes `test/fixtures/offline-v1/v1-client.iife.js`,
+   `rc1-db.json`, and `rc1-backup.json` and compares them with
+   `provenance.json`. The fixture was produced by the real `koidb@1.0.0-rc.1`
+   client at commit `08d451960fa2cbb4f1ddb0bc0f25d71aa1f30b76`.
+2. **Old-version phase.** A page loads the frozen rc.1 client, creates
+   a `rehearsal-upgrade` v1 database with `orders` and `inventory`, runs two v1
+   batches, exports the v1 backup, and closes. The evidence records the v1
+   version, sequence counters, record order, and backup hash.
+3. **Candidate migration.** The candidate app opens the same profile and
+   network origin, opens the same database, and migrates v1 to v2. The driver
+   verifies `formatVersion: 2`, the committed version, `dbId`, `createdAt`,
+   collection order, every record/value/sequence, the v2 backup checksum,
+   `orders`/`inventory` subscription rows, and that the retained recovery copy
+   was cleared.
+4. **Fixture backup restore.** The checked-in `rc1-backup.json` is restored
+   through the app's restore form. The app's second collection is derived from
+   the database metadata, so the fixture's `orders`/`stock` database is rendered
+   while the app remains the same application.
+5. **Downgrade refusal.** The frozen rc.1 client attempts to open the v2
+   database and restore the v2 backup. Both must report `format_too_new`
+   (`OfflineFormatTooNewError`). The candidate reopens the database and verifies
+   it was not changed.
+6. **Interrupted migration.** A fresh v1 database is opened in a page whose
+   `IDBObjectStore.put` is held at the `meta` boundary. The page is terminated
+   before the migration transaction completes. The driver then:
+   - verifies the v1 database is still intact with the frozen v1 client;
+   - reads the retained v1 recovery backup through
+     `readMigrationRecovery(name)` and records it as evidence;
+   - restores that recovery backup through the app into a new v2 database and
+     compares every record, sequence, and version;
+   - retries the original v1 database, verifies the v2 migration, and confirms
+     the recovery copy is gone.
 
-# Or a candidate backup JSON.
-npm run test:rehearsal -- --channel chrome \
-  --upgrade-backup /path/to/candidate-backup.json \
-  --upgrade-expect /path/to/expected.json
-```
-
-`--upgrade-expect` is required. It is a JSON object with any of `dbId`,
-`version`, `collections`, `orders`, and `inventory`. `orders` and `inventory` are
-the exact ordered subscription rows expected from the old data. The driver opens
-the profile database or restores the backup, compares the supplied facts, then
-exports a post-upgrade backup and records its hash. Without these flags the
-summary records the step as `pending` with the #16 reason; it never reports a
-fake pass.
-
-The profile fixture must be a closed Chromium profile created by the candidate
-build on the same origin. The driver copies it before launching, so the original
-fixture is not modified.
+Evidence files include `backups/v1-source-backup.json`,
+`backups/v2-after-upgrade.json`, `backups/recovery-interrupted.json`, and the
+fixture-restored export, plus screenshots `10` through `14`. `summary.json`
+contains the fixture provenance, v1/v2 metadata, sequence counters, record
+lists, downgrade error codes, and the interrupted-recovery facts.

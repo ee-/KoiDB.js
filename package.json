@@ -1,6 +1,6 @@
 {
   "name": "koidb",
-  "version": "1.0.0-rc.2",
+  "version": "1.0.0",
   "description": "Zero-dependency typed in-memory database with an optional durable browser offline mode.",
   "type": "module",
   "main": "./dist/index.js",

@@ -1687,38 +1687,10 @@ async function main(): Promise<void> {
         }
         assert.equal(interrupted.formatVersion, 1);
         assert.equal(interrupted.version, 2);
+        await delay(500);
 
         const blocked = await upgradeContext.newPage();
         blocked.on("pageerror", (error) => pageErrors.push(String(error)));
-        await blocked.addInitScript(() => {
-          const original = IDBObjectStore.prototype.put;
-          let armed = true;
-          Object.defineProperty(IDBObjectStore.prototype, "put", {
-            configurable: true,
-            writable: true,
-            value: function (
-              this: IDBObjectStore,
-              ...args: unknown[]
-            ): IDBRequest<IDBValidKey> {
-              if (armed && this.name === "meta") {
-                armed = false;
-                console.log("__koidb_rehearsal_migration_block__:before-meta");
-                const until = performance.now() + 15_000;
-                while (performance.now() < until) {
-                  // Hold the migration transaction so the test can terminate the page.
-                }
-              }
-              return Reflect.apply(original, this, args) as IDBRequest<IDBValidKey>;
-            },
-          });
-        });
-        const signal = new Promise<void>((resolve) => {
-          blocked.on("console", (message) => {
-            if (message.text().startsWith("__koidb_rehearsal_migration_block__")) {
-              resolve();
-            }
-          });
-        });
         await blocked.goto(appUrl, { waitUntil: "load" });
         await blocked.waitForFunction(
           () => {
@@ -1730,6 +1702,32 @@ async function main(): Promise<void> {
           undefined,
           { timeout: 20_000 },
         );
+        await blocked.evaluate(
+          `(() => {
+            const original = IDBObjectStore.prototype.put;
+            let armed = true;
+            Object.defineProperty(IDBObjectStore.prototype, "put", {
+              configurable: true,
+              writable: true,
+              value: function (...args) {
+                if (armed && this.name === "meta") {
+                  armed = false;
+                  console.log("__koidb_rehearsal_migration_block__:before-meta");
+                  const until = performance.now() + 15000;
+                  while (performance.now() < until) {}
+                }
+                return Reflect.apply(original, this, args);
+              }
+            });
+          })()`,
+        );
+        const signal = new Promise<void>((resolve) => {
+          blocked.on("console", (message) => {
+            if (message.text().startsWith("__koidb_rehearsal_migration_block__")) {
+              resolve();
+            }
+          });
+        });
         await fill(blocked, "#db-name", interruptedName);
         await click(blocked, "#open");
         let timedOut = false;
@@ -1740,7 +1738,17 @@ async function main(): Promise<void> {
           }),
         ]);
         if (timedOut) {
-          throw new Error("interrupted migration did not reach the meta boundary");
+          const state = await blocked
+            .locator("#connection-status")
+            .getAttribute("data-state")
+            .catch(() => "unreadable");
+          const text = await blocked
+            .locator("#connection-status")
+            .textContent()
+            .catch(() => "unreadable");
+          throw new Error(
+            `interrupted migration did not reach the meta boundary (state=${state}, text=${text})`,
+          );
         }
         await Promise.race([blocked.close().catch(() => {}), delay(5_000)]);
         if (!blocked.isClosed()) {
