@@ -1,4 +1,3 @@
-import type { CommitChanges, RowDelta } from "../internal.js";
 import { applyPatch, rowsEqual } from "../internal.js";
 import { QueryImpl } from "../query.js";
 import type { CollectionRecord, Key, Query, Range, Row } from "../types.js";

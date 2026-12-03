@@ -145,7 +145,10 @@ or notifies subscribers.
   `formatVersion` is authoritative. New v2 databases use schema version 2.
 - A hard kill during restore can leave a stores-only destination requiring
   manual site-data removal before retrying the same name.
-- Backup checksums authenticate content, not identity; they are not signatures.
+- Backup checksums detect accidental changes to the backup content.
+- Early v2 databases acquire a live record count when first opened by this
+  version. Their existing per-record checksums verify the surviving rows.
+  Missing rows from before that first open cannot be inferred.
 - Browser data eviction or device loss still requires a site-outside backup.
 - Migration interruption verification uses real page termination at each
   recovery/meta/cleanup boundary plus typed quota/abort failures. The
