@@ -21,6 +21,20 @@ async function bundleKoi(): Promise<string> {
   return result.outputFiles[0]!.text;
 }
 
+async function bundleOffline(): Promise<string> {
+  const result = await build({
+    entryPoints: [join(root, "src/offline/index.ts")],
+    bundle: true,
+    minify: true,
+    format: "esm",
+    platform: "browser",
+    target: ["es2022"],
+    write: false,
+    alias: { fs: fsStub },
+  });
+  return result.outputFiles[0]!.text;
+}
+
 async function bundleLoki(): Promise<string> {
   const result = await build({
     stdin: {
@@ -48,12 +62,18 @@ function gzipBytes(code: string): number {
 // entry and is reported separately (see bench/release-size.ts).
 export async function measureSizes(): Promise<SizeInfo[]> {
   const koi = await bundleKoi();
+  const offline = await bundleOffline();
   const loki = await bundleLoki();
   return [
     {
       implementation: "koi",
       minifiedBytes: Buffer.byteLength(koi, "utf8"),
       gzipBytes: gzipBytes(koi),
+    },
+    {
+      implementation: "koi-offline",
+      minifiedBytes: Buffer.byteLength(offline, "utf8"),
+      gzipBytes: gzipBytes(offline),
     },
     {
       implementation: "lokijs",

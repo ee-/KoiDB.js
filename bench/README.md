@@ -17,6 +17,9 @@ npm run bench
 # Range-index read/write/memory report (ticket #14):
 npm run bench:range
 
+# Incremental ordered top-K gate (ticket #15), five fresh OS processes:
+npm run bench:top50
+
 # Five independent rounds per runtime, release summary:
 npm run bench:release
 ```
@@ -93,6 +96,10 @@ to target under ~10 minutes per runtime. Correctness checks are not reduced.
 - `bench/results/v0.1-chrome.json` — same in Chromium.
 - `bench/results/v0.1-webkit.json` — only when WebKit runs.
 - `bench/results/gaps.json` — optional-runtime measurement gaps.
+- `bench/results/top50.json` and `bench/TOP50.md` — incremental top-K spec gate,
+  a random-target arbitrary-amount write trace, per-round latencies, aggregate
+  p50/p99, throughput, memory, cold start, comparison modes, and core/optional
+  gzip sizes.
 - `bench/results/release/baseline.json` and `baseline.md` — five-round release
   aggregate, per-round raw data, spreads, retained memory, core size, and
   browser versions. `KOIDB_RELEASE_SMOKE=1` writes `smoke.json` and `smoke.md`

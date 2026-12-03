@@ -1,20 +1,29 @@
-import { rowsEqual } from "./internal.js";
+import { rowsEqual, type CommitChanges } from "./internal.js";
 import { consumeThenable, isThenable } from "./thenable.js";
 import type { Row } from "./types.js";
 import { copyRecord } from "./validate.js";
 
+/** Optional incremental delivery for supported ordered top-K queries. */
+export interface IncrementalSubscription {
+  reset(rows: readonly Row[]): void;
+  update(changes: CommitChanges): Row[] | undefined;
+}
+
 /** A query can be subscribed only when it is bound to a database. */
 export interface QuerySubscriptionHost {
+  readonly supportsIncrementalTopK?: boolean;
   subscribe(
     evaluate: () => Row[],
     listener: (rows: Row[]) => void,
     onError?: (error: unknown) => void,
+    incremental?: IncrementalSubscription,
   ): () => void;
 }
 
 interface Subscription {
   active: boolean;
   evaluate: (() => Row[]) | undefined;
+  incremental: IncrementalSubscription | undefined;
   listener: ((rows: Row[]) => void) | undefined;
   onError: ((error: unknown) => void) | undefined;
   lastResult: Row[] | undefined;
@@ -59,6 +68,7 @@ export class SubscriptionStore implements QuerySubscriptionHost {
     evaluate: () => Row[],
     listener: (rows: Row[]) => void,
     onError?: (error: unknown) => void,
+    incremental?: IncrementalSubscription,
   ): () => void {
     if (typeof listener !== "function") {
       throw new Error("Subscription listener must be a function");
@@ -71,10 +81,12 @@ export class SubscriptionStore implements QuerySubscriptionHost {
     const subscription: Subscription = {
       active: true,
       evaluate,
+      incremental,
       listener,
       onError,
       lastResult: initial,
     };
+    incremental?.reset(initial);
     this.#subscriptions.add(subscription);
 
     const outerDelivery = this.#delivering;
@@ -103,6 +115,7 @@ export class SubscriptionStore implements QuerySubscriptionHost {
     subscription.active = false;
     this.#subscriptions.delete(subscription);
     subscription.evaluate = undefined;
+    subscription.incremental = undefined;
     subscription.listener = undefined;
     subscription.onError = undefined;
     subscription.lastResult = undefined;
@@ -120,7 +133,7 @@ export class SubscriptionStore implements QuerySubscriptionHost {
   }
 
   /** Called once for each data-changing commit, after its state is published. */
-  publish(): void {
+  publish(changes?: CommitChanges): void {
     const notifications: PendingNotification[] = [];
     for (const subscription of this.#subscriptions) {
       if (!subscription.active) continue;
@@ -129,7 +142,24 @@ export class SubscriptionStore implements QuerySubscriptionHost {
 
       let result: Row[];
       try {
-        result = evaluate();
+        const incremental = subscription.incremental;
+        if (incremental !== undefined && changes !== undefined) {
+          let updated: Row[] | undefined;
+          try {
+            updated = incremental.update(changes);
+          } catch {
+            updated = undefined;
+          }
+          if (updated === undefined) {
+            result = evaluate();
+            incremental.reset(result);
+          } else {
+            result = updated;
+          }
+        } else {
+          result = evaluate();
+          incremental?.reset(result);
+        }
       } catch (error) {
         reportError(subscription, error);
         continue;
