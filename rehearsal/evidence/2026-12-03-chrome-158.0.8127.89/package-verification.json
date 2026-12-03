@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "ticket": 17,
-  "generatedAt": "2026-12-02T22:56:16.353Z",
+  "generatedAt": "2026-12-03T00:20:47.576Z",
   "commit": {
-    "sha": "dd5e25ebce005271542f47d389a0f27bcd5655a5",
+    "sha": "03282a3726165f818cb4384450564d541ed3f725",
     "dirty": false,
     "dirtyFiles": []
   },
@@ -17,8 +17,8 @@
     "name": "koidb",
     "version": "1.0.0",
     "filename": "koidb-1.0.0.tgz",
-    "sha256": "a153f359ff917d224fa3ecd83a28e52a8480ace0f00d15a5a386416678d7ed34",
-    "bytes": 42488,
+    "sha256": "0f67cb4947f7a0f979df2cd4073baf40f18798bdd6b44fba59d1797283042425",
+    "bytes": 50185,
     "files": [
       "CHANGELOG.md",
       "LICENSE",
@@ -35,6 +35,8 @@
       "dist/internal.js",
       "dist/offline/backup.d.ts",
       "dist/offline/backup.js",
+      "dist/offline/checksum.d.ts",
+      "dist/offline/checksum.js",
       "dist/offline/collection.d.ts",
       "dist/offline/collection.js",
       "dist/offline/commit-bus.d.ts",
@@ -43,6 +45,8 @@
       "dist/offline/errors.js",
       "dist/offline/index.d.ts",
       "dist/offline/index.js",
+      "dist/offline/migration.d.ts",
+      "dist/offline/migration.js",
       "dist/offline/store.d.ts",
       "dist/offline/store.js",
       "dist/offline/transaction.d.ts",
@@ -51,6 +55,8 @@
       "dist/offline/types.js",
       "dist/order.d.ts",
       "dist/order.js",
+      "dist/predicate.d.ts",
+      "dist/predicate.js",
       "dist/query.d.ts",
       "dist/query.js",
       "dist/range-index.d.ts",
@@ -59,6 +65,8 @@
       "dist/subscription.js",
       "dist/thenable.d.ts",
       "dist/thenable.js",
+      "dist/top-k.d.ts",
+      "dist/top-k.js",
       "dist/transaction.d.ts",
       "dist/transaction.js",
       "dist/types.d.ts",
@@ -73,7 +81,7 @@
     {
       "id": "pack",
       "status": "pass",
-      "detail": "koidb-1.0.0.tgz 42488 B, SHA-256 a153f359ff917d224fa3ecd83a28e52a8480ace0f00d15a5a386416678d7ed34"
+      "detail": "koidb-1.0.0.tgz 50185 B, SHA-256 0f67cb4947f7a0f979df2cd4073baf40f18798bdd6b44fba59d1797283042425"
     },
     {
       "id": "install",
@@ -103,7 +111,7 @@
     {
       "id": "dist-isolation",
       "status": "pass",
-      "detail": "20 JavaScript files use only relative imports and no Node/eval"
+      "detail": "24 JavaScript files use only relative imports and no Node/eval"
     },
     {
       "id": "documents",
@@ -128,26 +136,26 @@
     {
       "id": "core-size",
       "status": "pass",
-      "detail": "4632 B of 10240 B (minified 14659 B)"
+      "detail": "5319 B of 10240 B (minified 16767 B)"
     },
     {
       "id": "optional-size",
       "status": "pass",
-      "detail": "10273 B (minified 34906 B), reported without a budget"
+      "detail": "12220 B (minified 42080 B), reported without a budget"
     }
   ],
   "sizes": [
     {
       "entry": "koidb",
-      "minifiedBytes": 14659,
-      "gzipBytes": 4632,
+      "minifiedBytes": 16767,
+      "gzipBytes": 5319,
       "budgetBytes": 10240,
       "withinBudget": true
     },
     {
       "entry": "koidb/offline",
-      "minifiedBytes": 34906,
-      "gzipBytes": 10273,
+      "minifiedBytes": 42080,
+      "gzipBytes": 12220,
       "budgetBytes": null,
       "withinBudget": null
     }

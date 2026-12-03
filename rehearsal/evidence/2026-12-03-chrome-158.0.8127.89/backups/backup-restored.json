@@ -1,9 +1,10 @@
 {
   "format": "koidb-backup",
-  "formatVersion": 1,
-  "exportedAt": "2026-12-02T22:56:22.466Z",
+  "formatVersion": 2,
+  "exportedAt": "2026-12-03T00:20:13.650Z",
   "database": {
-    "dbId": "6c96298a-f560-4313-93ab-74d3bc7ec9a4",
+    "formatVersion": 2,
+    "dbId": "22ab7470-c7c0-4c0b-8fb4-577c17e2bc14",
     "name": "rehearsal-orders",
     "collections": [
       "orders",
@@ -14,7 +15,7 @@
       "inventory": 3
     },
     "version": 3,
-    "createdAt": "2026-12-02T22:56:18.537Z"
+    "createdAt": "2026-12-03T00:20:09.424Z"
   },
   "records": [
     {
@@ -26,7 +27,8 @@
         "status": "open",
         "amount": 430,
         "note": "Packaging tape"
-      }
+      },
+      "checksum": "b26ecc14ccfa09a57e2bad3445bc2a387a633940071b41b57e4427a71b0bcf7c"
     },
     {
       "collection": "orders",
@@ -37,7 +39,8 @@
         "status": "paid",
         "amount": 180,
         "note": "Shipping labels"
-      }
+      },
+      "checksum": "8622cb818ee891887a61d66525f1a5da3aebbd99d680eb780815e7c8216e3053"
     },
     {
       "collection": "orders",
@@ -48,7 +51,8 @@
         "status": "paid",
         "amount": 265,
         "note": "Boxes"
-      }
+      },
+      "checksum": "533dc2390ea1ac227f13859d1f8db037df97894c75025502afcc7bb4152d516b"
     },
     {
       "collection": "orders",
@@ -59,7 +63,8 @@
         "status": "backorder",
         "amount": 95,
         "note": "Bubble wrap"
-      }
+      },
+      "checksum": "1dd984c085db39a98b83d8e1cde01d37b7fb13fff33c3f20f13f47776e02ab08"
     },
     {
       "collection": "orders",
@@ -70,7 +75,8 @@
         "status": "open",
         "amount": 310,
         "note": "Stretch film"
-      }
+      },
+      "checksum": "04199dd217baea334292944d0327ee7f04bd4c53c507666bc143ac6faa04a3b0"
     },
     {
       "collection": "inventory",
@@ -79,7 +85,8 @@
       "value": {
         "id": "tape",
         "quantity": 20
-      }
+      },
+      "checksum": "fd2e4b8264564bef18ab71634a788db46c754ec43950da1ab4647fec7fa9a862"
     },
     {
       "collection": "inventory",
@@ -88,7 +95,8 @@
       "value": {
         "id": "labels",
         "quantity": 45
-      }
+      },
+      "checksum": "48ed23c220cdadf6e6a074b2d94fc6aebb7f4cafcaf54aeda074ff21c6e842f6"
     },
     {
       "collection": "inventory",
@@ -97,11 +105,12 @@
       "value": {
         "id": "boxes",
         "quantity": 10
-      }
+      },
+      "checksum": "dd5e75850a2d016b0538e939592b5b9627d3448175f3424b5afdd9a06566f1f6"
     }
   ],
   "checksum": {
     "algorithm": "SHA-256",
-    "value": "e0c94184d1b753f0997097b5a0529e795f4359f4c2f7e38966f04298bd424f54"
+    "value": "66a7ae4d4b368e4cb73a9c43936f31070a10aca4584dad0fe2ebc92bb304a1e7"
   }
 }

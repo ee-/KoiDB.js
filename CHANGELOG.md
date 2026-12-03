@@ -61,9 +61,10 @@ not yet tagged or published it from this tree.
   longer depends on id ordering.
 - A data-changing batch costs O(total rows in the touched collections); direct
   one-write operations remain O(1).
-- The core ESM gzip entry is **5,305 B** of the 10,240-byte budget after
+- The core ESM gzip entry is **5,305 B** in the top-K source measurement and
+  **5,319 B** from the packed tarball, within the 10,240-byte budget, after
   range queries, subscriptions, and incremental top-K. `koidb/offline` is
-  reported separately at 12,223 B gzip.
+  reported separately at 12,223 B source / 12,220 B packed.
 
 ### Compatibility
 
