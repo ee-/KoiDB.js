@@ -1,4 +1,4 @@
-# KoiDB.js v0.1 benchmarks
+# bananaDB v0.1 benchmarks
 
 Reproducible Node and Chromium comparison at 10,000 and 100,000 orders. The
 benchmark core in `bench/core/` is pure TypeScript with no Node built-ins and is
@@ -46,7 +46,7 @@ and the report; it is not a failure. Commands are run from the repository root.
   only the update and the post-update top-50 re-query; the pre-update top-50
   fetch/validation and the post-timing assertions run outside the timer.
 - Implementations: raw `Map`/array baseline (no validation or read copies),
-  KoiDB.js through its public API, and LokiJS 1.5.12 with
+  bananaDB through its public API, and LokiJS 1.5.12 with
   `indices: ["id"]`, `clone: true`, `disableMeta: true`.
 - Correctness runs before timing on separate instances: read values, update
   hit flags, top-50 key arrays, and sorted state digests are compared with an
@@ -102,8 +102,8 @@ to target under ~10 minutes per runtime. Correctness checks are not reduced.
   gzip sizes.
 - `bench/results/release/baseline.json` and `baseline.md` — five-round release
   aggregate, per-round raw data, spreads, retained memory, core size, and
-  browser versions. `KOIDB_RELEASE_SMOKE=1` writes `smoke.json` and `smoke.md`
-  instead and never claims a baseline. `KOIDB_RELEASE_ROUNDS` sets rounds per
+  browser versions. `BANANADB_RELEASE_SMOKE=1` writes `smoke.json` and `smoke.md`
+  instead and never claims a baseline. `BANANADB_RELEASE_ROUNDS` sets rounds per
   runtime; the default browser channel is Google Chrome Stable.
 - `bench/REPORT.md` — generated only from the JSON by `bench/report.ts`;
   rerunning the report after new results replaces it.
@@ -114,7 +114,7 @@ every round uses the canonical seed, scales, and workload/implementation matrix,
 and that browser rounds all report the same version.
 
 The differential scenario tests are separate from the benchmark suite:
-`npm run test:seeds` replays the default seeds in Node, and `KOIDB_SEEDS` can
+`npm run test:seeds` replays the default seeds in Node, and `BANANADB_SEEDS` can
 override the seed list for both `test:seeds` and `test:browser`.
 
 The candidate targets used in the report are 2,000,000 point reads/s,

@@ -1,10 +1,10 @@
 interface Window {
-  __koidbBrowser?: {
+  __bananadbBrowser?: {
     ok: boolean;
     checks: number;
     failures: string[];
   };
-  __koidbConsumer?: {
+  __bananadbConsumer?: {
     ok: boolean;
     stringKey?: string;
     numberKey?: string;

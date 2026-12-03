@@ -429,7 +429,7 @@ export interface OfflineTestApi {
 
 declare global {
   interface Window {
-    __koidbOffline?: OfflineTestApi;
+    __bananadbOffline?: OfflineTestApi;
   }
 }
 
@@ -1006,7 +1006,7 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
   let recoveryFailureInstalled = false;
 
   function blockRecoveryBoundary(label: string): void {
-    console.log(`__koidb_recovery_block__:${label}`);
+    console.log(`__bananadb_recovery_block__:${label}`);
     const until = performance.now() + 30_000;
     while (performance.now() < until) {
       // Harness-only: hold the migration task so the test can interrupt it.
@@ -1104,7 +1104,7 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
         armed = false;
         request.onsuccess = () => {
           Reflect.set(target, "__offlineMidTransactionBlocked", true);
-          console.log("__koidb_mid_transaction_blocked__");
+          console.log("__bananadb_mid_transaction_blocked__");
           const until = performance.now() + 2_000;
           while (performance.now() < until) {
             // Harness-only: keep the transaction active after one request
@@ -1143,7 +1143,7 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
 
   function blockFaultBoundary(label: FaultPutBoundary): void {
     Reflect.set(target, "__offlineFaultBoundary", label);
-    console.log(`__koidb_fault_boundary__:${label}`);
+    console.log(`__bananadb_fault_boundary__:${label}`);
     const until = performance.now() + faultBlockMs;
     while (performance.now() < until) {
       // Harness-only: hold the page task at the requested IDB boundary so the
@@ -1228,7 +1228,7 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
       if (initial) return;
       unsubscribe();
       const settled = latestPending !== null && settledBatches.has(latestPending);
-      console.log(`__koidb_fault_notified__:${db.version}:settled=${String(settled)}`);
+      console.log(`__bananadb_fault_notified__:${db.version}:settled=${String(settled)}`);
       const until = performance.now() + waitMs;
       while (performance.now() < until) {
         // Hold the page in delivery so the caller promise cannot settle.
@@ -1606,7 +1606,7 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
     return query.exec();
   }
 
-  target.__koidbOffline = {
+  target.__bananadbOffline = {
     probe() {
       return api.probeOfflineSupport();
     },

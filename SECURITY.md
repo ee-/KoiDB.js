@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-KoiDB.js 1.0.x is the supported release line. Earlier versions, including
+bananaDB 1.0.x is the supported release line. Earlier versions, including
 unreleased 0.1 and 1.0 release candidates, do not receive security fixes.
 Security fixes are made on the current release line and released as a patch
 version.
@@ -12,7 +12,7 @@ version.
 Report suspected vulnerabilities privately to **wangtianyou@gmail.com**. Do not
 open a public GitHub issue for a vulnerability. Include:
 
-- the KoiDB.js version and how it was installed;
+- the bananaDB version and how it was installed;
 - the browser and operating system, or Node version;
 - a minimal reproduction or the affected API calls;
 - the observed impact, including whether stored data could be changed, exposed,
