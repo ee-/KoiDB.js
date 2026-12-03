@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "ticket": 17,
-  "generatedAt": "2026-12-03T00:28:55.071Z",
+  "generatedAt": "2026-12-03T00:49:13.315Z",
   "commit": {
-    "sha": "e0bc3d5dcc9f412da57734f0201f11deef0cd4c9",
+    "sha": "7e26845ab202a5d55a29cc168e148c72dface459",
     "dirty": false,
     "dirtyFiles": []
   },
@@ -102,6 +102,11 @@
       "id": "engines",
       "status": "pass",
       "detail": "node >=20"
+    },
+    {
+      "id": "node-18-rejected",
+      "status": "pass",
+      "detail": "a manifest declaring node >=18 is rejected"
     },
     {
       "id": "exports-and-declarations",

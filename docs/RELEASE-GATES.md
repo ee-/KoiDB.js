@@ -10,7 +10,7 @@ perform any of those actions.
 - Parent spec: [#5](https://github.com/ee-/KoiDB.js/issues/5)
 - Release candidate main: `3208c14ace3546569f1b10ab8ef280143e6407e8`
   (`#27` on top of `#29`, `#26`, and the rest of the feature queue)
-- Clean evidence commit: `e0bc3d5dcc9f412da57734f0201f11deef0cd4c9`
+- Clean evidence commit: `7e26845ab202a5d55a29cc168e148c72dface459`
 - Package under test: `koidb@1.0.0`, tarball `koidb-1.0.0.tgz`,
   **50,277 bytes**, SHA-256
   `caf54ede6aa821f99269b4df67dfb91c202b6d6e1a1afbf977a2096956abfa6b`

@@ -1,8 +1,8 @@
 # KoiDB.js offline rehearsal
 
-- Generated: 2026-12-03T00:29:05.108Z
+- Generated: 2026-12-03T00:49:23.474Z
 - Last observed result: **passed**
-- Commit: `e0bc3d5dcc9f412da57734f0201f11deef0cd4c9`
+- Commit: `7e26845ab202a5d55a29cc168e148c72dface459`
 - Package: koidb@1.0.0, `koidb-1.0.0.tgz`, SHA-256 `caf54ede6aa821f99269b4df67dfb91c202b6d6e1a1afbf977a2096956abfa6b`
 - Browser: Chrome/158.0.8127.89 (chrome)
 - Host: darwin 25.5.0 Darwin Kernel Version 25.5.0: Tue Jun  9 22:28:34 PDT 2026; root:xnu-12377.121.10~1/RELEASE_ARM64_T6050 arm64; Node v26.14.0
@@ -11,32 +11,32 @@
 
 | Step | Result | Duration | Detail |
 | --- | --- | ---: | --- |
-| pack-and-build | passed | 617 ms |  |
+| pack-and-build | passed | 595 ms |  |
 | fixture-provenance | passed | 1 ms |  |
-| owner-profile | passed | 904 ms |  |
-| support | passed | 3 ms |  |
-| create | passed | 207 ms |  |
-| save-1 | passed | 356 ms |  |
-| save-2 | passed | 255 ms |  |
-| offline-save | passed | 223 ms |  |
-| backup-before-kill | passed | 114 ms |  |
-| kill | passed | 788 ms |  |
-| reopen-after-kill | passed | 194 ms |  |
-| takeover-busy | passed | 221 ms |  |
-| takeover | passed | 177 ms |  |
-| backup-final | passed | 101 ms |  |
-| fresh-profile | passed | 843 ms |  |
-| restore-fresh | passed | 203 ms |  |
-| upgrade-profile | passed | 611 ms |  |
-| upgrade-create-v1 | passed | 86 ms |  |
-| upgrade-migrate | passed | 268 ms |  |
-| upgrade-v1-refuse | passed | 269 ms |  |
+| owner-profile | passed | 967 ms |  |
+| support | passed | 5 ms |  |
+| create | passed | 191 ms |  |
+| save-1 | passed | 302 ms |  |
+| save-2 | passed | 256 ms |  |
+| offline-save | passed | 224 ms |  |
+| backup-before-kill | passed | 99 ms |  |
+| kill | passed | 792 ms |  |
+| reopen-after-kill | passed | 200 ms |  |
+| takeover-busy | passed | 220 ms |  |
+| takeover | passed | 125 ms |  |
+| backup-final | passed | 112 ms |  |
+| fresh-profile | passed | 872 ms |  |
+| restore-fresh | passed | 253 ms |  |
+| upgrade-profile | passed | 622 ms |  |
+| upgrade-create-v1 | passed | 100 ms |  |
+| upgrade-migrate | passed | 257 ms |  |
+| upgrade-v1-refuse | passed | 262 ms |  |
 | upgrade-fixture-restore | passed | 281 ms |  |
-| upgrade-interrupted | passed | 2231 ms |  |
+| upgrade-interrupted | passed | 2217 ms |  |
 
 ## Acknowledged state
 
-- Database id: `f4b26ce8-97c5-48e6-8fbd-d4177fb7bc89`
+- Database id: `ff1f2f7b-b3e6-4835-9f28-10ff673a9f03`
 - Version: 3
 - Orders: 5 (o-1001, o-1005, o-1003, o-1002, o-1004)
 - Inventory: 3 (boxes, labels, tape)
@@ -46,13 +46,13 @@
 
 | File | Version | Records | SHA-256 |
 | --- | ---: | ---: | --- |
-| backup-before-kill.json | v3 | 8 | b5df26ae6c04e4a32fcc950901397d3389f6f5b333d3027eb1c975b697c8355e |
-| backup-final.json | v3 | 8 | 51d0fa910903b331de1cc9b95767178ef91a66e3d956529ef4f49c109544abed |
-| backup-restored.json | v3 | 8 | 07e5e8fe7b61c97d1afd959d8b5ffe68248746864a59933b8f0fd0a1bf66f127 |
-| v1-source-backup.json | v2 | 5 | 622d30b063d0ceaadea6577a404eda10ca4f318ebb0dff0e7df2f927dba0ea53 |
-| v2-after-upgrade.json | v2 | 5 | 44788a5657a56f55c962ccf8a8f7037414dd19cc8395380a09cf0bc784ed8ca4 |
-| fixture-restored-export.json | v2 | 4 | 6e3936047516d211043e62fb625dbc914b43c17127d4ff24f110c2e2bcbeedfe |
-| recovery-interrupted.json | v2 | 5 | aed342faeb066360466470291ec8cc269e09cd12cf70fb4f5d7b774906e4cb29 |
+| backup-before-kill.json | v3 | 8 | 7f48212fa3ecbca39b37e55ecd946db19d5b4968543dd75346a61c9d651a48a1 |
+| backup-final.json | v3 | 8 | ec1a3f2aa414a636372f1af862c5aa14124f00f605bfa6ba0b9a663c98767e29 |
+| backup-restored.json | v3 | 8 | aaa702b00862528d46a4d64b71dfead00d42ec5a17d2d687a1886b97bc41c819 |
+| v1-source-backup.json | v2 | 5 | 30b5a852b43b21b92a94f461e13e7176ccf3e55277a62630929f9b66c61169d4 |
+| v2-after-upgrade.json | v2 | 5 | d1aadd3b78d74d88c4fe38119071c364ed3984ed03063870215989e5b70fe16b |
+| fixture-restored-export.json | v2 | 4 | 7819e21c262daf9244ef8eec1bc6bd27d53df98d438f1f67cedb175de25f14eb |
+| recovery-interrupted.json | v2 | 5 | c1969b38ed372c52cf317e86c7cc61ab38af81e5a90db85212087a9996c09909 |
 
 ## Screenshots
 
@@ -76,7 +76,7 @@
 {
   "status": "passed",
   "v1": {
-    "dbId": "4f8bd2fa-d148-43d1-932e-aacd2ae926b9",
+    "dbId": "5de6219f-77a7-4a8e-aed0-47cf1efd10ec",
     "version": 2,
     "formatVersion": 1,
     "sequences": {
@@ -87,7 +87,7 @@
     "backup": "backups/v1-source-backup.json"
   },
   "migrated": {
-    "dbId": "4f8bd2fa-d148-43d1-932e-aacd2ae926b9",
+    "dbId": "5de6219f-77a7-4a8e-aed0-47cf1efd10ec",
     "formatVersion": 2,
     "version": 2,
     "sequences": {
@@ -123,5 +123,3 @@
     "recoveryCleared": true
   }
 }
-
-

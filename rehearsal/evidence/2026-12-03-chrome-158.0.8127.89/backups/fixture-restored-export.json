@@ -1,7 +1,7 @@
 {
   "format": "koidb-backup",
   "formatVersion": 2,
-  "exportedAt": "2026-12-03T00:29:02.524Z",
+  "exportedAt": "2026-12-03T00:49:20.910Z",
   "database": {
     "formatVersion": 2,
     "dbId": "a206a136-6d6f-40c4-923d-d0b2de5bc299",
@@ -64,6 +64,6 @@
   ],
   "checksum": {
     "algorithm": "SHA-256",
-    "value": "a76f827dce01a3adf45ab351e126bf7176413a9f391d1b2586a33f1ccdc97824"
+    "value": "29580367fb1c6427084b17101fbc7b4c6ec2740d0f9dd00a8477687777852474"
   }
 }
