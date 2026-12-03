@@ -4,6 +4,41 @@ KoiDB 1.0 offline storage uses **database format v2** and **backup format v2**.
 The real `1.0.0-rc.1` candidate wrote database/backup format v1. Current clients
 read v1 for upgrade, write only v2, and refuse newer formats.
 
+## From 0.1.0 to 1.0.0
+
+### Data
+
+0.1.0 had no durable format. There is no stored database to migrate. The only
+0.1.0 data lived in application memory and disappeared when the process or page
+ended.
+
+### In-memory API
+
+`createDb()`, `createCollection()`, `get`, `insert`, `update`, `delete`,
+`where`, `orderBy`, `limit`, and `exec` keep their 0.1.0 behavior, including
+numeric and string key separation, boundary copies, and validation. 1.0.0 adds:
+
+| Addition | Meaning |
+| --- | --- |
+| `db.version` | Monotonic data-changing commit count. No-ops and aborts do not change it. |
+| `db.batch(fn)` | Groups writes across collections into one commit; a throw aborts all writes. The callback must be synchronous. |
+| `query.range(field, bounds)` | Typed `gt`/`gte`/`lt`/`lte` predicates with the v0.1 scalar ordering. |
+| `query.subscribe(listener, onError?)` | Initial ordered snapshot, then at most one delivery per relevant commit. |
+| `koidb/offline` | Optional IndexedDB-backed single-writer database. |
+
+Direct writes stay synchronous. Inside `db.batch`, direct collection writes,
+nested batches, `createCollection`, subscriptions, and thenable callback results
+are errors and abort the batch even if the callback catches the error. Use the
+transaction handle for all batch writes.
+
+### Package
+
+1.0.0 is still ESM-only, still has zero runtime dependencies, and still ships
+declarations. It requires Node.js >=20; CI tests Node 20 and 22, and Node 18 is
+EOL and unsupported. `package.json` now declares `./offline` in `exports`, and the
+tarball includes `LICENSE`, `SECURITY.md`, `CHANGELOG.md`, `MIGRATION.md`, and
+`docs/SUPPORT.md`.
+
 ## Supported formats
 
 | Artifact | Read | Write | Handling |
