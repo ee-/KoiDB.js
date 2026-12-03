@@ -1,6 +1,6 @@
 # GitHub Issue Tracker
 
-Track issues and specs in [ee-/KoiDB.js](https://github.com/ee-/KoiDB.js/issues). Use the `gh` CLI for tracker operations.
+Track issues and specs in [ee-/bananaDB](https://github.com/ee-/bananaDB/issues). Use the `gh` CLI for tracker operations.
 
 ## Conventions
 
@@ -11,7 +11,7 @@ Track issues and specs in [ee-/KoiDB.js](https://github.com/ee-/KoiDB.js/issues)
 - **Apply / remove labels**: `gh issue edit <number> --add-label "..."` / `--remove-label "..."`
 - **Close**: `gh issue close <number> --comment "..."`
 
-Set `GH_REPO=ee-/KoiDB.js` when running the examples so they target the configured tracker from any checkout. Use `repos/ee-/KoiDB.js/` for explicit API paths.
+Set `GH_REPO=ee-/bananaDB` when running the examples so they target the configured tracker from any checkout. Use `repos/ee-/bananaDB/` for explicit API paths.
 
 ## Pull requests as a triage surface
 

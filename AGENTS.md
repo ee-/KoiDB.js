@@ -21,7 +21,7 @@ Use a short, scoped summary such as `fix: preserve optional collection fields`. 
 
 ### Issue tracker
 
-Track issues and specs in GitHub Issues for `ee-/KoiDB.js`. See `docs/agents/issue-tracker.md`.
+Track issues and specs in GitHub Issues for `ee-/bananaDB`. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 

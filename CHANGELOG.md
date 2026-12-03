@@ -7,7 +7,7 @@ All notable changes to bananaDB are recorded here. The format follows
 ## 1.0.0 — Unreleased
 
 The 1.0.0 release is prepared and every gate in
-[`docs/RELEASE-GATES.md`](https://github.com/ee-/KoiDB.js/blob/main/docs/RELEASE-GATES.md)
+[`docs/RELEASE-GATES.md`](https://github.com/ee-/bananaDB/blob/main/docs/RELEASE-GATES.md)
 has recorded evidence. The package version is `1.0.0`; the release owner has
 not yet tagged or published it from this tree.
 
