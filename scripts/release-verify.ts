@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import { build } from "esbuild";
 import { isRecord } from "./support/is-record.js";
+import { requireNode20 } from "./support/node-engine.js";
 import { runBrowserBundle } from "./support/chromium.js";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -66,12 +67,6 @@ function sha256(data: string | Uint8Array): string {
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-function versionAtLeastNode18(declared: unknown): boolean {
-  if (typeof declared !== "string") return false;
-  const match = /^>=\s*(\d+)/.exec(declared.trim());
-  return match !== null && Number(match[1]) >= 18;
 }
 
 async function listFiles(directory: string): Promise<string[]> {
@@ -241,10 +236,15 @@ async function main(): Promise<void> {
 
     await check("engines", async () => {
       const engines = expectObject(manifest.engines, "engines");
-      if (!versionAtLeastNode18(engines.node)) {
-        throw new Error(`engines.node does not declare Node >=18: ${String(engines.node)}`);
-      }
-      return `node ${String(engines.node)}`;
+      return `node ${requireNode20(engines)}`;
+    });
+
+    await check("node-18-rejected", async () => {
+      assert.throws(
+        () => requireNode20({ node: ">=18" }),
+        /does not declare Node >=20/,
+      );
+      return "a manifest declaring node >=18 is rejected";
     });
 
     await check("exports-and-declarations", async () => {
@@ -601,7 +601,7 @@ window.__koidbConsumer = {
       "",
       failure === null ? "" : `## Failure\n\n${failure}\n`,
     ].join("\n");
-    await writeFile(options.out.replace(/\.json$/, ".md"), `${markdown}\n`);
+    await writeFile(options.out.replace(/\.json$/, ".md"), `${markdown.trimEnd()}\n`);
     console.log(`verify: evidence ${relative(root, options.out)}`);
     if (failure !== null || checks.some((item) => item.status === "fail")) {
       process.exitCode = 1;

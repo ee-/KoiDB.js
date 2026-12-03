@@ -1939,7 +1939,7 @@ async function main(): Promise<void> {
           screenshots,
           upgrade: upgradeFacts,
           pending: summary.pending,
-        })}\n`,
+        }).trimEnd()}\n`,
       );
     }
     console.log(`rehearsal: evidence ${relative(root, out)} (${summary.result})`);
