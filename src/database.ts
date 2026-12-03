@@ -9,6 +9,7 @@ import {
 import { RangeIndex, type RangeIndexAccess } from "./range-index.js";
 import {
   SubscriptionStore,
+  type IncrementalSubscription,
   type QuerySubscriptionHost,
 } from "./subscription.js";
 import { consumeThenable, isThenable } from "./thenable.js";
@@ -35,6 +36,7 @@ export class DatabaseImpl implements Database, QuerySubscriptionHost {
   #batchActive = false;
   #activeTransaction: TransactionImpl | undefined;
   readonly #subscriptions = new SubscriptionStore();
+  readonly supportsIncrementalTopK = true;
 
   get version(): number {
     return this.#version;
@@ -44,13 +46,14 @@ export class DatabaseImpl implements Database, QuerySubscriptionHost {
     evaluate: () => Row[],
     listener: (rows: Row[]) => void,
     onError?: (error: unknown) => void,
+    incremental?: IncrementalSubscription,
   ): () => void {
     if (this.#batchActive) {
       const error = new Error("Subscriptions are not allowed inside db.batch");
       this.#activeTransaction?.recordFailure(error);
       throw error;
     }
-    return this.#subscriptions.subscribe(evaluate, listener, onError);
+    return this.#subscriptions.subscribe(evaluate, listener, onError, incremental);
   }
 
   createCollection<T extends CollectionRecord<T>>(name: string): Collection<T> {
@@ -138,6 +141,7 @@ export class DatabaseImpl implements Database, QuerySubscriptionHost {
 
   rangeAccess(name: string): RangeIndexAccess {
     return {
+      name,
       rows: () => this.rowsOf(name),
       index: (field) => this.#rangeIndex(name, field),
     };
@@ -232,7 +236,7 @@ export class DatabaseImpl implements Database, QuerySubscriptionHost {
     }
     this.#version += 1;
     const version = this.#version;
-    this.#subscriptions.publish();
+    this.#subscriptions.publish(changes);
     return { version, changes };
   }
 

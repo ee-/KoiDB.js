@@ -1,4 +1,5 @@
-import { compareField, compareKeys, compareScalars, hasField } from "./order.js";
+import { compareField, compareKeys, hasField } from "./order.js";
+import { rowMatches } from "./predicate.js";
 import {
   isRangeIndexEnabled,
   rangeIndexStats,
@@ -7,6 +8,7 @@ import {
   type RangePredicate,
 } from "./range-index.js";
 import type { QuerySubscriptionHost } from "./subscription.js";
+import { TopKSubscription } from "./top-k.js";
 import type { Key, Query, Range, Row, Scalar } from "./types.js";
 import { copyRecord, snapshotConditions } from "./validate.js";
 
@@ -15,33 +17,6 @@ type RecordSource = () => Iterable<readonly [Key, Row]>;
 interface QueryOrder {
   readonly field: string;
   readonly direction: "asc" | "desc";
-}
-
-function matches(
-  row: Row,
-  conditions: ReadonlyArray<readonly [string, Scalar]>,
-  ranges: ReadonlyArray<RangePredicate>,
-): boolean {
-  for (const [field, value] of conditions) {
-    if (!hasField(row, field) || row[field] !== value) {
-      return false;
-    }
-  }
-  for (const range of ranges) {
-    if (!hasField(row, range.field)) return false;
-    const value = row[range.field];
-    const lower = range.lower;
-    if (lower !== undefined) {
-      const order = compareScalars(value, lower.value);
-      if (order < 0 || (order === 0 && !lower.inclusive)) return false;
-    }
-    const upper = range.upper;
-    if (upper !== undefined) {
-      const order = compareScalars(value, upper.value);
-      if (order > 0 || (order === 0 && !upper.inclusive)) return false;
-    }
-  }
-  return true;
 }
 
 export class QueryImpl<T extends { readonly id: Key }> implements Query<T> {
@@ -141,11 +116,49 @@ export class QueryImpl<T extends { readonly id: Key }> implements Query<T> {
     if (host === undefined) {
       throw new Error("This query cannot be subscribed to");
     }
+    let incremental: TopKSubscription | undefined;
+    if (host.supportsIncrementalTopK === true) {
+      try {
+        incremental = this.#createIncrementalSubscription();
+      } catch {
+        incremental = undefined;
+      }
+    }
     return host.subscribe(
       () => this.exec() as unknown as Row[],
       (rows) => listener(rows as unknown as T[]),
       onError,
+      incremental,
     );
+  }
+
+  #createIncrementalSubscription(): TopKSubscription | undefined {
+    const order = this.#order;
+    const limit = this.#limit;
+    const access = this.#indexAccess;
+    if (
+      order === undefined ||
+      limit === undefined ||
+      limit < 1 ||
+      access === undefined ||
+      !isRangeIndexEnabled()
+    ) {
+      return undefined;
+    }
+    const rows = access.rows();
+    for (const row of rows.values()) {
+      if (!hasField(row, order.field)) return undefined;
+    }
+    return new TopKSubscription({
+      name: access.name,
+      rows: access.rows,
+      index: access.index(order.field),
+      field: order.field,
+      direction: order.direction,
+      limit,
+      conditions: this.#conditions,
+      ranges: this.#ranges,
+    });
   }
 
   exec(): T[] {
@@ -165,7 +178,7 @@ export class QueryImpl<T extends { readonly id: Key }> implements Query<T> {
           const candidates: Array<readonly [Key, Row]> = [];
           for (const entry of entries) {
             const row = rowsOf.get(entry.key);
-            if (row !== undefined && matches(row, this.#conditions, ranges)) {
+            if (row !== undefined && rowMatches(row, this.#conditions, ranges)) {
               candidates.push([entry.key, row]);
             }
           }
@@ -179,7 +192,7 @@ export class QueryImpl<T extends { readonly id: Key }> implements Query<T> {
     if (rows === undefined) {
       const scanned: Array<readonly [Key, Row]> = [];
       for (const entry of this.#source()) {
-        if (matches(entry[1], this.#conditions, ranges)) scanned.push(entry);
+        if (rowMatches(entry[1], this.#conditions, ranges)) scanned.push(entry);
       }
       rows = scanned;
       if (ranges.length > 0) rangeIndexStats.fullScanQueries += 1;
