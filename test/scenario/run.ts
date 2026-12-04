@@ -725,10 +725,11 @@ export function runDifferential(
   collection.createIndex(["status"]);
   collection.createIndex(["amount"]);
   collection.createIndex(["mixed"]);
-  collection.createIndex(["note"]);
+  const backfillStep = Math.floor(ops.length / 2);
   const model = new ModelDatabase();
 
   for (let index = 0; index < ops.length; index += 1) {
+    if (index === backfillStep) collection.createIndex(["note"]);
     const op = ops[index]!;
     const actual = capture(() => applyActual(collection, op));
     const expected = capture(() => applyModel(model, op));

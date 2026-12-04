@@ -26,9 +26,9 @@ All notable changes to bananaDB are recorded here. The format follows
 - `TransactionCollection` keeps its existing structural type; `createIndex`
   on a transaction collection is rejected at runtime and poisons the batch,
   matching the no-schema-change rule inside `db.batch`.
-- At 160,000 synthetic rows with four indexes: 27.45 MB retained heap,
-  93.30 ms cold hydration including 27.40 ms backfill, query P95 0.0049 /
-  0.0010 / 0.0084 ms, two-row batch P95 0.0074 ms, core 7,164 B gzip. See
+- At 160,000 synthetic rows with four indexes: 27.48 MB retained heap,
+  103.82 ms cold hydration including backfill, query P95 0.0049 /
+  0.0010 / 0.0084 ms, two-row batch P95 0.0075 ms, core 7,164 B gzip. See
   `bench/BATCH-SCALE.md`.
 
 ## 1.0.1 — 2026-12-04
