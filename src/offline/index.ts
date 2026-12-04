@@ -15,7 +15,10 @@ import {
   type RestoreBackupOptions,
 } from "./backup.js";
 import { OfflineCollectionImpl } from "./collection.js";
-import { withDatabaseAttempt } from "./attempt.js";
+import {
+  requireDurabilityAndPersistence,
+  withDatabaseAttempt,
+} from "./attempt.js";
 import {
   OfflineCapabilityError,
   OfflineConflictError,
@@ -30,18 +33,12 @@ import {
   META_KEY,
   META_STORE,
   RECORD_STORE,
-  acquireLock,
   createMeta,
-  databaseExists,
-  databaseName,
-  ensureStrictDurability,
-  openExistingDb,
   parseMeta,
   probeStrictDurability,
   readCommittedRecords,
   readFormatVersion,
   readMeta,
-  requestPersistence,
   requireLockSupport,
   requirePersistenceApi,
   writeMeta,
@@ -512,11 +509,6 @@ function requireBasicSupport(): void {
   requireChecksumSupport();
 }
 
-async function requireDurabilityAndPersistence(): Promise<void> {
-  await ensureStrictDurability();
-  await requestPersistence();
-}
-
 export async function createOfflineDb(
   options: OfflineDbOptions,
 ): Promise<OfflineDatabase> {
@@ -544,29 +536,18 @@ export async function openOfflineDb(options: {
 }): Promise<OfflineDatabase> {
   const name = validateName(options?.name);
   requireBasicSupport();
-  const lock = await acquireLock(name);
-  const idbName = databaseName(name);
-  let db: IDBDatabase | null | undefined;
-
-  try {
-    if (!(await databaseExists(idbName))) {
-      throw new OfflineNotFoundError(`Database "${name}" does not exist`);
-    }
-    db = await openExistingDb(idbName);
-    if (db === null) {
-      throw new OfflineNotFoundError(`Database "${name}" does not exist`);
-    }
-    const opened = db;
-    if (!opened.objectStoreNames.contains(META_STORE)) {
+  return withDatabaseAttempt(name, "open", async (attempt) => {
+    const db = await attempt.open();
+    if (!db.objectStoreNames.contains(META_STORE)) {
       throw new OfflineCorruptionError(`Database "${name}" has no metadata store`);
     }
-    const rawMeta = await readMeta(opened);
+    const rawMeta = await readMeta(db);
     if (rawMeta === undefined) {
       throw new OfflineNotFoundError(`Database "${name}" has no metadata`);
     }
-    if (opened.version > FORMAT_VERSION) {
+    if (db.version > FORMAT_VERSION) {
       throw new OfflineFormatTooNewError(
-        `Database schema version ${opened.version} is newer than supported version ${FORMAT_VERSION}`,
+        `Database schema version ${db.version} is newer than supported version ${FORMAT_VERSION}`,
       );
     }
     const formatVersion = readFormatVersion(rawMeta);
@@ -578,28 +559,31 @@ export async function openOfflineDb(options: {
     if (formatVersion === LEGACY_FORMAT_VERSION) {
       const legacyMeta = parseMeta(rawMeta, name, LEGACY_FORMAT_VERSION);
       const legacyRecords = await readCommittedRecords(
-        opened,
+        db,
         legacyMeta.collections,
         legacyMeta.sequences,
         LEGACY_FORMAT_VERSION,
       );
       await requireDurabilityAndPersistence();
       const migrated = await migrateLegacyDatabase(
-        opened,
+        db,
         name,
         legacyMeta,
         legacyRecords,
       );
-      return new OfflineDatabaseImpl(
-        migrated.meta,
-        opened,
-        lock,
-        migrated.records,
+      return attempt.adopt(
+        db,
+        ({ lock }) => new OfflineDatabaseImpl(
+          migrated.meta,
+          db,
+          lock,
+          migrated.records,
+        ),
       );
     }
     const meta = parseMeta(rawMeta, name);
     const committed = await readCommittedRecords(
-      opened,
+      db,
       meta.collections,
       meta.sequences,
       FORMAT_VERSION,
@@ -608,14 +592,13 @@ export async function openOfflineDb(options: {
     await requireDurabilityAndPersistence();
     // Existing v2 databases predate the count. Establish it under the writer lock.
     const verifiedMeta = { ...meta, recordCount: committed.length };
-    if (meta.recordCount === undefined) await writeMeta(opened, verifiedMeta);
+    if (meta.recordCount === undefined) await writeMeta(db, verifiedMeta);
     await clearStaleRecovery(name);
-    return new OfflineDatabaseImpl(verifiedMeta, opened, lock, committed);
-  } catch (error) {
-    db?.close();
-    await lock.release().catch(() => {});
-    throw toOfflineError(error);
-  }
+    return attempt.adopt(
+      db,
+      ({ lock }) => new OfflineDatabaseImpl(verifiedMeta, db, lock, committed),
+    );
+  });
 }
 
 /**
