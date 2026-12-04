@@ -12,11 +12,11 @@ All notable changes to bananaDB are recorded here. The format follows
   writes points no longer copies whole collections; querying a modified
   collection, reinserting a deleted key, or committing during notification still
   materializes a collection-sized copy.
-- Validated rows are copied with object spread. At 160,000 synthetic rows
-  retained heap falls from 22.4 MB to 17.3 MB and the plain-`Map` ratio from
-  3.21x to 2.48x; a two-row batch latency is unchanged. Conforming records
-  (plain object, own enumerable data properties, scalar values) are stored and
-  returned identically.
+- Validated rows are copied with object spread. At 160,000 synthetic rows,
+  retained heap falls from 51.85 MB in 1.0.0 to 17.33 MB, and the plain-Map
+  ratio from 7.43x to 2.48x; a two-row batch latency is unchanged. Conforming
+  records (plain object, own enumerable data properties, scalar values) are
+  stored and returned identically.
 
 ### Notes
 
