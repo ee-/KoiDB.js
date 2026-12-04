@@ -385,20 +385,33 @@ one existing-key update plus one insert.
 | 16,000 | scan | 12.73 | — | 1.68 | 0.214 | 0.217 | 0.077 | 0.0095 |
 | 16,000 | indexed | 16.30 | 4.86 | 2.75 | 0.0125 | 0.0020 | 0.0044 | 0.0348 |
 | 160,000 | scan | 74.09 | — | 17.00 | 1.142 | 1.117 | 0.443 | 0.0051 |
-| 160,000 | indexed | 65.84 | 27.40 | **27.45** | **0.0049** | **0.0010** | **0.0084** | **0.0074** |
+| 160,000 | indexed | 75.72 | 28.10 | **27.48** | **0.0049** | **0.0010** | **0.0083** | **0.0075** |
 
-The indexed 160k line passes the assignment targets: heap 27.45 MB against
-≤28 MB (the 30 MB circuit is 2.55 MB away), total hydration 93.30 ms against
-≤200 ms, query P95 well under 0.10 / 0.05 / 0.05 ms, and batch P95 0.0074 ms
+The indexed 160k line passes the assignment targets: heap 27.48 MB against
+≤28 MB (the 30 MB circuit is 2.52 MB away), total hydration 103.82 ms against
+≤200 ms, query P95 well under 0.10 / 0.05 / 0.05 ms, and batch P95 0.0075 ms
 against ≤0.15 ms (0.30 ms circuit). Index storage adds 10.45 MB for four
 indexes, about 65 B per indexed snapshot/changes row. The 16k scan median
 includes one 79 ms outlier; the other two were 12.73 and 9.67 ms.
 
+**Post-change gate rerun.** After the final compatibility edit, one run under
+load average ~30 (several `rustc` processes) measured 464.86 ms total
+hydration (347.51 ms batch + 117.35 ms backfill) and failed the gate; query
+P95 rose to 0.019 / 0.0021 / 0.034 ms and batch P95 to 0.032 ms. That is host
+contention, not a code-path change: the only edit was a transaction-collection
+method. On load ~4.6, three fresh processes passed at 103.82 / 103.93 /
+98.34 ms total hydration, heap 27.4485 / 27.4767 / 27.4775 MB, query P95
+≤0.0051 / 0.0011 / 0.0087 ms, and batch P95 ≤0.0077 ms. Three `commit` gates
+also passed: 91.00 / 95.49 / 90.57 ms total hydration, paired listener P95
+delta +0.0003 / -0.0003 / -0.0017 ms, and 250 / 250 events each. The table
+above uses the three post-change indexed medians.
+
 **Commit listener.** `commit` mode measures 250 batches without a listener,
-registers one `onCommit`, measures 250 more, and unregisters. At 160k the
-paired P95 delta was -0.0027 ms (range -0.0035 to -0.0015, i.e. within timer
-noise), with 250 / 250 events. The no-listener path only reads the listener
-set size. Both `--gate` forms pass.
+registers one `onCommit`, measures 250 more, and unregisters. The three
+post-change gates measured paired P95 deltas of +0.0003, -0.0003, and
+-0.0017 ms, i.e. within timer noise and far under the 0.02 ms target, with
+250 / 250 events. The no-listener path only reads the listener set size. Both
+`--gate` forms pass.
 
 **Size.** The same esbuild + gzip level 9 yardstick: core 23,034 B raw /
 **7,164 B gzip**, offline 43,606 B / **12,900 B gzip**. Core is below both the
