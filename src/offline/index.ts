@@ -56,6 +56,7 @@ import {
   clearStaleRecovery,
   migrateLegacyDatabase,
 } from "./migration.js";
+import { runStrictWrite } from "./strict-write.js";
 import {
   OfflineTransactionImpl,
   type OfflineCollectionState,
@@ -405,54 +406,11 @@ class OfflineDatabaseImpl implements OfflineDatabase, QuerySubscriptionHost {
           : Promise.resolve(undefined),
       ),
     );
-    return new Promise((resolve, reject) => {
-      let settled = false;
-      const fail = (error: unknown): void => {
-        if (settled) return;
-        settled = true;
-        reject(toOfflineError(error));
-      };
-
-      let transaction: IDBTransaction;
-      try {
-        transaction = this.#db.transaction(
-          [RECORD_STORE, META_STORE],
-          "readwrite",
-          { durability: "strict" },
-        );
-      } catch (error) {
-        fail(error);
-        return;
-      }
-
-      transaction.oncomplete = () => {
-        if (settled) return;
-        settled = true;
-        this.#meta = nextMeta;
-        this.#state = plan.collections;
-        this.#version = plan.version;
-        this.#subscriptions.publish();
-        resolve({ version: plan.version });
-      };
-      transaction.onerror = () => {
-        fail(
-          transaction.error ??
-            new OfflineCorruptionError("Commit transaction failed"),
-        );
-      };
-      transaction.onabort = () => {
-        fail(
-          transaction.error ??
-            new OfflineCorruptionError("Commit transaction aborted"),
-        );
-      };
-
-      const metaStore = transaction.objectStore(META_STORE);
-      const metaRequest = metaStore.get(META_KEY);
-      metaRequest.onsuccess = () => {
-        if (settled) return;
-        try {
-          const raw = metaRequest.result;
+    await runStrictWrite(
+      this.#db,
+      [RECORD_STORE, META_STORE],
+      (context) => {
+        context.onSuccess(context.store(META_STORE).get(META_KEY), (raw) => {
           if (raw === undefined) {
             throw new OfflineCorruptionError("Database metadata is missing");
           }
@@ -466,7 +424,7 @@ class OfflineDatabaseImpl implements OfflineDatabase, QuerySubscriptionHost {
             );
           }
 
-          const recordStore = transaction.objectStore(RECORD_STORE);
+          const recordStore = context.store(RECORD_STORE);
           for (let index = 0; index < plan.operations.length; index += 1) {
             const operation = plan.operations[index]!;
             const key = [
@@ -483,17 +441,19 @@ class OfflineDatabaseImpl implements OfflineDatabase, QuerySubscriptionHost {
               );
             }
           }
-          metaStore.put(nextMeta, META_KEY);
-        } catch (error) {
-          try {
-            transaction.abort();
-          } catch {
-            // The transaction may already be aborting.
-          }
-          fail(error);
-        }
-      };
-    });
+          context.store(META_STORE).put(nextMeta, META_KEY);
+        });
+      },
+      {
+        complete: () => {
+          this.#meta = nextMeta;
+          this.#state = plan.collections;
+          this.#version = plan.version;
+          this.#subscriptions.publish();
+        },
+      },
+    );
+    return { version: plan.version };
   }
 
   #assertCollection(name: string): void {

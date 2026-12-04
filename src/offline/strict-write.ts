@@ -84,7 +84,11 @@ export function runStrictWrite(
 
     transaction.onerror = (event) => {
       const target: unknown = event.target;
-      if (target instanceof IDBRequest) requestError ??= target.error;
+      // An AbortError only reports that the transaction aborted; the cause is
+      // the transaction's own error, which takes precedence below.
+      if (target instanceof IDBRequest && target.error?.name !== "AbortError") {
+        requestError ??= target.error;
+      }
       settleError();
     };
     transaction.onabort = () => settleError();
