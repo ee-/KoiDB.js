@@ -35,6 +35,7 @@ import type {
   OfflineSubscriptionEvent,
   OfflineSubscriptionFacts,
   OfflineTransactionFact,
+  StrictWriteSeamResult,
 } from "./offline-harness.js";
 import type { Row } from "../../src/types.js";
 
@@ -157,11 +158,13 @@ function isMissingBrowser(error: unknown): boolean {
 async function buildHarness(output: string, entryPoint: string): Promise<void> {
   const harness = join(root, "scripts/browser/offline-harness.ts");
   const storeEntry = join(dirname(entryPoint), "store.js");
+  const strictWriteEntry = join(dirname(entryPoint), "strict-write.js");
   const entry = [
     `import * as api from ${JSON.stringify(entryPoint)};`,
     `import * as offlineStore from ${JSON.stringify(storeEntry)};`,
+    `import * as strictWrite from ${JSON.stringify(strictWriteEntry)};`,
     `import { install } from ${JSON.stringify(harness)};`,
-    "install(api, offlineStore, window);",
+    "install(api, offlineStore, { strictWrite }, window);",
   ].join("\n");
   await build({
     stdin: { contents: entry, resolveDir: root, loader: "ts" },
@@ -332,6 +335,34 @@ function expectStrictBatch(result: unknown): OfflineBatchResult {
   const batch = expectBatch(result);
   expectStrictCommit(batch);
   return batch;
+}
+
+function expectStrictWriteSeam(result: unknown): StrictWriteSeamResult {
+  if (!isRecord(result)) {
+    throw new Error(`Malformed strict-write seam result: ${JSON.stringify(result)}`);
+  }
+  const { outcome, code, name, message, rows, pendingWhileBlocked, hookRanBeforeResolve } =
+    result;
+  if (
+    (outcome !== "resolved" && outcome !== "rejected") ||
+    !(code === null || typeof code === "string") ||
+    typeof name !== "string" ||
+    typeof message !== "string" ||
+    typeof rows !== "number" ||
+    typeof pendingWhileBlocked !== "boolean" ||
+    typeof hookRanBeforeResolve !== "boolean"
+  ) {
+    throw new Error(`Malformed strict-write seam result: ${JSON.stringify(result)}`);
+  }
+  return {
+    outcome,
+    code,
+    name,
+    message,
+    rows,
+    pendingWhileBlocked,
+    hookRanBeforeResolve,
+  };
 }
 
 function expectStarted(result: unknown): OfflineStartedBatch {
@@ -4023,6 +4054,63 @@ async function main(): Promise<void> {
         expectNull(await call(page, "close", listenerDb.handle));
         expectNull(await call(page, "close", handle));
       });
+
+      await check(
+        "strict-write seam: body and onSuccess throws abort with the typed error",
+        async () => {
+          for (const seamCase of ["body-throw", "onsuccess-throw"] as const) {
+            const result = expectStrictWriteSeam(
+              await callArgs(page, "strictWriteSeam", [seamCase]),
+            );
+            assert.equal(result.outcome, "rejected", seamCase);
+            assert.equal(result.code, "conflict", seamCase);
+            assert.equal(result.name, "OfflineConflictError", seamCase);
+            assert.equal(result.rows, 0, seamCase);
+          }
+        },
+      );
+
+      await check(
+        "strict-write seam: request errors, thenables, and settlement",
+        async () => {
+          const requestError = expectStrictWriteSeam(
+            await callArgs(page, "strictWriteSeam", ["request-error"]),
+          );
+          assert.equal(requestError.outcome, "rejected");
+          assert.equal(requestError.code, "corruption");
+          assert.equal(requestError.name, "OfflineCorruptionError");
+          assert.equal(requestError.rows, 0);
+
+          for (const seamCase of ["thenable-body", "thenable-onsuccess"] as const) {
+            const result = expectStrictWriteSeam(
+              await callArgs(page, "strictWriteSeam", [seamCase]),
+            );
+            assert.equal(result.outcome, "rejected", seamCase);
+            assert.equal(result.name, "Error", seamCase);
+            assert.match(result.message, /thenable/, seamCase);
+            assert.equal(result.rows, 0, seamCase);
+          }
+        },
+      );
+
+      await check(
+        "strict-write seam: resolves after complete and hook failure keeps the commit",
+        async () => {
+          const hookThrow = expectStrictWriteSeam(
+            await callArgs(page, "strictWriteSeam", ["hook-throw"]),
+          );
+          assert.equal(hookThrow.outcome, "resolved");
+          assert.equal(hookThrow.rows, 1);
+
+          const blocked = expectStrictWriteSeam(
+            await callArgs(page, "strictWriteSeam", ["await-complete"]),
+          );
+          assert.equal(blocked.outcome, "resolved");
+          assert.equal(blocked.rows, 1);
+          assert.equal(blocked.pendingWhileBlocked, true);
+          assert.equal(blocked.hookRanBeforeResolve, true);
+        },
+      );
 
       await check("no-op batches do not bump version or consume sequences", async () => {
         const created = expectCreated(

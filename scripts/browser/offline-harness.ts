@@ -18,6 +18,10 @@ import type {
   RestoreBackupOptions,
 } from "../../src/offline/index.js";
 import type { CommittedRecord } from "../../src/offline/store.js";
+import type {
+  StrictWriteContext,
+  StrictWriteOptions,
+} from "../../src/offline/strict-write.js";
 import type { Key, Query, Range, Row, Scalar } from "../../src/types.js";
 
 interface OfflineApi {
@@ -49,6 +53,19 @@ interface OfflineStoreApi {
     sequences: Readonly<Record<string, number>>,
     formatVersion?: number,
   ): Promise<readonly CommittedRecord[]>;
+}
+
+// Internal lifecycle modules, passed in by the generated harness entry so the
+// seams exercise the same module instances the public API uses.
+interface OfflineSeams {
+  readonly strictWrite: {
+    runStrictWrite(
+      db: IDBDatabase,
+      stores: string | readonly string[],
+      body: (context: StrictWriteContext) => void,
+      options?: StrictWriteOptions,
+    ): Promise<void>;
+  };
 }
 
 export interface OfflineInfo {
@@ -146,6 +163,25 @@ export interface OfflineTransactionFact {
   readonly stores: readonly string[];
   readonly mode: string;
   readonly durability: string | null;
+}
+
+export type StrictWriteSeamCase =
+  | "body-throw"
+  | "onsuccess-throw"
+  | "request-error"
+  | "thenable-body"
+  | "thenable-onsuccess"
+  | "hook-throw"
+  | "await-complete";
+
+export interface StrictWriteSeamResult {
+  readonly outcome: "resolved" | "rejected";
+  readonly code: string | null;
+  readonly name: string;
+  readonly message: string;
+  readonly rows: number;
+  readonly pendingWhileBlocked: boolean;
+  readonly hookRanBeforeResolve: boolean;
 }
 
 export interface OfflineBatchResult {
@@ -425,6 +461,7 @@ export interface OfflineTestApi {
     retained: number,
     request: OfflineRetainedQueryRequest,
   ): Promise<OfflineCallResult<readonly unknown[]>>;
+  strictWriteSeam(request: StrictWriteSeamCase): Promise<StrictWriteSeamResult>;
 }
 
 declare global {
@@ -433,7 +470,12 @@ declare global {
   }
 }
 
-export function install(api: OfflineApi, store: OfflineStoreApi, target: Window): void {
+export function install(
+  api: OfflineApi,
+  store: OfflineStoreApi,
+  seams: OfflineSeams,
+  target: Window,
+): void {
   const handles = new Map<number, OfflineDatabase>();
   const closedHandles = new Map<number, OfflineDatabase>();
   let nextHandle = 1;
@@ -733,6 +775,162 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
     const db = handles.get(handle) ?? closedHandles.get(handle);
     if (db === undefined) throw new Error(`Unknown offline handle ${handle}`);
     return db;
+  }
+
+  const STRICT_SEAM_NAME = "seam-strict";
+
+  async function deleteStrictSeamDb(): Promise<void> {
+    await new Promise<void>((resolve) => {
+      const request = indexedDB.deleteDatabase(`koidb:${STRICT_SEAM_NAME}`);
+      request.onblocked = () => resolve();
+      request.onerror = () => resolve();
+      request.onsuccess = () => resolve();
+    });
+  }
+
+  async function openStrictSeamDb(): Promise<IDBDatabase> {
+    return new Promise((resolve, reject) => {
+      const request = indexedDB.open(`koidb:${STRICT_SEAM_NAME}`, 1);
+      request.onupgradeneeded = () => {
+        request.result.createObjectStore("s");
+      };
+      request.onblocked = () => reject(new Error("Seam database is blocked"));
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => resolve(request.result);
+    });
+  }
+
+  async function countStrictSeamRows(): Promise<number> {
+    const db = await openExistingRaw(STRICT_SEAM_NAME);
+    if (db === null) throw new Error("Seam database is missing");
+    try {
+      const transaction = db.transaction("s", "readonly");
+      const done = transactionDone(transaction);
+      const count = await requestValue(transaction.objectStore("s").count());
+      await done;
+      return count;
+    } finally {
+      db.close();
+    }
+  }
+
+  async function strictWriteSeam(
+    wanted: StrictWriteSeamCase,
+  ): Promise<StrictWriteSeamResult> {
+    await deleteStrictSeamDb();
+    const db = await openStrictSeamDb();
+    let error: unknown;
+    let saved = false;
+    let pendingWhileBlocked = false;
+    let hookRan = false;
+    let installedProbe = false;
+    const blocking = wanted === "await-complete";
+    try {
+      const options: StrictWriteOptions | undefined =
+        wanted === "hook-throw"
+          ? {
+              complete: () => {
+                throw new Error("hook");
+              },
+            }
+          : blocking
+            ? {
+                complete: () => {
+                  hookRan = true;
+                },
+              }
+            : undefined;
+      if (blocking) {
+        // The suite may already have the probe installed for later checks.
+        installedProbe = !completionInstalled;
+        installCompletionProbe();
+        armCompleteBlock();
+      }
+      const run = seams.strictWrite.runStrictWrite(
+        db,
+        "s",
+        (context) => {
+          switch (wanted) {
+            case "body-throw":
+              context.store("s").put(1, "a");
+              throw new api.OfflineConflictError("seam");
+            case "onsuccess-throw":
+              context.store("s").put(1, "a");
+              context.onSuccess(context.store("s").get("a"), () => {
+                throw new api.OfflineConflictError("seam");
+              });
+              return;
+            case "request-error":
+              context.store("s").add(1, "dup");
+              context.store("s").add(1, "dup");
+              return;
+            case "thenable-body":
+              return Promise.resolve() as unknown as void;
+            case "thenable-onsuccess":
+              context.store("s").put(1, "a");
+              context.onSuccess(
+                context.store("s").get("a"),
+                () => Promise.resolve() as unknown as void,
+              );
+              return;
+            default:
+              context.store("s").put(1, "a");
+              return;
+          }
+        },
+        options,
+      );
+      if (blocking) {
+        const deadline = performance.now() + 2_000;
+        while (!isCompleteBlocked() && performance.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 5));
+        }
+        pendingWhileBlocked =
+          (await Promise.race([
+            run.then(() => false),
+            new Promise<boolean>((resolve) => {
+              setTimeout(() => resolve(true), 0);
+            }),
+          ])) === true;
+        releaseCompleteBlock();
+      }
+      await run;
+      saved = true;
+    } catch (caught) {
+      error = caught;
+    } finally {
+      db.close();
+      if (installedProbe) removeCompletionProbe();
+    }
+
+    let rows: number;
+    try {
+      rows = await countStrictSeamRows();
+    } finally {
+      await deleteStrictSeamDb();
+    }
+
+    if (saved) {
+      return {
+        outcome: "resolved",
+        code: null,
+        name: "resolved",
+        message: "",
+        rows,
+        pendingWhileBlocked,
+        hookRanBeforeResolve: hookRan,
+      };
+    }
+    const info = errorInfo(error);
+    return {
+      outcome: "rejected",
+      code: info.code,
+      name: info.name,
+      message: info.message,
+      rows,
+      pendingWhileBlocked,
+      hookRanBeforeResolve: false,
+    };
   }
 
   let completionOriginal: unknown;
@@ -2071,6 +2269,10 @@ export function install(api: OfflineApi, store: OfflineStoreApi, target: Window)
         }
         return query.exec();
       });
+    },
+
+    strictWriteSeam(request) {
+      return strictWriteSeam(request);
     },
 
     async listDbs() {
