@@ -139,6 +139,8 @@ export class TransactionImpl implements Transaction {
       if (this.#deltas.get(name)?.has(id)) this.#stage(name);
       const before = this.#database.rowsForWrite(name).get(id);
       this.#track(name, id, before, snapshot, before !== undefined);
+      // A no-op while the collection is unstaged: #track recorded the write, and
+      // #current/#commit read the delta. Materializing here would undo O(changed keys) staging.
       this.#staged.get(name)?.set(id, snapshot);
     } catch (error) {
       this.#fail(error);
@@ -194,6 +196,9 @@ export class TransactionImpl implements Transaction {
     }
   }
 
+  // Collections are staged lazily: pending writes live in #deltas, and #current
+  // is the only read path that sees them. #stage materializes #staged by
+  // replaying the deltas, and #commit publishes #deltas.
   #current(name: string, id: Key): Row | undefined {
     const delta = this.#deltas.get(name)?.get(id);
     return delta === undefined ? this.#database.rowsForWrite(name).get(id) : delta.after;
