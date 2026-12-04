@@ -22,6 +22,7 @@ import {
   type CommittedRecord,
   type StoredMeta,
 } from "./store.js";
+import { runStrictWrite } from "./strict-write.js";
 
 export const RECOVERY_STORE = "backup";
 export const RECOVERY_KEY = "backup";
@@ -116,22 +117,9 @@ async function writeRecoveryBackup(
 ): Promise<void> {
   const db = await openRecoveryDb(name);
   try {
-    const transaction = db.transaction(RECOVERY_STORE, "readwrite", {
-      durability: "strict",
+    await runStrictWrite(db, RECOVERY_STORE, (context) => {
+      context.store(RECOVERY_STORE).put(backup, RECOVERY_KEY);
     });
-    const done = transactionDone(transaction);
-    try {
-      transaction.objectStore(RECOVERY_STORE).put(backup, RECOVERY_KEY);
-      await done;
-    } catch (error) {
-      try {
-        transaction.abort();
-      } catch {
-        // The transaction may already be aborting.
-      }
-      done.catch(() => {});
-      throw error;
-    }
   } finally {
     db.close();
   }
