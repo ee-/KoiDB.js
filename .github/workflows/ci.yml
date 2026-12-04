@@ -24,6 +24,7 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: npm test
       - run: npm run test:seeds
+      - run: node --expose-gc bench/batch-scale.mjs 1000
       - name: Upload fault traces and failure artifacts
         if: failure()
         uses: actions/upload-artifact@v4
