@@ -101,3 +101,16 @@ The same seeds run inside `npm run test:offline`, `npm run test:chrome:required`
 - [MIGRATION.md](MIGRATION.md): 1.0 API/format, backup and restore, downgrade, and unknown-format rules.
 - [CHANGELOG.md](CHANGELOG.md), [SECURITY.md](SECURITY.md), and [LICENSE](LICENSE).
 - [rehearsal/](https://github.com/ee-/bananaDB/tree/main/rehearsal): offline application and Playwright driver running from the packed tarball.
+
+## Releasing
+
+1. Update [CHANGELOG.md](CHANGELOG.md) by moving `## Unreleased` entries under the new version heading.
+2. Run `npm run release:check` locally (if `src/offline/` changed, also run `npm run test:chrome:required`).
+3. Bump the version, tag, and push:
+
+```sh
+npm version <patch|minor|major>
+git push --follow-tags
+```
+
+Pushing a `v*` tag triggers [the release workflow](.github/workflows/release.yml), which verifies `package.json` matches the tag, runs `npm test` and `npm run verify:release` on a clean runner, publishes to npm with `--provenance`, and creates the GitHub Release.

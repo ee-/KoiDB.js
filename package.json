@@ -44,6 +44,7 @@
     "test:seeds": "tsx scripts/seeds.ts",
     "test:rehearsal": "tsx scripts/rehearsal/run.ts",
     "verify:release": "tsx scripts/release-verify.ts",
+    "release:check": "npm run build && npm run check && npm run test:unit && npm run test:acceptance && npm run test:browser && npm run verify:release",
     "test": "npm run build && npm run check && npm run test:unit && npm run test:acceptance && npm run test:browser && npm run test:offline && npm run test:pack",
     "prepack": "npm run build",
     "bench:node": "tsx bench/run-node.ts",
