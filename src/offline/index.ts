@@ -15,6 +15,7 @@ import {
   type RestoreBackupOptions,
 } from "./backup.js";
 import { OfflineCollectionImpl } from "./collection.js";
+import { withDatabaseAttempt } from "./attempt.js";
 import {
   OfflineAlreadyExistsError,
   OfflineCapabilityError,
@@ -525,30 +526,20 @@ export async function createOfflineDb(
   const name = validateName(options?.name);
   const collections = normalizeCollections(options?.collections);
   requireBasicSupport();
-  const lock = await acquireLock(name);
-  const idbName = databaseName(name);
-  let db: IDBDatabase | undefined;
-  let created = false;
-
-  try {
-    if (await databaseExists(idbName)) {
-      throw new OfflineAlreadyExistsError(`Database "${name}" already exists`);
-    }
-    await requireDurabilityAndPersistence();
+  return withDatabaseAttempt(name, "create", async (attempt) => {
     const meta = createMeta(name, collections);
-    db = await openNewDb(idbName);
-    created = true;
+    const db = await attempt.create();
     await writeMeta(db, meta);
-    const committed = await readCommittedRecords(db, meta.collections, meta.sequences);
-    return new OfflineDatabaseImpl(meta, db, lock, committed);
-  } catch (error) {
-    db?.close();
-    if (created) {
-      await deleteDatabase(idbName).catch(() => {});
-    }
-    await lock.release().catch(() => {});
-    throw toOfflineError(error);
-  }
+    const committed = await readCommittedRecords(
+      db,
+      meta.collections,
+      meta.sequences,
+    );
+    return attempt.adopt(
+      db,
+      ({ lock }) => new OfflineDatabaseImpl(meta, db, lock, committed),
+    );
+  });
 }
 
 export async function openOfflineDb(options: {
