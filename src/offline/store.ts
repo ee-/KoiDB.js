@@ -10,6 +10,7 @@ import {
   OfflinePermissionError,
   toOfflineError,
 } from "./errors.js";
+import { runStrictWrite } from "./strict-write.js";
 
 export const FORMAT_VERSION = 2;
 export const LEGACY_FORMAT_VERSION = 1;
@@ -339,22 +340,9 @@ export async function readMeta(db: IDBDatabase): Promise<unknown> {
 }
 
 export async function writeMeta(db: IDBDatabase, meta: StoredMeta): Promise<void> {
-  const transaction = db.transaction(META_STORE, "readwrite", {
-    durability: "strict",
+  return runStrictWrite(db, META_STORE, (context) => {
+    context.store(META_STORE).put(meta, META_KEY);
   });
-  const done = transactionDone(transaction);
-  try {
-    transaction.objectStore(META_STORE).put(meta, META_KEY);
-    await done;
-  } catch (error) {
-    try {
-      transaction.abort();
-    } catch {
-      // The transaction may already be aborting.
-    }
-    done.catch(() => {});
-    throw error;
-  }
 }
 
 export function deleteDatabase(name: string): Promise<void> {
