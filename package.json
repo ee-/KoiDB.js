@@ -67,6 +67,10 @@
     "persistence"
   ],
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ee-/bananaDB.git"
+  },
   "dependencies": {},
   "devDependencies": {
     "@types/lokijs": "1.5.14",
