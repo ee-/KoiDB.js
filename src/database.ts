@@ -222,8 +222,9 @@ export class DatabaseImpl implements Database, QuerySubscriptionHost {
     // public reads continue to see the commit being delivered.
     const pending = new Map<string, RowMap>();
     for (const [name, deltas] of changes) {
-      const rows = staged?.get(name) ?? new Map(this.rowsForWrite(name));
-      if (staged === undefined) {
+      const stagedRows = staged?.get(name);
+      const rows = stagedRows ?? new Map(this.rowsForWrite(name));
+      if (stagedRows === undefined) {
         for (const [id, delta] of deltas) {
           if (delta.after === undefined) rows.delete(id);
           else rows.set(id, delta.after);

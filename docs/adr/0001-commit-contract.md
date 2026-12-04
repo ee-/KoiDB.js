@@ -27,7 +27,7 @@ Atomic batches, query subscriptions, and the optional durable browser adapter mu
 - Nested `db.batch` and `createCollection` inside a batch poison the outer batch and abort it even when the caller catches the error, just like direct writes inside a batch.
 - Any failed transaction operation aborts the whole batch, even when the callback catches the error.
 - Transaction, transaction-collection, and batch-created query handles are invalid once the batch ends; using them throws.
-- Staging copies every touched collection, so a batch costs O(total rows in the touched collections), not O(changed rows). Direct writes outside notification do O(1) staging. A direct write requested during notification copies its collection to stage the write for later publication.
+- Point writes stage deltas by key. Querying a modified collection or reinserting a deleted key materializes its staged map to preserve iteration order. Direct writes outside notification do O(1) staging. A direct write requested during notification copies its collection to stage the write for later publication.
 - Async callbacks are rejected as thenables; the returned promise is neutralised so its rejection cannot surface as an unhandled rejection.
 - `query.subscribe` is rejected inside a batch and poisons it; a transaction-created query also rejects subscription.
 - Listener and `onError` callbacks are synchronous. Listener thenables are consumed and their rejections routed to `onError` when present; `onError` thenables are consumed and swallowed.

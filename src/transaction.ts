@@ -72,18 +72,13 @@ export class TransactionImpl implements Transaction {
     this.#active = false;
 
     const changes = new Map<string, Map<Key, RowDelta>>();
-    for (const [name, rows] of this.#staged) {
-      if (rowMapsEqual(this.#database.rowsForWrite(name), rows)) continue;
-      const deltas = new Map<Key, RowDelta>();
-      const tracked = this.#deltas.get(name);
-      if (tracked !== undefined) {
-        for (const [id, delta] of tracked) {
-          if (delta.moved || !rowsEqual(delta.before, delta.after)) {
-            deltas.set(id, { before: delta.before, after: delta.after });
-          }
-        }
+    for (const [name, tracked] of this.#deltas) {
+      const staged = this.#staged.get(name);
+      if (staged && rowMapsEqual(this.#database.rowsForWrite(name), staged)) continue;
+      for (const [id, delta] of tracked) {
+        if (!delta.moved && rowsEqual(delta.before, delta.after)) tracked.delete(id);
       }
-      changes.set(name, deltas);
+      if (tracked.size > 0) changes.set(name, tracked);
     }
 
     if (changes.size === 0) {
@@ -101,8 +96,7 @@ export class TransactionImpl implements Transaction {
     this.#assertUsable();
     try {
       validateKey(id);
-      const rows = this.#staged.get(name) ?? this.#database.rowsForWrite(name);
-      const stored = rows.get(id);
+      const stored = this.#current(name, id);
       return stored === undefined ? undefined : (copyRecord(stored) as T);
     } catch (error) {
       this.#fail(error);
@@ -114,7 +108,7 @@ export class TransactionImpl implements Transaction {
     this.#assertUsable();
     try {
       const snapshot = snapshotConditions(conditions);
-      const source = () => this.#staged.get(name) ?? this.#database.rowsForWrite(name);
+      const source = () => this.#deltas.has(name) ? this.#stage(name) : this.#database.rowsForWrite(name);
       return new TransactionQuery<T>(
         this,
         new QueryImpl<T>(source, undefined, Object.entries(snapshot)),
@@ -138,14 +132,14 @@ export class TransactionImpl implements Transaction {
     try {
       const snapshot = snapshotRecord(record);
       const id = snapshot.id;
-      const current = this.#staged.get(name) ?? this.#database.rowsForWrite(name);
-      if (current.has(id)) {
+      if (this.#current(name, id) !== undefined) {
         throw duplicateKeyError(name, id);
       }
-      const rows = this.#stage(name);
+      // Reinsertions must appear at the end in the exact operation order.
+      if (this.#deltas.get(name)?.has(id)) this.#stage(name);
       const before = this.#database.rowsForWrite(name).get(id);
       this.#track(name, id, before, snapshot, before !== undefined);
-      rows.set(id, snapshot);
+      this.#staged.get(name)?.set(id, snapshot);
     } catch (error) {
       this.#fail(error);
       throw error;
@@ -157,12 +151,11 @@ export class TransactionImpl implements Transaction {
     try {
       validateKey(id);
       const snapshot = snapshotPatch(patch);
-      const current = (this.#staged.get(name) ?? this.#database.rowsForWrite(name)).get(id);
+      const current = this.#current(name, id);
       if (current === undefined) return false;
       const updated = applyPatch(current, snapshot);
       if (rowsEqual(current, updated)) return true;
-      const rows = this.#stage(name);
-      rows.set(id, updated);
+      this.#staged.get(name)?.set(id, updated);
       this.#track(name, id, this.#database.rowsForWrite(name).get(id), updated, false);
       return true;
     } catch (error) {
@@ -175,9 +168,9 @@ export class TransactionImpl implements Transaction {
     this.#assertUsable();
     try {
       validateKey(id);
-      const current = (this.#staged.get(name) ?? this.#database.rowsForWrite(name)).get(id);
+      const current = this.#current(name, id);
       if (current === undefined) return false;
-      this.#stage(name).delete(id);
+      this.#staged.get(name)?.delete(id);
       this.#track(name, id, this.#database.rowsForWrite(name).get(id), undefined, false);
       return true;
     } catch (error) {
@@ -201,10 +194,19 @@ export class TransactionImpl implements Transaction {
     }
   }
 
+  #current(name: string, id: Key): Row | undefined {
+    const delta = this.#deltas.get(name)?.get(id);
+    return delta === undefined ? this.#database.rowsForWrite(name).get(id) : delta.after;
+  }
+
   #stage(name: string): RowMap {
     let rows = this.#staged.get(name);
     if (rows === undefined) {
       rows = new Map(this.#database.rowsForWrite(name));
+      for (const [id, delta] of this.#deltas.get(name) ?? []) {
+        if (delta.after === undefined) rows.delete(id);
+        else rows.set(id, delta.after);
+      }
       this.#staged.set(name, rows);
     }
     return rows;

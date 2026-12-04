@@ -100,9 +100,9 @@ stop(); // idempotent; no further notifications
   existed and `false` otherwise.
 - `collection.insert`, `update`, and `delete` are each one-write commits. Direct
   writes inside `db.batch` throw, poison the batch, and abort it; use the
-  transaction instead. A batch stages a copy of every collection it writes, so
-  its cost is O(total rows in the touched collections); direct writes remain
-  O(1).
+  transaction instead. A batch stages point writes by changed key. Querying a
+  modified collection inside the batch, reinserting a deleted key, or queuing
+  a commit during subscription delivery can require a collection-sized copy.
 - `collection.where(conditions)` starts an immutable query. Conditions are flat
   scalar equality tests, combined with AND, including repeated `where` calls.
 - `collection.range(field, bounds)` and `query.range(field, bounds)` add a
