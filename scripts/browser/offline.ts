@@ -4212,8 +4212,13 @@ async function main(): Promise<void> {
           assert.equal(closeThrows.outcome, "rejected");
           assert.equal(closeThrows.code, "quota", "close-throws code");
           assert.equal(closeThrows.targetExists, true, "close-throws target");
-          assert.equal(closeThrows.rows, 0, "close-throws rows");
           assert.equal(closeThrows.lockHeld, false, "close-throws lock");
+          // The seam released the leaked connection, so its target is gone now.
+          const names = parseStringArray(await call(page, "listDbs"));
+          assert.ok(
+            !names.includes("koidb:attempt-close"),
+            "close-throws target leaked after cleanup",
+          );
 
           const deleteThrows = expectAttemptSeam(
             await callArgs(page, "attemptSeam", [

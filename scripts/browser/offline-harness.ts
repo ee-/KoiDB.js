@@ -973,12 +973,22 @@ export function install(
     };
   }
 
-  async function deleteAttemptTarget(idbName: string): Promise<void> {
-    await new Promise<void>((resolve) => {
+  function deleteAttemptTarget(idbName: string): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
       const request = indexedDB.deleteDatabase(idbName);
-      request.onblocked = () => resolve();
-      request.onerror = () => resolve();
-      request.onsuccess = () => resolve();
+      // Blocked means a live connection keeps the request queued; the timeout
+      // turns that leak into a failure instead of a silent no-op.
+      const timer = setTimeout(() => {
+        reject(new Error(`Deleting "${idbName}" did not settle`));
+      }, 5_000);
+      request.onerror = () => {
+        clearTimeout(timer);
+        reject(request.error);
+      };
+      request.onsuccess = () => {
+        clearTimeout(timer);
+        resolve();
+      };
     });
   }
 
@@ -1021,6 +1031,8 @@ export function install(
   }
 
   async function countAttemptRows(idbName: string): Promise<number> {
+    // An unversioned open would create a missing database, so check first.
+    if (!(await attemptTargetExists(idbName))) return 0;
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
       const request = indexedDB.open(idbName);
       request.onblocked = () => {
