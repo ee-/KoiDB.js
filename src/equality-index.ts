@@ -158,8 +158,9 @@ class EqualityIndex {
     let position = -1;
     if (beforeValues !== undefined) position = this.#removeValues(beforeValues, key, order);
     if (afterValues !== undefined) {
+      // Rare: a row gains an indexed field after insertion, so no bucket holds
+      // its position. The key is still in the shared order array.
       if (position < 0) position = this.#findKey(order, key);
-      // The key is always in the shared order array while its row exists.
       if (position >= 0) this.#insertValues(afterValues, position);
     }
   }
@@ -340,6 +341,8 @@ export class EqualityIndexSet {
         }
       }
     }
+    // An unindexed row's delete leaves its position live; rebuild before the
+    // position array can grow without bound.
     if (order.length > rows.size * 2) this.#rebuild(rows);
   }
 
