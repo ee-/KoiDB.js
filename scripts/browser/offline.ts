@@ -6877,6 +6877,49 @@ async function main(): Promise<void> {
         expectNull(await call(page, "close", handle));
       });
 
+      await check("strict-commit latency baseline is report-only", async () => {
+        const created = expectCreated(
+          await call(page, "create", {
+            name: "latency-baseline",
+            collections: ["orders"],
+          }),
+        );
+        const handle = created.handle;
+        const startToResolve: number[] = [];
+        for (let round = 0; round < 5; round += 1) {
+          for (let index = 0; index < 50; index += 1) {
+            expectStrictBatch(
+              await callArgs(page, "batch", [
+                handle,
+                [
+                  {
+                    kind: "insert",
+                    collection: "orders",
+                    record: {
+                      id: `lb${round}-${index}`,
+                      status: "open",
+                      amount: index,
+                    },
+                  },
+                ],
+              ]),
+            );
+            const latency = expectCommitLatency(
+              await callArgs(page, "lastCommitLatency", []),
+            );
+            startToResolve.push(latency.resolvedAt - latency.startedAt);
+          }
+        }
+        const sorted = [...startToResolve].sort((left, right) => left - right);
+        // Nearest-rank percentiles; the sample count is fixed, so both ranks exist.
+        const median = sorted[Math.ceil(0.5 * sorted.length) - 1]!;
+        const p95 = sorted[Math.ceil(0.95 * sorted.length) - 1]!;
+        console.log(
+          `offline: strict-commit latency n=${sorted.length} median=${median.toFixed(2)}ms p95=${p95.toFixed(2)}ms`,
+        );
+        expectNull(await call(page, "close", handle));
+      });
+
       await check("upgrade: opens, verifies, and migrates the real rc.1 v1 fixture", async () => {
         const name = "rc1-upgrade";
         await seedV1Fixture(page, name, v1Fixture);
