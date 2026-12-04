@@ -17,7 +17,6 @@ import {
 import { OfflineCollectionImpl } from "./collection.js";
 import { withDatabaseAttempt } from "./attempt.js";
 import {
-  OfflineAlreadyExistsError,
   OfflineCapabilityError,
   OfflineConflictError,
   OfflineCorruptionError,
@@ -35,10 +34,8 @@ import {
   createMeta,
   databaseExists,
   databaseName,
-  deleteDatabase,
   ensureStrictDurability,
   openExistingDb,
-  openNewDb,
   parseMeta,
   probeStrictDurability,
   readCommittedRecords,
@@ -642,16 +639,7 @@ export async function restoreBackup(
   const name = validateName(options?.name);
   requireBasicSupport();
   const validated = await validateBackup(backup);
-  const lock = await acquireLock(name);
-  const idbName = databaseName(name);
-  let db: IDBDatabase | undefined;
-  let created = false;
-
-  try {
-    if (await databaseExists(idbName)) {
-      throw new OfflineAlreadyExistsError(`Database "${name}" already exists`);
-    }
-    await requireDurabilityAndPersistence();
+  return withDatabaseAttempt(name, "restore", async (attempt) => {
     const meta: StoredMeta = {
       formatVersion: FORMAT_VERSION,
       dbId: validated.meta.dbId,
@@ -661,8 +649,7 @@ export async function restoreBackup(
       version: validated.meta.version,
       createdAt: validated.meta.createdAt,
     };
-    db = await openNewDb(idbName);
-    created = true;
+    const db = await attempt.create();
     await writeDatabaseSnapshot(db, meta, validated.records);
 
     const verified = await readDatabaseSnapshot(db, name);
@@ -671,18 +658,14 @@ export async function restoreBackup(
         "Restored database does not match the backup",
       );
     }
-    return new OfflineDatabaseImpl(
-      verified.meta,
+    return attempt.adopt(
       db,
-      lock,
-      verified.records,
+      ({ lock }) => new OfflineDatabaseImpl(
+        verified.meta,
+        db,
+        lock,
+        verified.records,
+      ),
     );
-  } catch (error) {
-    db?.close();
-    if (created) {
-      await deleteDatabase(idbName).catch(() => {});
-    }
-    await lock.release().catch(() => {});
-    throw toOfflineError(error);
-  }
+  });
 }
