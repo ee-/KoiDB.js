@@ -1,0 +1,91 @@
+# In-Memory API Reference
+
+This document specifies the synchronous in-memory API exported from `@ee-/bananadb`.
+
+## Database lifecycle
+
+| Method / Property | Description |
+| --- | --- |
+| `createDb(): Database` | Creates an independent database. Collection names are unique within one database; separate databases are isolated. |
+| `db.version` | Monotonic count of data-changing commits. No-op writes and aborted batches do not increment it. |
+| `db.createCollection<T>(name)` | Creates a named collection. `name` must be a non-empty string. A duplicate name in the same database throws. |
+
+## Records, keys, and boundary copies
+
+- Records are plain objects with own enumerable string keys and scalar values: `string`, finite `number`, `boolean`, or `null`.
+- The required `id` field must be a non-empty `string` or a safe integer `number`.
+- String and numeric keys are distinct: `"1"` and `1` address different records, including for `update` and `delete`.
+- Insert input, update patches, and read results are boundary copies. Mutating them does not change stored state.
+- Runtime validation rejects arrays, class instances, nested values, `undefined`, accessors, non-enumerable properties, symbol keys, and invalid ids.
+
+## Point writes and reads
+
+| Method | Behavior |
+| --- | --- |
+| `collection.insert(record)` | Validates and copies a record. Duplicate keys throw. |
+| `collection.get(id)` | Returns a fresh copy of the record, or `undefined` when the key is missing. Invalid keys throw. |
+| `collection.update(id, patch)` | Validates the key and the whole patch before any lookup, then merges scalar fields into a fresh internal copy. Returns `true` when the key exists and `false` otherwise. Patches may not contain `id`, even unchanged; invalid patches throw without changing state. |
+| `collection.delete(id)` | Validates the key, then returns `true` when the record existed and `false` otherwise. |
+
+`collection.insert`, `update`, and `delete` are each one-write commits.
+
+## Atomic batches (`db.batch`)
+
+`db.batch(fn)` runs `fn` with a `Transaction` and publishes every write made through it as one commit:
+
+- A normal return commits all staged writes; a throw aborts and keeps the previous records, order, and `db.version`.
+- Nested `db.batch`, `createCollection` inside a batch, direct collection writes inside a batch, and thenable callback results throw.
+- Nested `db.batch`, `createCollection` inside a batch, direct collection writes, and failed transaction operations poison the outer batch and abort it even if the caller catches the error.
+- Transaction, transaction-collection, and batch-created query handles are invalid after the batch finishes.
+- Transaction reads and queries see staged writes; reads outside the batch only see the last commit.
+- Async callbacks are rejected as thenables, and the returned promise is neutralised so the rejection cannot surface as an unhandled rejection.
+- A batch stages point writes by changed key. Querying a modified collection inside the batch, reinserting a deleted key, or queuing a commit during subscription delivery can require a collection-sized copy.
+
+## Queries
+
+The `Query<T>` interface is exported for annotating reusable queries and `Range<T>` for reusable bounds.
+
+### Filtering (`where`, `range`)
+
+- `collection.where(conditions)` starts an immutable query. Conditions are flat scalar equality tests, combined with AND, including repeated `where` calls.
+- `collection.range(field, bounds)` and `query.range(field, bounds)` add a typed range condition.
+  - `bounds` is a flat plain object with enumerable data properties and at least one of `gt`, `gte`, `lt`, or `lte`; each bound is one scalar.
+  - `gt` with `gte`, `lt` with `lte`, empty bounds, unknown keys, accessors, and non-scalar values throw at the call boundary.
+  - Contradictory bounds such as `{ gt: 10, lt: 2 }` are valid and match nothing.
+  - Bounds are snapshotted when `range` is called.
+  - A record whose field is missing never matches a range. `null` is a value, so it does match.
+  - Values rank in order: `missing < null < false < true < numbers < strings`. Bounds compare in that same order, so `{ gte: null }` includes `null` and every present value, while `{ gt: null, lte: false }` matches only `false`.
+  - Open (`gt`, `lt`) and closed (`gte`, `lte`) bounds are strict and inclusive respectively. Repeated `range` or `where` calls are ANDed.
+
+### Ordering, limiting, and execution (`orderBy`, `limit`, `exec`)
+
+- `query.orderBy(field, direction)` orders one field.
+  - Ascending ranks `missing`, `null`, booleans (`false` first), numbers, then strings by UTF-16 code unit.
+  - Descending reverses only that primary order; ties always use the key ascending, with numeric keys before string keys.
+  - Without `orderBy`, a range query keeps insertion order.
+  - An ordered range is served by a lazy per-collection field index when `orderBy` names the same field; any other shape falls back to a full scan. Both paths return the same ordered result.
+- `query.limit(n)` keeps at most a non-negative safe integer count after filtering and ordering.
+- `query.exec()` reads current collection state and returns fresh record copies. Queries can be reused and derived.
+
+## Subscriptions (`query.subscribe`)
+
+`query.subscribe(listener, onError?)` returns an idempotent unsubscribe function:
+
+- Synchronously delivers the current ordered result as fresh copies, then at most one notification after each data-changing commit when the ordered values or order changed.
+- No notification is sent for no-op commits, aborts, or commits that leave the result unchanged.
+- Each notification uses the full re-executed result at that commit, including while other listeners are still running.
+- Listener errors go to `onError` when provided and are otherwise swallowed; the subscription stays active and other listeners still run.
+- Listener and `onError` callbacks are synchronous. A returned thenable is neutralised, listener rejections are routed to `onError` when provided, and `onError` rejections are swallowed.
+- Writes made during a notification commit after the current notification and are announced later in commit order.
+- Writes made during the initial synchronous delivery are queued after it; for a top-level subscribe in the in-memory database, they are announced before `subscribe()` returns. (Offline batches are asynchronous, so their writes are announced after `subscribe()` returns.)
+- The returned unsubscribe function is idempotent, releases the subscription, and suppresses queued notifications.
+- Subscribing inside `db.batch` is rejected and poisons the batch; queries created inside a batch also reject subscription.
+
+## Incremental ordered top-K
+
+Subscriptions whose query has both `orderBy` and `limit` use an incremental ordered candidate cache when the collection has a shared index for the sort field and every row has that field.
+
+- Commit deltas identify changed candidates; the cache evicts them and refills from the sorted index, preserving insertion/key-ascending tie ordering and duplicate values.
+- Deletes backfill from the index, batch cancellations produce no commit, and multiple subscribers share the index while keeping independent caches.
+- Full re-execution remains the correctness reference and the fallback for every unsupported shape: no `orderBy`, no `limit`, a disabled range index, a row without the sort field, transaction-created queries, and offline queries. This optimization adds no public API.
+- Reproducible via `npm run bench:top50`; see [TOP50.md](https://github.com/ee-/bananaDB/blob/main/bench/TOP50.md).
