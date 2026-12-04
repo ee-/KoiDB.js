@@ -382,17 +382,19 @@ one existing-key update plus one insert.
 
 | Rows | Mode | Hydration ms | Index build ms | Heap MB | `projectId` P95 ms | `projectId+nodeCode` P95 ms | `reverts` P95 ms | Batch P95 ms |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 16,000 | scan | 12.73 | — | 1.68 | 0.214 | 0.217 | 0.077 | 0.0095 |
-| 16,000 | indexed | 16.30 | 4.86 | 2.75 | 0.0125 | 0.0020 | 0.0044 | 0.0348 |
-| 160,000 | scan | 74.09 | — | 17.00 | 1.142 | 1.117 | 0.443 | 0.0051 |
+| 16,000 | scan | 9.82 | — | 1.68 | 0.138 | 0.133 | 0.056 | 0.0097 |
+| 16,000 | indexed | 9.70 | 3.53 | 2.75 | 0.0069 | 0.0017 | 0.0026 | 0.0105 |
+| 160,000 | scan | 70.22 | — | 17.00 | 1.224 | 1.141 | 0.448 | 0.0052 |
 | 160,000 | indexed | 75.72 | 28.10 | **27.48** | **0.0049** | **0.0010** | **0.0083** | **0.0075** |
 
 The indexed 160k line passes the assignment targets: heap 27.48 MB against
 ≤28 MB (the 30 MB circuit is 2.52 MB away), total hydration 103.82 ms against
 ≤200 ms, query P95 well under 0.10 / 0.05 / 0.05 ms, and batch P95 0.0075 ms
 against ≤0.15 ms (0.30 ms circuit). Index storage adds 10.45 MB for four
-indexes, about 65 B per indexed snapshot/changes row. The 16k scan median
-includes one 79 ms outlier; the other two were 12.73 and 9.67 ms.
+indexes over the 110,000 indexed rows (80k snapshot + 30k changes), about
+95 B per indexed row, or 65 B per all 160k rows. All four rows above were
+rerun after the final compatibility edit; the indexed 160k row uses the
+three post-change gate runs.
 
 **Post-change gate rerun.** After the final compatibility edit, one run under
 load average ~30 (several `rustc` processes) measured 464.86 ms total
