@@ -18,6 +18,7 @@ import {
   seedSiteEngagement,
 } from "../support/persistent-profile.js";
 import type {
+  AttemptSeamResult,
   CommitFailureMode,
   FaultPutBoundary,
   OfflineBatchOperation,
@@ -159,12 +160,14 @@ async function buildHarness(output: string, entryPoint: string): Promise<void> {
   const harness = join(root, "scripts/browser/offline-harness.ts");
   const storeEntry = join(dirname(entryPoint), "store.js");
   const strictWriteEntry = join(dirname(entryPoint), "strict-write.js");
+  const attemptEntry = join(dirname(entryPoint), "attempt.js");
   const entry = [
     `import * as api from ${JSON.stringify(entryPoint)};`,
     `import * as offlineStore from ${JSON.stringify(storeEntry)};`,
     `import * as strictWrite from ${JSON.stringify(strictWriteEntry)};`,
+    `import * as attempt from ${JSON.stringify(attemptEntry)};`,
     `import { install } from ${JSON.stringify(harness)};`,
-    "install(api, offlineStore, { strictWrite }, window);",
+    "install(api, offlineStore, { strictWrite, attempt }, window);",
   ].join("\n");
   await build({
     stdin: { contents: entry, resolveDir: root, loader: "ts" },
@@ -362,6 +365,44 @@ function expectStrictWriteSeam(result: unknown): StrictWriteSeamResult {
     rows,
     pendingWhileBlocked,
     hookRanBeforeResolve,
+  };
+}
+
+function expectAttemptSeam(result: unknown): AttemptSeamResult {
+  if (!isRecord(result)) {
+    throw new Error(`Malformed attempt seam result: ${JSON.stringify(result)}`);
+  }
+  const {
+    outcome,
+    code,
+    name,
+    message,
+    targetExists,
+    lockHeld,
+    lockHeldAtAdopt,
+    rows,
+  } = result;
+  if (
+    (outcome !== "resolved" && outcome !== "rejected") ||
+    !(code === null || typeof code === "string") ||
+    typeof name !== "string" ||
+    typeof message !== "string" ||
+    typeof targetExists !== "boolean" ||
+    typeof lockHeld !== "boolean" ||
+    typeof lockHeldAtAdopt !== "boolean" ||
+    typeof rows !== "number"
+  ) {
+    throw new Error(`Malformed attempt seam result: ${JSON.stringify(result)}`);
+  }
+  return {
+    outcome,
+    code,
+    name,
+    message,
+    targetExists,
+    lockHeld,
+    lockHeldAtAdopt,
+    rows,
   };
 }
 
@@ -4109,6 +4150,105 @@ async function main(): Promise<void> {
           assert.equal(blocked.rows, 1);
           assert.equal(blocked.pendingWhileBlocked, true);
           assert.equal(blocked.hookRanBeforeResolve, true);
+        },
+      );
+
+      await check(
+        "database-attempt seam: create and open intent policies leave targets untouched",
+        async () => {
+          const exists = expectAttemptSeam(
+            await callArgs(page, "attemptSeam", [
+              { case: "create-exists", name: "attempt-exists" },
+            ]),
+          );
+          assert.equal(exists.outcome, "rejected");
+          assert.equal(exists.code, "already_exists", "create-exists code");
+          assert.equal(exists.name, "OfflineAlreadyExistsError", "create-exists name");
+          assert.equal(exists.targetExists, true, "create-exists target");
+          assert.equal(exists.lockHeld, false, "create-exists lock");
+
+          const missing = expectAttemptSeam(
+            await callArgs(page, "attemptSeam", [
+              { case: "open-missing", name: "attempt-missing" },
+            ]),
+          );
+          assert.equal(missing.outcome, "rejected");
+          assert.equal(missing.code, "not_found", "open-missing code");
+          assert.equal(missing.name, "OfflineNotFoundError");
+          assert.equal(missing.targetExists, false, "open-missing target");
+          assert.equal(missing.lockHeld, false, "open-missing lock");
+        },
+      );
+
+      await check(
+        "database-attempt seam: cleanup closes, deletes only created targets, then releases",
+        async () => {
+          const created = expectAttemptSeam(
+            await callArgs(page, "attemptSeam", [
+              { case: "cleanup-created", name: "attempt-created" },
+            ]),
+          );
+          assert.equal(created.outcome, "rejected");
+          assert.equal(created.code, "quota", "cleanup-created code");
+          assert.equal(created.targetExists, false, "cleanup-created target");
+          assert.equal(created.lockHeld, false, "cleanup-created lock");
+
+          const existing = expectAttemptSeam(
+            await callArgs(page, "attemptSeam", [
+              { case: "cleanup-existing", name: "attempt-existing" },
+            ]),
+          );
+          assert.equal(existing.outcome, "rejected");
+          assert.equal(existing.code, "quota", "cleanup-existing code");
+          assert.equal(existing.targetExists, true, "cleanup-existing target");
+          assert.equal(existing.lockHeld, false, "cleanup-existing lock");
+          assert.equal(existing.rows, 1, "cleanup-existing rows");
+
+          const closeThrows = expectAttemptSeam(
+            await callArgs(page, "attemptSeam", [
+              { case: "close-throws", name: "attempt-close" },
+            ]),
+          );
+          assert.equal(closeThrows.outcome, "rejected");
+          assert.equal(closeThrows.code, "quota", "close-throws code");
+          assert.equal(closeThrows.targetExists, true, "close-throws target");
+          assert.equal(closeThrows.rows, 0, "close-throws rows");
+          assert.equal(closeThrows.lockHeld, false, "close-throws lock");
+
+          const deleteThrows = expectAttemptSeam(
+            await callArgs(page, "attemptSeam", [
+              { case: "delete-throws", name: "attempt-delete" },
+            ]),
+          );
+          assert.equal(deleteThrows.outcome, "rejected");
+          assert.equal(deleteThrows.code, "quota", "delete-throws code");
+          assert.equal(deleteThrows.targetExists, true, "delete-throws target");
+          assert.equal(deleteThrows.lockHeld, false, "delete-throws lock");
+        },
+      );
+
+      await check(
+        "database-attempt seam: adoption transfers ownership and factory failure cleans up",
+        async () => {
+          const factoryThrow = expectAttemptSeam(
+            await callArgs(page, "attemptSeam", [
+              { case: "adopt-factory-throw", name: "attempt-factory" },
+            ]),
+          );
+          assert.equal(factoryThrow.outcome, "rejected");
+          assert.equal(factoryThrow.code, "quota", "adopt-factory-throw code");
+          assert.equal(factoryThrow.targetExists, false, "adopt-factory-throw target");
+          assert.equal(factoryThrow.lockHeld, false, "adopt-factory-throw lock");
+
+          const adopted = expectAttemptSeam(
+            await callArgs(page, "attemptSeam", [
+              { case: "adopt-success", name: "attempt-adopt" },
+            ]),
+          );
+          assert.equal(adopted.outcome, "resolved");
+          assert.equal(adopted.targetExists, true, "adopt-success target");
+          assert.equal(adopted.lockHeldAtAdopt, true, "adopt-success lock at adopt");
+          assert.equal(adopted.lockHeld, false, "adopt-success lock after release");
         },
       );
 

@@ -22,6 +22,11 @@ import type {
   StrictWriteContext,
   StrictWriteOptions,
 } from "../../src/offline/strict-write.js";
+import type {
+  AdoptedDatabaseOwnership,
+  DatabaseAttempt,
+  DatabaseAttemptIntent,
+} from "../../src/offline/attempt.js";
 import type { Key, Query, Range, Row, Scalar } from "../../src/types.js";
 
 interface OfflineApi {
@@ -65,6 +70,14 @@ interface OfflineSeams {
       body: (context: StrictWriteContext) => void,
       options?: StrictWriteOptions,
     ): Promise<void>;
+  };
+  readonly attempt: {
+    withDatabaseAttempt<T>(
+      name: string,
+      intent: DatabaseAttemptIntent,
+      body: (attempt: DatabaseAttempt) => Promise<T>,
+    ): Promise<T>;
+    requireDurabilityAndPersistence(): Promise<void>;
   };
 }
 
@@ -182,6 +195,32 @@ export interface StrictWriteSeamResult {
   readonly rows: number;
   readonly pendingWhileBlocked: boolean;
   readonly hookRanBeforeResolve: boolean;
+}
+
+export type AttemptSeamCase =
+  | "create-exists"
+  | "open-missing"
+  | "cleanup-created"
+  | "cleanup-existing"
+  | "adopt-factory-throw"
+  | "adopt-success"
+  | "close-throws"
+  | "delete-throws";
+
+export interface AttemptSeamRequest {
+  readonly case: AttemptSeamCase;
+  readonly name: string;
+}
+
+export interface AttemptSeamResult {
+  readonly outcome: "resolved" | "rejected";
+  readonly code: string | null;
+  readonly name: string;
+  readonly message: string;
+  readonly targetExists: boolean;
+  readonly lockHeld: boolean;
+  readonly lockHeldAtAdopt: boolean;
+  readonly rows: number;
 }
 
 export interface OfflineBatchResult {
@@ -462,6 +501,7 @@ export interface OfflineTestApi {
     request: OfflineRetainedQueryRequest,
   ): Promise<OfflineCallResult<readonly unknown[]>>;
   strictWriteSeam(request: StrictWriteSeamCase): Promise<StrictWriteSeamResult>;
+  attemptSeam(request: AttemptSeamRequest): Promise<AttemptSeamResult>;
 }
 
 declare global {
@@ -930,6 +970,212 @@ export function install(
       rows,
       pendingWhileBlocked,
       hookRanBeforeResolve: false,
+    };
+  }
+
+  async function deleteAttemptTarget(idbName: string): Promise<void> {
+    await new Promise<void>((resolve) => {
+      const request = indexedDB.deleteDatabase(idbName);
+      request.onblocked = () => resolve();
+      request.onerror = () => resolve();
+      request.onsuccess = () => resolve();
+    });
+  }
+
+  async function precreateAttemptTarget(
+    name: string,
+    withRecord = false,
+  ): Promise<void> {
+    const db = await openRaw(name, 2, true, true);
+    try {
+      if (!withRecord) return;
+      const transaction = db.transaction("records", "readwrite");
+      const done = transactionDone(transaction);
+      transaction
+        .objectStore("records")
+        .put({ row: { id: "r1" }, checksum: "0".repeat(64) }, [
+          "orders",
+          0,
+          "r1",
+        ]);
+      await done;
+    } finally {
+      db.close();
+    }
+  }
+
+  async function attemptTargetExists(idbName: string): Promise<boolean> {
+    const databases = await indexedDB.databases();
+    return databases.some((database) => database.name === idbName);
+  }
+
+  function attemptLockHeld(name: string): Promise<boolean> {
+    return new Promise((resolve, reject) => {
+      navigator.locks
+        .request(`koidb:lock:${name}`, { ifAvailable: true }, (lock) => {
+          resolve(lock === null);
+          return null;
+        })
+        .catch(reject);
+    });
+  }
+
+  async function countAttemptRows(idbName: string): Promise<number> {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open(idbName);
+      request.onblocked = () => {
+        reject(new Error(`Attempt target "${idbName}" is blocked`));
+      };
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => resolve(request.result);
+    });
+    try {
+      if (!db.objectStoreNames.contains("records")) return 0;
+      const transaction = db.transaction("records", "readonly");
+      const done = transactionDone(transaction);
+      const count = await requestValue(
+        transaction.objectStore("records").count(),
+      );
+      await done;
+      return count;
+    } finally {
+      db.close();
+    }
+  }
+
+  async function attemptSeam(
+    request: AttemptSeamRequest,
+  ): Promise<AttemptSeamResult> {
+    const wanted = request.case;
+    const name = request.name;
+    const idbName = `koidb:${name}`;
+    await deleteAttemptTarget(idbName);
+    if (wanted === "create-exists") await precreateAttemptTarget(name);
+    if (wanted === "cleanup-existing") {
+      await precreateAttemptTarget(name, true);
+    }
+
+    const intent: DatabaseAttemptIntent =
+      wanted === "open-missing" || wanted === "cleanup-existing"
+        ? "open"
+        : "create";
+    let error: unknown;
+    let adopted = false;
+    let lockHeldAtAdopt = false;
+    let closeThrowsDb: IDBDatabase | undefined;
+    let closeThrowsNativeClose: (() => void) | undefined;
+
+    const originalDelete = IDBFactory.prototype.deleteDatabase;
+    if (wanted === "delete-throws") {
+      Object.defineProperty(IDBFactory.prototype, "deleteDatabase", {
+        configurable: true,
+        writable: true,
+        value(this: IDBFactory, target: string, ...rest: unknown[]): unknown {
+          if (target === idbName) {
+            throw new DOMException("quota", "QuotaExceededError");
+          }
+          return Reflect.apply(originalDelete, this, [target, ...rest]);
+        },
+      });
+    }
+
+    try {
+      await seams.attempt.withDatabaseAttempt(
+        name,
+        intent,
+        async (attempt): Promise<AdoptedDatabaseOwnership | null> => {
+          switch (wanted) {
+            case "create-exists":
+            case "open-missing":
+              return attempt.adopt(
+                wanted === "open-missing" ? await attempt.open() : await attempt.create(),
+                ({ db, lock }) => ({ db, lock }),
+              );
+            case "cleanup-created":
+            case "delete-throws":
+              await attempt.create();
+              throw new api.OfflineQuotaError("seam");
+            case "cleanup-existing":
+              await attempt.open();
+              throw new api.OfflineQuotaError("seam");
+            case "adopt-factory-throw": {
+              const db = await attempt.create();
+              return attempt.adopt(db, () => {
+                throw new api.OfflineQuotaError("seam");
+              });
+            }
+            case "adopt-success": {
+              const db = await attempt.create();
+              const ownership = attempt.adopt(db, ({ db: owned, lock }) => ({
+                db: owned,
+                lock,
+              }));
+              lockHeldAtAdopt = await attemptLockHeld(name);
+              ownership.db.close();
+              await ownership.lock.release();
+              return null;
+            }
+            case "close-throws": {
+              const db = await attempt.create();
+              closeThrowsDb = db;
+              closeThrowsNativeClose = db.close;
+              Reflect.set(db, "close", () => {
+                throw new Error("close");
+              });
+              throw new api.OfflineQuotaError("seam");
+            }
+          }
+        },
+      );
+      adopted = true;
+    } catch (caught) {
+      error = caught;
+    } finally {
+      if (wanted === "delete-throws") {
+        Object.defineProperty(IDBFactory.prototype, "deleteDatabase", {
+          configurable: true,
+          writable: true,
+          value: originalDelete,
+        });
+      }
+    }
+
+    let targetExists: boolean;
+    let rows: number;
+    let lockHeld: boolean;
+    try {
+      targetExists = await attemptTargetExists(idbName);
+      // A throwing close leaves a pending, blocked delete; an open for that
+      // name queues behind it, so release the connection before counting.
+      closeThrowsNativeClose?.call(closeThrowsDb);
+      rows = await countAttemptRows(idbName);
+      lockHeld = await attemptLockHeld(name);
+    } finally {
+      await deleteAttemptTarget(idbName);
+    }
+
+    if (adopted) {
+      return {
+        outcome: "resolved",
+        code: null,
+        name: "resolved",
+        message: "",
+        targetExists,
+        lockHeld,
+        lockHeldAtAdopt,
+        rows,
+      };
+    }
+    const info = errorInfo(error);
+    return {
+      outcome: "rejected",
+      code: info.code,
+      name: info.name,
+      message: info.message,
+      targetExists,
+      lockHeld,
+      lockHeldAtAdopt,
+      rows,
     };
   }
 
@@ -2273,6 +2519,10 @@ export function install(
 
     strictWriteSeam(request) {
       return strictWriteSeam(request);
+    },
+
+    attemptSeam(request) {
+      return attemptSeam(request);
     },
 
     async listDbs() {
