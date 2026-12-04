@@ -20,6 +20,9 @@ npm run bench:range
 # Incremental ordered top-K gate (ticket #15), five fresh OS processes:
 npm run bench:top50
 
+# Batch scaling at 16,000 or 160,000 synthetic rows, main thread:
+npm run bench:batch-scale -- 10000
+
 # Five independent rounds per runtime, release summary:
 npm run bench:release
 ```
@@ -105,6 +108,14 @@ to target under ~10 minutes per runtime. Correctness checks are not reduced.
   browser versions. `BANANADB_RELEASE_SMOKE=1` writes `smoke.json` and `smoke.md`
   instead and never claims a baseline. `BANANADB_RELEASE_ROUNDS` sets rounds per
   runtime; the default browser channel is Google Chrome Stable.
+- `batch-scale` writes no file: `node --expose-gc bench/batch-scale.mjs
+  <1000|10000> [map]` prints one JSON line with hydration ms, retained heap MB,
+  and batch p50/p95 (the `map` argument measures the plain-`Map` control
+  instead). It runs a single process on the main thread only, over five
+  synthetic collections with row factors 1/8/3/2/2. Unlike the other runners it
+  performs no file I/O and captures no environment; that deliberate difference
+  means its line is only comparable when the environment is recorded
+  separately.
 - `bench/REPORT.md` — generated only from the JSON by `bench/report.ts`;
   rerunning the report after new results replaces it.
 

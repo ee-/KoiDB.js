@@ -17,11 +17,16 @@ export interface CommitDelta {
   readonly changes: CommitChanges;
 }
 
+/**
+ * Merges a validated patch into a stored row. Both inputs are already validated
+ * snapshots of plain scalars, so re-reading them with spread is safe. Property
+ * order is unchanged from a concatenated entry merge: fields already in the row
+ * keep their position and new fields append in patch order. Spreading `record`
+ * also keeps its in-object property capacity, so an updated row does not fall
+ * back to the store-loop shape and its extra 40 B PropertyArray.
+ */
 export function applyPatch(record: Row, patch: Row): Row {
-  return Object.fromEntries([
-    ...Object.entries(record),
-    ...Object.entries(patch),
-  ]);
+  return { ...record, ...patch };
 }
 
 export function rowsEqual(a: Row | undefined, b: Row | undefined): boolean {

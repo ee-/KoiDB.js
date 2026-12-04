@@ -143,12 +143,25 @@ test("copies patch input and accepts null-prototype patches", () => {
 test("merges an own __proto__ patch field as data", () => {
   const rows = newRows();
   rows.insert({ id: "p", status: "open" });
-  const patch = JSON.parse('{"__proto__":"data"}') as Patch;
+  const patch = JSON.parse('{"__proto__":"data","status":"paid"}') as Patch;
 
   assert.equal(rows.update("p", patch), true);
   const stored = rows.get("p")!;
   assert.equal(Object.getPrototypeOf(stored), Object.prototype);
   assert.equal(Object.getOwnPropertyDescriptor(stored, "__proto__")?.value, "data");
+  assert.equal(stored.status, "paid");
+
+  stored.status = "mutated";
+  stored.extra = "leaked";
+  assert.deepEqual(rows.get("p"), {
+    id: "p",
+    status: "paid",
+    ["__proto__"]: "data",
+  });
+  assert.deepEqual(
+    rows.where({ ["__proto__"]: "data" }).exec().map((row) => row.id),
+    ["p"],
+  );
   assert.equal(({} as Record<string, unknown>).data, undefined);
 });
 
