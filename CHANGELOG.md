@@ -4,7 +4,7 @@ All notable changes to bananaDB are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the package follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 1.0.1 — 2026-12-04
 
 ### Changed
 
