@@ -4,12 +4,42 @@ All notable changes to bananaDB are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the package follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## 1.0.0 — Unreleased
+## Unreleased
 
-The 1.0.0 release is prepared and every gate in
-[`docs/RELEASE-GATES.md`](https://github.com/ee-/bananaDB/blob/main/docs/RELEASE-GATES.md)
-has recorded evidence. The package version is `1.0.0`; the release owner has
-not yet tagged or published it from this tree.
+### Changed
+
+- Batch staging is per changed key rather than per collection: a batch that only
+  writes points no longer copies whole collections; querying a modified
+  collection, reinserting a deleted key, or committing during notification still
+  materializes a collection-sized copy.
+- Validated rows are copied with object spread. At 160,000 synthetic rows
+  retained heap falls from 22.4 MB to 17.3 MB and the plain-`Map` ratio from
+  3.21x to 2.48x; a two-row batch latency is unchanged. Conforming records
+  (plain object, own enumerable data properties, scalar values) are stored and
+  returned identically.
+
+### Notes
+
+- `insert` reads each value twice: once through its own-property descriptor and
+  once through the spread's `[[Get]]`. For a Proxy whose two reads disagree, a
+  non-scalar second read is rejected and stores nothing, while a divergent
+  scalar is stored as read. A stateful Proxy can also add an enumerable symbol
+  key during the copy; that key is unreadable through the public API (queries,
+  predicates and `get()` copies use string names) and only a later update
+  carries it forward.
+- Retained size now depends on the caller's record shape: a five-key literal or
+  `JSON.parse` row costs 64 B/row, while a record built by five keyed stores or
+  restored offline costs 96 B/row. Mixed shapes within one collection are
+  possible.
+
+## 1.0.0 — 2026-12-04
+
+Published to npm on 2026-12-04T11:01:58Z as `@ee-/bananadb@1.0.0`. The
+annotated tag `v1.0.0` is at commit `7f3c43b`; the tarball
+`ee--bananadb-1.0.0.tgz` is 52,436 bytes with SHA-256
+`718adc22ce48a85cf97d95855168587330b3593c59542fe34f6b455c60aa47f6`. The gate
+record is
+[`docs/RELEASE-GATES.md`](https://github.com/ee-/bananaDB/blob/v1.0.0/docs/RELEASE-GATES.md).
 
 ### Added
 
