@@ -20,6 +20,9 @@ export interface RangeIndexAccess {
   readonly name: string;
   readonly rows: () => RowMap;
   readonly index: (field: string) => RangeIndex;
+  readonly equality?: (
+    conditions: readonly (readonly [string, Scalar])[],
+  ) => readonly Key[] | undefined;
 }
 
 export interface RangeEntry {

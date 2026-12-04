@@ -62,6 +62,9 @@ const PROBES: readonly Probe[] = [
     conditions: {},
     order: { field: "mixed", direction: "asc" },
   },
+  { name: "pending-amount", conditions: { status: "pending", amount: 3 } },
+  { name: "mixed-null", conditions: { mixed: null } },
+  { name: "note-null", conditions: { note: null } },
 ];
 
 interface QueryOrderOp {
@@ -718,6 +721,11 @@ export function runDifferential(
   selfCheckReporter();
   const ops = generateOperations(seed, steps);
   const collection = createDb().createCollection<ScenarioRow>("orders");
+  collection.createIndex(["status", "amount"]);
+  collection.createIndex(["status"]);
+  collection.createIndex(["amount"]);
+  collection.createIndex(["mixed"]);
+  collection.createIndex(["note"]);
   const model = new ModelDatabase();
 
   for (let index = 0; index < ops.length; index += 1) {

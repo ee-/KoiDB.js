@@ -43,6 +43,10 @@ export class CollectionImpl<T extends CollectionRecord<T>> implements Collection
     return this.#query().range(field, bounds);
   }
 
+  createIndex(fields: readonly (keyof T & string)[]): void {
+    this.#database.createIndex(this.#name, fields);
+  }
+
   #query(): QueryImpl<T> {
     const database = this.#database;
     const name = this.#name;

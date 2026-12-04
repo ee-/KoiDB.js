@@ -6,6 +6,8 @@ export type RowMap = Map<Key, Row>;
 export interface RowDelta {
   readonly before: Row | undefined;
   readonly after: Row | undefined;
+  /** True when a delete-plus-reinsert changed the key's Map position. */
+  readonly moved?: boolean;
 }
 
 /** Changed keys grouped by collection name. */

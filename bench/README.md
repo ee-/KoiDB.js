@@ -23,6 +23,10 @@ npm run bench:top50
 # Batch scaling at 16,000 or 160,000 synthetic rows, main thread:
 npm run bench:batch-scale -- 10000
 
+# Equality-index scale, 16,000 or 160,000 synthetic rows:
+npm run bench:index -- 10000 indexed --gate
+npm run bench:index -- 10000 commit --gate
+
 # Five independent rounds per runtime, release summary:
 npm run bench:release
 ```
@@ -116,6 +120,12 @@ to target under ~10 minutes per runtime. Correctness checks are not reduced.
   performs no file I/O and captures no environment; that deliberate difference
   means its line is only comparable when the environment is recorded
   separately.
+- `index-scale` writes no file: `bench/index-scale.mjs <1000|10000>
+  [scan|indexed|commit] [--gate]` prints hydration with index backfill,
+  retained heap, three equality-query percentiles, two-row batch p50/p95, and
+  the paired `onCommit` overhead. `scan` is the no-index baseline; `indexed`
+  declares four indexes; `commit` measures the same batch with and without one
+  listener. Use a fresh `node --expose-gc` process per line.
 - `bench/REPORT.md` — generated only from the JSON by `bench/report.ts`;
   rerunning the report after new results replaces it.
 

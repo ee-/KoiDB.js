@@ -167,7 +167,23 @@ export class QueryImpl<T extends { readonly id: Key }> implements Query<T> {
     let rows: Array<readonly [Key, Row]> | undefined;
     let indexed = false;
 
-    if (ranges.length > 0 && order !== undefined) {
+    const equality = this.#indexAccess?.equality;
+    if (this.#conditions.length > 0 && equality !== undefined) {
+      const keys = equality(this.#conditions);
+      if (keys !== undefined) {
+        const rowsOf = this.#indexAccess!.rows();
+        const candidates: Array<readonly [Key, Row]> = [];
+        for (const key of keys) {
+          const row = rowsOf.get(key);
+          if (row !== undefined && rowMatches(row, this.#conditions, ranges)) {
+            candidates.push([key, row]);
+          }
+        }
+        rows = candidates;
+      }
+    }
+
+    if (rows === undefined && ranges.length > 0 && order !== undefined) {
       const access = this.#indexAccess;
       if (access !== undefined && isRangeIndexEnabled()) {
         const narrow = ranges.find((range) => range.field === order.field);

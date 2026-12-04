@@ -4,6 +4,33 @@ All notable changes to bananaDB are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the package follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Added
+
+- `collection.createIndex(fields)` declares explicit single-column or composite
+  equality indexes. Declaration works on an empty collection or backfills
+  existing rows. The most specific complete index serves `where(...)`, exact or
+  by legal prefix, and results keep full-scan insertion order and tie-break.
+  Indexes maintain through insert, update, delete, batch commit, and rollback;
+  no field is indexed implicitly. A prefix whose trailing fields are missing
+  from some rows falls back to a shorter complete index or a scan.
+- `db.onCommit(listener)` delivers one net `CommitEvent` after each
+  data-changing commit, with the committed `db.version` and per-collection
+  inserted / updated / deleted keys. Aborted, failed, and no-op commits emit
+  nothing; listener errors are isolated; unsubscribe is idempotent.
+- Root exports `CollectionDelta` and `CommitEvent`.
+
+### Notes
+
+- `TransactionCollection` keeps its existing structural type; `createIndex`
+  on a transaction collection is rejected at runtime and poisons the batch,
+  matching the no-schema-change rule inside `db.batch`.
+- At 160,000 synthetic rows with four indexes: 27.45 MB retained heap,
+  93.30 ms cold hydration including 27.40 ms backfill, query P95 0.0049 /
+  0.0010 / 0.0084 ms, two-row batch P95 0.0074 ms, core 7,164 B gzip. See
+  `bench/BATCH-SCALE.md`.
+
 ## 1.0.1 — 2026-12-04
 
 ### Changed

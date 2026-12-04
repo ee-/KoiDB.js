@@ -3,6 +3,8 @@ import type { Database } from "./types.js";
 
 export type {
   Collection,
+  CollectionDelta,
+  CommitEvent,
   Database,
   Key,
   Query,

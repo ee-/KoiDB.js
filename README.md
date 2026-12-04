@@ -58,6 +58,21 @@ const midRange = orders
 midRange.exec(); // ordered by amount, then key ascending
 ```
 
+### Equality indexes
+
+```ts
+orders.createIndex(["status"]);
+orders.createIndex(["status", "projectId"]); // serves both fields, or status alone
+
+orders.where({ status: "open" }).exec();        // exact, insertion order preserved
+orders.where({ status: "open", projectId: "p1" }).exec();
+```
+
+Only declared indexes are built. A composite index also serves its leading
+field when every indexed row has the trailing fields; otherwise the planner
+falls back to a shorter complete index or a full scan. Rows missing an indexed
+field do not match an equality on it; `null` is a value.
+
 ### Atomic batches
 
 ```ts
@@ -90,6 +105,21 @@ const stop = orders
 stop(); // idempotent; stops further notifications
 ```
 
+### Commit events
+
+```ts
+const stopCommits = db.onCommit((commit) => {
+  for (const [name, delta] of commit.collections) {
+    console.log(commit.version, name, delta.inserted, delta.updated, delta.deleted);
+  }
+});
+stopCommits(); // idempotent
+```
+
+One event per data-changing commit, after `db.version` increments. A batch is
+one event, net of repeated writes; aborted, failed, and no-op commits emit
+nothing. Listener errors are isolated and do not block other listeners.
+
 ### Durable offline mode (`@ee-/bananadb/offline`)
 
 Supports desktop Chromium in a secure context (HTTPS or loopback). See [docs/offline.md](https://github.com/ee-/bananaDB/blob/main/docs/offline.md) and [docs/SUPPORT.md](docs/SUPPORT.md) for the browser matrix and limits.
@@ -115,8 +145,9 @@ flowchart LR
   App["App Code"] -->|"insert / update / query"| Guard["Boundary Copy & Validation"]
   Guard --> Mem["Collections (In-Memory)"]
   Mem <-->|"db.batch(fn)"| Tx["Atomic Batch Staging"]
-  Mem --> Idx["Lazy Range Index & Top-K Cache"]
+  Mem --> Idx["Equality Indexes<br/>Lazy Range Index & Top-K"]
   Idx --> Sub["query.subscribe Listeners"]
+  Mem --> Commit["db.onCommit Listeners"]
   App -.->|"optional @ee-/bananadb/offline"| Off["Web Lock + Strict IndexedDB + SHA-256 Backup"]
 ```
 
@@ -130,8 +161,10 @@ Full semantics (key types, scalar ranking order, batch poisoning, re-entrant not
 | `db.createCollection<T>(name)` | Creates a named collection enforcing flat scalar records and `id` |
 | `insert` / `get` / `update` / `delete` | Single-write commits with runtime validation and boundary copies |
 | `where` / `range` / `orderBy` / `limit` / `exec` | Immutable, reusable queries (`Query<T>`, `Range<T>`) |
+| `collection.createIndex(fields)` | Explicit single/composite equality index; empty-table or backfill; exact scan order |
 | `db.batch(fn)` | Synchronous cross-collection atomic commit; throws abort all writes |
 | `query.subscribe(listener, onError?)` | Sync initial snapshot + commit-order updates; incremental for `orderBy` + `limit` |
+| `db.onCommit(listener)` | One net `CommitEvent` per data-changing commit; idempotent unsubscribe |
 
 ## Benchmarks & Footprint
 
@@ -142,8 +175,15 @@ Measured across 5 fresh OS processes on 100,000 rows (`50%` pending match, 1,000
 | Incremental ordered top-50 (100k rows) | `0.073 ms` p50 / `0.115 ms` p99 (`13,592 updates/s`) |
 | Full re-execution baseline (index off) | `18.77 ms` p50 / `27.87 ms` p99 (`51 updates/s`) |
 | Five subscribers on same top-50 query | `0.061 ms` p50 / `0.133 ms` p99 (`12,652 updates/s`) |
-| Bundle size (gzip) | Core `5,531 B` (`5.4 KiB`), Offline `12,841 B` (`12.5 KiB`) |
+| Bundle size (gzip) | Core `7,164 B` (`7.0 KiB`), Offline `12,900 B` (`12.6 KiB`) |
 | Retained heap (160k synthetic rows) | `17.33 MB` (`2.48x` plain `Map`) |
+
+Equality-index probe (`npm run bench:index`, three fresh 160k-row processes,
+four declared indexes): query P95 `0.0049 ms` (`projectId`), `0.0010 ms`
+(`projectId + nodeCode`), `0.0084 ms` (`reverts`); retained heap `27.45 MB`
+including `10.45 MB` of index storage; cold hydration `93.30 ms` including
+`27.40 ms` backfill; two-row batch P95 `0.0074 ms`. See
+[bench/BATCH-SCALE.md](https://github.com/ee-/bananaDB/blob/main/bench/BATCH-SCALE.md).
 
 ```mermaid
 xychart-beta

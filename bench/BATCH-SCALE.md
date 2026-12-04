@@ -363,3 +363,61 @@ micro-benchmark runs), so it is documented, not checked.
 
 **Tests.** 78 unit, 238 acceptance, and `npm test` green (build, check, unit,
 acceptance, browser 17, offline 93, pack).
+
+## Equality indexes and commit stream (assignment P0-2 / P0-3, 2026-12-05)
+
+**Fixture and protocol.** Node 26.14.0, arm64/darwin, one fresh
+`node --expose-gc` process per line, three lines per mode. The synthetic
+fixture is 160,000 rows across five collections: `snapshot` 80,000,
+`changes` 30,000, and three tail collections at 20,000 / 20,000 / 10,000.
+Rows carry six scalar fields; keys are numbers. `snapshot.projectId` has
+10,000 distinct values, `projectId + nodeCode` is unique, and
+`changes.reverts` is true on 30 rows. The four declared indexes are
+`["projectId"]`, `["projectId", "nodeCode"]`,
+`["status", "projectId", "nodeCode"]`, and `["reverts"]`. The no-index
+`scan` line is the same-run baseline. Values are medians of three runs;
+hydration is one cold batch, with index backfill timed separately. Queries
+run 50 warmups and 500 timings; batches run 50 warmups and 200 timings after
+one existing-key update plus one insert.
+
+| Rows | Mode | Hydration ms | Index build ms | Heap MB | `projectId` P95 ms | `projectId+nodeCode` P95 ms | `reverts` P95 ms | Batch P95 ms |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 16,000 | scan | 12.73 | — | 1.68 | 0.214 | 0.217 | 0.077 | 0.0095 |
+| 16,000 | indexed | 16.30 | 4.86 | 2.75 | 0.0125 | 0.0020 | 0.0044 | 0.0348 |
+| 160,000 | scan | 74.09 | — | 17.00 | 1.142 | 1.117 | 0.443 | 0.0051 |
+| 160,000 | indexed | 65.84 | 27.40 | **27.45** | **0.0049** | **0.0010** | **0.0084** | **0.0074** |
+
+The indexed 160k line passes the assignment targets: heap 27.45 MB against
+≤28 MB (the 30 MB circuit is 2.55 MB away), total hydration 93.30 ms against
+≤200 ms, query P95 well under 0.10 / 0.05 / 0.05 ms, and batch P95 0.0074 ms
+against ≤0.15 ms (0.30 ms circuit). Index storage adds 10.45 MB for four
+indexes, about 65 B per indexed snapshot/changes row. The 16k scan median
+includes one 79 ms outlier; the other two were 12.73 and 9.67 ms.
+
+**Commit listener.** `commit` mode measures 250 batches without a listener,
+registers one `onCommit`, measures 250 more, and unregisters. At 160k the
+paired P95 delta was -0.0027 ms (range -0.0035 to -0.0015, i.e. within timer
+noise), with 250 / 250 events. The no-listener path only reads the listener
+set size. Both `--gate` forms pass.
+
+**Size.** The same esbuild + gzip level 9 yardstick: core 23,034 B raw /
+**7,164 B gzip**, offline 43,606 B / **12,900 B gzip**. Core is below both the
+repo's enforced 10,240 B and the assignment's 25 KB circuit.
+
+**Consistency.** `npm run test:unit` (92 tests) includes exact ordered
+comparisons for exact, prefix, null, missing, indexed-field update,
+delete/reinsert, and rollback cases; the seeded differential declares five
+indexes before 120 random writes per seed and matches the independent model
+and full scan. `npm test` is green (build, check, unit, acceptance, browser
+17, offline 93, pack).
+
+**Limits.** The real 10k-entity fixture is not in the repository; every
+number here is synthetic and host-dependent. Heap headroom against the 28 MB
+target is only 0.55 MB on this shape, so a wider row or more indexed
+cardinality can cross it. A prefix query on an incomplete composite index
+falls back to a shorter complete index or a full scan; the benchmark's rows
+have complete tuples. Sub-microsecond query times are at the timer's
+resolution and should be read as "far below the target", not precise.
+Reproduce with `npm run build`, then
+`node --expose-gc bench/index-scale.mjs 10000 indexed --gate` and
+`node --expose-gc bench/index-scale.mjs 10000 commit --gate`.

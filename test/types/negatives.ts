@@ -213,3 +213,25 @@ db.createCollection<{ id: string; tags?: string[] }>("tags");
 
 // @ts-expect-error required fields cannot include undefined
 db.createCollection<{ id: string; count: number | undefined }>("undefined");
+
+orders.createIndex(["status", "amount"]);
+
+// @ts-expect-error index fields must name a declared record field
+orders.createIndex(["meta"]);
+
+// @ts-expect-error index fields must be strings
+orders.createIndex([1]);
+
+db.batch((tx) => {
+  // Structurally available, rejected at runtime like createCollection.
+  tx.collection<Order>("orders").createIndex(["status"]);
+});
+
+const stopCommits: () => void = db.onCommit((event) => {
+  const version: number = event.version;
+  const inserted: readonly Key[] | undefined =
+    event.collections.get("orders")?.inserted;
+  void version;
+  void inserted;
+});
+void stopCommits;

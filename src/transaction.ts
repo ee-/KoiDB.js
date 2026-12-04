@@ -319,6 +319,12 @@ class TransactionCollectionImpl<T extends CollectionRecord<T>>
     return this.#transaction.update(this.#name, id, patch);
   }
 
+  createIndex(): void {
+    const error = new Error("createIndex is not allowed inside db.batch");
+    this.#transaction.recordFailure(error);
+    throw error;
+  }
+
   delete(id: T["id"]): boolean {
     return this.#transaction.delete(this.#name, id);
   }

@@ -38,10 +38,12 @@ export interface Collection<T extends CollectionRecord<T>> {
   delete(id: T["id"]): boolean;
   where(conditions: Partial<T>): Query<T>;
   range<K extends keyof T>(field: K, bounds: Range<Exclude<T[K], undefined>>): Query<T>;
+  createIndex(fields: readonly (keyof T & string)[]): void;
 }
 
 /**
- * Batch reads and writes expose the same surface as a collection.
+ * Batch reads and writes expose the same surface as a collection. Schema
+ * changes are rejected at runtime.
  */
 export type TransactionCollection<T extends CollectionRecord<T>> = Collection<T>;
 
@@ -49,8 +51,20 @@ export interface Transaction {
   collection<T extends CollectionRecord<T>>(name: string): TransactionCollection<T>;
 }
 
+export interface CollectionDelta {
+  readonly inserted: readonly Key[];
+  readonly updated: readonly Key[];
+  readonly deleted: readonly Key[];
+}
+
+export interface CommitEvent {
+  readonly version: number;
+  readonly collections: ReadonlyMap<string, CollectionDelta>;
+}
+
 export interface Database {
   createCollection<T extends CollectionRecord<T>>(name: string): Collection<T>;
   readonly version: number;
   batch<R>(fn: (tx: Transaction) => R): R;
+  onCommit(listener: (commit: CommitEvent) => void): () => void;
 }

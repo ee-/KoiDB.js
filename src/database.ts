@@ -1,5 +1,10 @@
 import { CollectionImpl } from "./collection.js";
 import {
+  EqualityIndexSet,
+  equalityIndexStats,
+  isEqualityIndexEnabled,
+} from "./equality-index.js";
+import {
   applyPatch,
   rowsEqual,
   type CommitChanges,
@@ -16,8 +21,11 @@ import { consumeThenable, isThenable } from "./thenable.js";
 import { TransactionImpl } from "./transaction.js";
 import type {
   Collection,
+  CollectionDelta,
   CollectionRecord,
+  CommitEvent,
   Database,
+  Key,
   Row,
   Transaction,
   TransactionCollection,
@@ -29,9 +37,38 @@ import {
   validateKey,
 } from "./validate.js";
 
+interface CommitListener {
+  active: boolean;
+  readonly listener: (commit: CommitEvent) => void;
+}
+
+function snapshotCommit(version: number, changes: CommitChanges): CommitEvent {
+  const collections = new Map<string, CollectionDelta>();
+  for (const [name, deltas] of changes) {
+    const inserted: Key[] = [];
+    const updated: Key[] = [];
+    const deleted: Key[] = [];
+    for (const [key, delta] of deltas) {
+      if (delta.before === undefined) {
+        if (delta.after !== undefined) inserted.push(key);
+      } else if (delta.after === undefined) {
+        deleted.push(key);
+      } else {
+        updated.push(key);
+      }
+    }
+    if (inserted.length > 0 || updated.length > 0 || deleted.length > 0) {
+      collections.set(name, { inserted, updated, deleted });
+    }
+  }
+  return { version, collections };
+}
+
 export class DatabaseImpl implements Database, QuerySubscriptionHost {
   #collections = new Map<string, RowMap>();
   #rangeIndexes = new Map<string, Map<string, RangeIndex>>();
+  #equalityIndexes = new Map<string, EqualityIndexSet>();
+  readonly #commitListeners = new Set<CommitListener>();
   #version = 0;
   #batchActive = false;
   #activeTransaction: TransactionImpl | undefined;
@@ -61,6 +98,20 @@ export class DatabaseImpl implements Database, QuerySubscriptionHost {
     );
   }
 
+  onCommit(listener: (commit: CommitEvent) => void): () => void {
+    this.#assertNotBatch("onCommit");
+    if (typeof listener !== "function") {
+      throw new Error("onCommit listener must be a function");
+    }
+    const record: CommitListener = { active: true, listener };
+    this.#commitListeners.add(record);
+    return () => {
+      if (!record.active) return;
+      record.active = false;
+      this.#commitListeners.delete(record);
+    };
+  }
+
   createCollection<T extends CollectionRecord<T>>(name: string): Collection<T> {
     if (this.#batchActive) {
       const error = new Error("createCollection is not allowed inside db.batch");
@@ -75,6 +126,30 @@ export class DatabaseImpl implements Database, QuerySubscriptionHost {
     }
     this.#collections.set(name, new Map());
     return new CollectionImpl<T>(this, name);
+  }
+
+  createIndex(name: string, fields: readonly string[]): void {
+    this.#assertNotBatch("createIndex");
+    this.assertCollection(name);
+    if (!Array.isArray(fields) || fields.length === 0) {
+      throw new Error("createIndex requires a non-empty array of field names");
+    }
+    const seen = new Set<string>();
+    for (const field of fields) {
+      if (typeof field !== "string" || field.length === 0) {
+        throw new Error("Index field must be a non-empty string");
+      }
+      if (seen.has(field)) {
+        throw new Error(`Index field "${field}" is duplicated`);
+      }
+      seen.add(field);
+    }
+    let indexes = this.#equalityIndexes.get(name);
+    if (indexes === undefined) {
+      indexes = new EqualityIndexSet();
+      this.#equalityIndexes.set(name, indexes);
+    }
+    indexes.create(fields, this.rowsOf(name));
   }
 
   batch<R>(fn: (tx: Transaction) => R): R {
@@ -153,6 +228,14 @@ export class DatabaseImpl implements Database, QuerySubscriptionHost {
       name,
       rows: () => this.rowsOf(name),
       index: (field) => this.#rangeIndex(name, field),
+      equality: (conditions) => {
+        if (!isEqualityIndexEnabled()) return undefined;
+        const indexes = this.#equalityIndexes.get(name);
+        if (indexes === undefined) return undefined;
+        const keys = indexes.select(conditions);
+        if (keys !== undefined) equalityIndexStats.indexedQueries += 1;
+        return keys;
+      },
     };
   }
 
@@ -250,15 +333,30 @@ export class DatabaseImpl implements Database, QuerySubscriptionHost {
         }
       }
       const indexes = this.#rangeIndexes.get(name);
-      if (indexes === undefined) continue;
-      for (const index of indexes.values()) {
-        for (const [id, delta] of deltas) {
-          index.applyDelta(id, delta.before, delta.after);
+      if (indexes !== undefined) {
+        for (const index of indexes.values()) {
+          for (const [id, delta] of deltas) {
+            index.applyDelta(id, delta.before, delta.after);
+          }
         }
+      }
+      const equality = this.#equalityIndexes.get(name);
+      if (equality !== undefined) {
+        let moved = false;
+        for (const delta of deltas.values()) {
+          if (delta.moved === true) {
+            moved = true;
+            break;
+          }
+        }
+        equality.apply(deltas, this.rowsOf(name), moved);
       }
     }
     this.#version += 1;
-    this.#notify(() => this.#subscriptions.publish(changes));
+    this.#notify(() => {
+      this.#subscriptions.publish(changes);
+      this.#publishCommit(changes);
+    });
   }
 
   #notify<R>(deliver: () => R): R {
@@ -278,6 +376,27 @@ export class DatabaseImpl implements Database, QuerySubscriptionHost {
         this.#notifying = false;
       }
     }
+  }
+
+  #publishCommit(changes: CommitChanges): void {
+    if (this.#commitListeners.size === 0) return;
+    const event = snapshotCommit(this.#version, changes);
+    for (const record of [...this.#commitListeners]) {
+      if (!record.active) continue;
+      try {
+        const returned: unknown = record.listener(event);
+        if (isThenable(returned)) consumeThenable(returned, () => {});
+      } catch {
+        // A listener failure never affects the commit or other listeners.
+      }
+    }
+  }
+
+  #assertNotBatch(action: string): void {
+    if (!this.#batchActive) return;
+    const error = new Error(`${action} is not allowed inside db.batch`);
+    this.#activeTransaction?.recordFailure(error);
+    throw error;
   }
 
   #assertDirectWrite(): void {
