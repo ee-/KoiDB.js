@@ -1,6 +1,6 @@
 # bananaDB (formerly KoiDB.js)
 
-KoiDB.js is a small, typed, embedded database for browser applications and Node. Its first product workload is an interactive table that repeatedly reads, updates, filters, and sorts records. Measure improvements on that workload while preserving deterministic results, record isolation, and zero runtime dependencies in the core.
+bananaDB is a small, typed, embedded database for browser applications and Node. Its first product workload is an interactive table that repeatedly reads, updates, filters, and sorts records. Measure improvements on that workload while preserving deterministic results, record isolation, and zero runtime dependencies in the core.
 
 ## v0.1 · In-memory baseline
 
