@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="210" height="44" viewBox="0 0 210 44" fill="none" role="img" aria-label="bananaDB">
+  <g transform="translate(0 4) scale(3)" shape-rendering="crispEdges">
+    <rect x="8" y="1" width="1" height="2" fill="#A1A1AA"/>
+    <rect x="8" y="3" width="2" height="2" fill="#F5D90A"/>
+    <rect x="7" y="5" width="3" height="2" fill="#F5D90A"/>
+    <rect x="6" y="7" width="3" height="2" fill="#F5D90A"/>
+    <rect x="3" y="8" width="4" height="2" fill="#F5D90A"/>
+    <rect x="2" y="7" width="2" height="2" fill="#F5D90A"/>
+    <rect x="8" y="4" width="1" height="1" fill="#FEF9C3"/>
+    <rect x="7" y="6" width="1" height="1" fill="#FEF9C3"/>
+    <rect x="5" y="8" width="1" height="1" fill="#FEF9C3"/>
+    <rect x="1" y="8" width="1" height="1" fill="#A1A1AA"/>
+  </g>
+  <text x="46" y="31" fill="#F0F6FC" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="27" font-weight="700" letter-spacing="-0.8">banana<tspan fill="#F5D90A">DB</tspan></text>
+</svg>
