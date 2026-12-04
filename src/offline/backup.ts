@@ -8,7 +8,6 @@ import {
 import {
   OfflineCorruptionError,
   OfflineFormatTooNewError,
-  toOfflineError,
 } from "./errors.js";
 import {
   FORMAT_VERSION,
@@ -24,6 +23,7 @@ import {
   type CommittedRecord,
   type StoredMeta,
 } from "./store.js";
+import { runStrictWrite } from "./strict-write.js";
 
 export { canonicalJson } from "./checksum.js";
 
@@ -585,15 +585,8 @@ export async function writeDatabaseSnapshot(
       ),
     })),
   );
-  const transaction = db.transaction(
-    [RECORD_STORE, META_STORE],
-    "readwrite",
-    { durability: "strict" },
-  );
-  const done = transactionDone(transaction);
-  try {
-    const recordStore = transaction.objectStore(RECORD_STORE);
-    const metaStore = transaction.objectStore(META_STORE);
+  await runStrictWrite(db, [RECORD_STORE, META_STORE], (context) => {
+    const recordStore = context.store(RECORD_STORE);
     for (let index = 0; index < records.length; index += 1) {
       const record = records[index]!;
       recordStore.put(values[index]!, [
@@ -602,15 +595,8 @@ export async function writeDatabaseSnapshot(
         record.id,
       ]);
     }
-    metaStore.put({ ...meta, recordCount: records.length }, META_KEY);
-    await done;
-  } catch (error) {
-    try {
-      transaction.abort();
-    } catch {
-      // The transaction may already be aborting.
-    }
-    done.catch(() => {});
-    throw toOfflineError(error);
-  }
+    context
+      .store(META_STORE)
+      .put({ ...meta, recordCount: records.length }, META_KEY);
+  });
 }
