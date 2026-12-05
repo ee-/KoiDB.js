@@ -9,6 +9,7 @@ node_modules/
 /test-results/
 /playwright-report/
 /bench/.tmp-*
+/rehearsal/evidence/
 
 # Local npm state
 /.npm/

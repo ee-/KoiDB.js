@@ -9,7 +9,7 @@ version.
 
 ## Reporting a vulnerability
 
-Report suspected vulnerabilities privately to **https://github.com/ee-/bananaDB/security/advisories/new**. Do not
+Report suspected vulnerabilities privately via [GitHub Private Vulnerability Reporting](https://github.com/ee-/bananaDB/security/advisories/new). Do not
 open a public GitHub issue for a vulnerability. Include:
 
 - the bananaDB version and how it was installed;

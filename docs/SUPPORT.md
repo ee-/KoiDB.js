@@ -2,10 +2,10 @@
 
 ## Release owner
 
-**@ee-** is the release owner for bananaDB 1.0. The owner approves
-the gates in [`RELEASE-GATES.md`](https://github.com/ee-/bananaDB/blob/main/docs/RELEASE-GATES.md), assigns the version, and
-makes the tag and npm publication decision. Security reports go to
-**https://github.com/ee-/bananaDB/security/advisories/new** as described in [`SECURITY.md`](../SECURITY.md).
+**@ee-** is the release owner for bananaDB. The owner approves
+the release gates, assigns the version, and makes the tag and npm publication
+decision. Security reports go through [GitHub Private Vulnerability Reporting](https://github.com/ee-/bananaDB/security/advisories/new)
+as described in [`SECURITY.md`](../SECURITY.md).
 
 ## Support matrix
 

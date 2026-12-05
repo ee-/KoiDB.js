@@ -97,7 +97,6 @@ The same seeds run inside `npm run test:offline`, `npm run test:chrome:required`
 ## Release documentation
 
 - [docs/SUPPORT.md](docs/SUPPORT.md): tested browser/Node matrix, known limits, error handling, and release owner.
-- [docs/RELEASE-GATES.md](https://github.com/ee-/bananaDB/blob/main/docs/RELEASE-GATES.md): one row per release gate with rerunnable command, measured result, evidence link, and verdict.
 - [MIGRATION.md](MIGRATION.md): 1.0 API/format, backup and restore, downgrade, and unknown-format rules.
 - [CHANGELOG.md](CHANGELOG.md), [SECURITY.md](SECURITY.md), and [LICENSE](LICENSE).
 - [rehearsal/](https://github.com/ee-/bananaDB/tree/main/rehearsal): offline application and Playwright driver running from the packed tarball.
